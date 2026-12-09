@@ -25,3 +25,31 @@
 ...
 <Side resolution: int> <Mesh resolution : int> 10
 
+
+Closed (periodic) ribbons
+-------------------------
+
+An inner loop without corners is given as ONE side whose ribbon is periodic
+in s. Such a side is recognized by its knot line: it does not start with
+<s-degree> + 1 equal knots (as every clamped ribbon does), but lists K
+strictly increasing knots
+
+<t_0> <t_1> ... <t_{K-1}>
+
+of one period; any offset and scale are allowed (the period t_{K-1} - t_0
+is normalized to 1). Each layer then has K control points, the last one
+repeating the first:
+
+<C_{0,0} : double x 3>
+...
+<C_{0,K-1} : double x 3>      (= C_{0,0})
+<C_{1,0} : double x 3>
+...
+
+so the ribbon has m = K - 1 distinct control columns on m knot spans.
+
+Convention: the basis function of column j is centred on knot t_j. For the
+cubic case its support is [t_{j-2}, t_{j+2}], with the indices and knots
+continued periodically (t_{j+m} = t_j + period). A closed ribbon must be
+the only side of its loop, and the loop must not be the first (perimeter)
+loop. Examples: examples/Palack_V3.mgbs, VShape_hole.mgbs, H1_CBP_MLP71.mgbs.

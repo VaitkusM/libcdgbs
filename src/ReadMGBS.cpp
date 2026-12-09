@@ -5,6 +5,10 @@
 #include <string>
 #include <vector>
 #include <array>
+#include <algorithm>
+#include <iterator>
+#include <limits>
+#include <stdexcept>
 
 using namespace libcdgbs;
 
@@ -30,6 +34,7 @@ bool SurfGBS::readMGBS(const std::string& filename, const InputParams& params)
 
   in >> num_loops;                          // <# of loops>
   ribbons.resize(num_loops);
+  std::vector<bool> periodic_loops(num_loops, false); // closed-ribbon loops
   num_sides.resize(num_loops);
   num_rows.resize(num_loops);
   num_cols.resize(num_loops);
@@ -57,6 +62,59 @@ bool SurfGBS::readMGBS(const std::string& filename, const InputParams& params)
           std::istream_iterator<double>(ksi),
           std::istream_iterator<double>()
       };
+
+      // A closed (periodic) ribbon is recognized by its knot line: K
+      // increasing knots without the degU + 1 equal leading knots of a
+      // clamped ribbon. It carries K points per layer, the last one
+      // repeating the first, i.e. K - 1 distinct control columns on a
+      // period of K - 1 knot spans (convention: SurfGBS::makePeriodicRibbon).
+      bool clamped = knotsU.size() > static_cast<size_t>(degU);
+      for (int k = 1; clamped && k <= degU; ++k) {
+        clamped = (knotsU[k] == knotsU[0]);
+      }
+      if (!clamped) {
+        const size_t count = knotsU.size(); // points per layer in the file
+        if (loop == 0 || num_sides[loop] != 1 || count < 4 || nLayers < 1) {
+          std::cerr << "Error: unclamped knots are only valid for a closed ribbon, which must "
+                    << "be the single side of an inner loop (>= 3 control columns)\n";
+          return false;
+        }
+        Geometry::PointVector file_points(count * nLayers);
+        for (int i = 0; i < nLayers; ++i) {
+          for (size_t j = 0; j < count; ++j) {
+            double x, y, z;
+            if (!(in >> x >> y >> z)) {
+              std::cerr << "Error: unexpected end of a closed ribbon's control points\n";
+              return false;
+            }
+            file_points[j * nLayers + i] = {x, y, z};
+          }
+        }
+        // The repeated last column must close the ribbon.
+        double scale = 0.0, gap = 0.0;
+        for (int i = 0; i < nLayers; ++i) {
+          gap = std::max(gap, (file_points[(count - 1) * nLayers + i] - file_points[i]).norm());
+          for (size_t j = 0; j < count; ++j) {
+            scale = std::max(scale, (file_points[j * nLayers + i] - file_points[0]).norm());
+          }
+        }
+        if (gap > 1e-6 * scale) {
+          std::cerr << "Error: a closed ribbon's last control column must repeat the first\n";
+          return false;
+        }
+        file_points.resize((count - 1) * nLayers); // drop the repeated column
+        try {
+          ribbons[loop].push_back(makePeriodicRibbon(degU, knotsU, file_points, nLayers));
+        }
+        catch (const std::invalid_argument& e) {
+          std::cerr << "Error: " << e.what() << "\n";
+          return false;
+        }
+        num_cols[loop][side] = ribbons[loop].back().numControlPoints()[0];
+        num_rows[loop][side] = nLayers;
+        periodic_loops[loop] = true;
+        continue;
+      }
 
       // build a uniform, clamped knot‐vector in V
       Geometry::DoubleVector knotsV;
@@ -90,7 +148,5 @@ bool SurfGBS::readMGBS(const std::string& filename, const InputParams& params)
     return false;
   }
 
-  load_ribbons(ribbons, params, cross_degrees);
-
-  return true;
+  return load_ribbons(ribbons, params, cross_degrees, nullptr, periodic_loops);
 }

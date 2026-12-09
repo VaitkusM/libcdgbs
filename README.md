@@ -114,6 +114,32 @@ parameter and are also computed for merged (multi-segment) neighbours;
 segment. The regression tests for this and for the cross-degree and
 drawback parameters run with `ctest` in the build directory.
 
+### Hole loops
+
+An inner loop can be given in three ways:
+
+- **With corners** (default): its sides are ordinary ribbons.
+- **As a C1 loop of cubic Bézier ribbons** (`--mergeinnerc1`): the sides
+  share one distance parameter and one periodic side parameter.
+- **As one closed ribbon**, periodic in its side parameter: a general
+  (non-uniform) periodic B-spline. In `.mgbs` files such a side is
+  recognized by its unclamped knot line (`doc/format_specs/mgbs_format.txt`);
+  in code, build it with `SurfGBS::makePeriodicRibbon` and mark its loop in
+  the `periodic_loops` argument of `load_ribbons`.
+
+The periodic side parameter of the last two is harmonic, equals the ribbon
+parameter on its loop, and increases by exactly 1 around its own hole and
+by 0 around any other hole; it is meaningful mod 1 only. It is computed
+without a cut through the domain (`SurfGBS::solve_periodic_s`), so it does
+not depend on where the loop's parameter starts. `ctest` runs the
+regression test (`tests/periodic_test.cpp`).
+
+The former solve, which traced a cut along the gradient of the distance
+parameter, is still available for the C1 Bézier loops as `--legacycut`
+(`InputParams::legacy_periodic_cut`), for comparison with earlier results
+only: its jump across the cut has a fixed sign, so it is wrong for one of
+the two directions of a loop (including `examples/threeloops.mlp`).
+
 ---
 
 ## 🧩 Project Structure

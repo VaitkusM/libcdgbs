@@ -1,0 +1,536 @@
+// Regression test: closed (periodic) ribbons and the periodic s-coordinate.
+//
+// The test domain is the planar square [0, 10]^2 with four straight cubic
+// Bezier sides and one or two round holes. A hole is either ONE closed
+// ribbon (SurfGBS::makePeriodicRibbon) or, for the merge_inner_c1 mode,
+// four cubic Bezier arcs.
+//
+// Checked: the periodic basis and its wrapped B-spline form; that s is
+// harmonic mod 1, takes the ribbon parameter on its loop, gains 1 around
+// its own hole and 0 around another; that the solve does not depend on
+// where the loop's parameter starts; that the GBS surface interpolates the
+// hole curve; the .mgbs round trip; and the rejected configurations.
+
+#include "libcdgbs/MatrixUtil.hpp"
+#include "libcdgbs/SurfGBS.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+
+using libcdgbs::Mesh;
+using libcdgbs::SurfGBS;
+
+const double kPi = 3.14159265358979323846;
+int failures = 0;
+
+void check(bool ok, const std::string& what) {
+    if (!ok) {
+        ++failures;
+        std::cerr << "FAILED: " << what << std::endl;
+    }
+}
+
+void checkBelow(double value, double bound, const std::string& what) {
+    if (!(value <= bound)) {
+        ++failures;
+        std::cerr << "FAILED: " << what << ": " << value << " > " << bound << std::endl;
+    }
+}
+
+double wrapHalf(double x) { return x - std::round(x); } // to [-1/2, 1/2]
+
+// A straight cubic ribbon from (x0, y0) to (x1, y1) in the plane z = 0, the
+// cross derivative pointing to the left of the direction of travel.
+SurfGBS::Ribbon straightRibbon(double x0, double y0, double x1, double y1) {
+    const double dx = x1 - x0, dy = y1 - y0;
+    const double len = std::sqrt(dx * dx + dy * dy);
+    const double nx = -dy / len, ny = dx / len;
+    Geometry::PointVector cpts;
+    for (size_t c = 0; c < 4; ++c) {
+        const double u = double(c) / 3.0;
+        cpts.push_back({x0 + u * dx, y0 + u * dy, 0.0});
+        cpts.push_back({x0 + u * dx + 0.3 * nx, y0 + u * dy + 0.3 * ny, 0.0});
+    }
+    const Geometry::DoubleVector knots_u{0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0};
+    const Geometry::DoubleVector knots_v{0.0, 0.0, 1.0, 1.0};
+    return SurfGBS::Ribbon(3, 1, knots_u, knots_v, cpts);
+}
+
+std::vector<SurfGBS::Ribbon> squareLoop() {
+    return {straightRibbon(0, 0, 10, 0), straightRibbon(10, 0, 10, 10),
+            straightRibbon(10, 10, 0, 10), straightRibbon(0, 10, 0, 0)};
+}
+
+// Non-uniform knots of a period with m spans (any offset and scale).
+Geometry::DoubleVector testKnots(size_t m) {
+    Geometry::DoubleVector knots{3.0};
+    for (size_t j = 0; j < m; ++j) {
+        knots.push_back(knots.back() + 1.0 + 0.6 * std::sin(1.7 * double(j) + 0.4));
+    }
+    return knots;
+}
+
+// Control columns (two rows) of a closed ribbon around (cx, cy): m points
+// on a circle of the given radius, the second row further out (into the
+// domain) and raised by `lift`. `clockwise` reverses the direction of travel.
+Geometry::PointVector circleColumns(size_t m, double cx, double cy, double radius,
+                                    bool clockwise, double lift = 0.0) {
+    Geometry::PointVector cpts;
+    for (size_t j = 0; j < m; ++j) {
+        const double a = (clockwise ? -1.0 : 1.0) * 2.0 * kPi * double(j) / double(m);
+        const double c = std::cos(a), s = std::sin(a);
+        cpts.push_back({cx + radius * c, cy + radius * s, 0.0});
+        cpts.push_back({cx + (radius + 0.3) * c, cy + (radius + 0.3) * s, lift});
+    }
+    return cpts;
+}
+
+SurfGBS::Ribbon circleRibbon(size_t m, double cx, double cy, double radius, bool clockwise) {
+    return SurfGBS::makePeriodicRibbon(3, testKnots(m),
+                                       circleColumns(m, cx, cy, radius, clockwise), 2);
+}
+
+// The basis, the wrapped form and the index convention.
+void testBasis() {
+    for (size_t degree : {size_t(2), size_t(3)}) {
+        for (size_t m : {size_t(3), size_t(4), size_t(5), size_t(9)}) {
+            const std::string label = "basis (degree " + std::to_string(degree) + ", m " +
+                                      std::to_string(m) + ")";
+            const auto knots = testKnots(m);
+            const auto cpts = circleColumns(m, 1.0, -2.0, 3.0, false);
+            const auto ribbon = SurfGBS::makePeriodicRibbon(degree, knots, cpts, 2);
+            check(SurfGBS::periodicRibbonColumns(ribbon) == m, label + ": column count");
+
+            // The wrapped B-spline equals the direct periodic combination,
+            // and the basis is a partition of unity.
+            double worst = 0.0, worst_sum = 0.0;
+            for (size_t k = 0; k < 200; ++k) {
+                const double u = double(k) / 200.0;
+                const auto basis = SurfGBS::periodicBSplineBasis(degree, knots, u);
+                Geometry::Point3D direct(0.0, 0.0, 0.0);
+                double sum = 0.0;
+                for (size_t j = 0; j < m; ++j) {
+                    direct += cpts[2 * j] * basis[j];
+                    sum += basis[j];
+                }
+                worst = std::max(worst, (ribbon.eval(u, 0.0) - direct).norm());
+                worst_sum = std::max(worst_sum, std::abs(sum - 1.0));
+            }
+            checkBelow(worst, 1e-12, label + ": wrapped form against the periodic basis");
+            checkBelow(worst_sum, 1e-13, label + ": partition of unity");
+
+            // Closed, with a continuous first derivative across the seam.
+            Geometry::VectorMatrix d0, d1;
+            const auto p0 = ribbon.eval(0.0, 0.0, 1, d0);
+            const auto p1 = ribbon.eval(1.0, 0.0, 1, d1);
+            checkBelow((p0 - p1).norm(), 1e-12, label + ": closed");
+            checkBelow((d0[1][0] - d1[1][0]).norm(), 1e-10, label + ": C1 across the seam");
+
+            // Convention: column j is centred on knot j. For cubics its
+            // basis function is symmetric-supported on knots j-2 .. j+2, so
+            // it vanishes at the knot two spans away and not one span away.
+            if (degree == 3 && m >= 5) {
+                const double span = knots[m] - knots[0];
+                const auto at = [&](size_t j) { return (knots[j] - knots[0]) / span; };
+                checkBelow(std::abs(SurfGBS::periodicBSplineBasis(3, knots, at(2))[0]), 1e-14,
+                           label + ": column 0 vanishes at knot 2");
+                check(SurfGBS::periodicBSplineBasis(3, knots, at(1))[0] > 1e-3,
+                      label + ": column 0 is active at knot 1");
+                check(SurfGBS::periodicBSplineBasis(3, knots, at(m - 1))[0] > 1e-3,
+                      label + ": column 0 is active at knot m - 1");
+            }
+
+            // The inverse recovers the columns and the normalized knots.
+            Geometry::DoubleVector knots_back;
+            Geometry::PointVector cpts_back;
+            SurfGBS::periodicRibbonData(ribbon, knots_back, cpts_back);
+            check(knots_back.size() == m + 1 && cpts_back.size() == cpts.size(),
+                  label + ": inverse sizes");
+            double worst_back = 0.0;
+            for (size_t j = 0; j <= m && j < knots_back.size(); ++j) {
+                worst_back = std::max(worst_back,
+                    std::abs(knots_back[j] - (knots[j] - knots[0]) / (knots[m] - knots[0])));
+            }
+            for (size_t i = 0; i < cpts.size() && i < cpts_back.size(); ++i) {
+                worst_back = std::max(worst_back, (cpts[i] - cpts_back[i]).norm());
+            }
+            checkBelow(worst_back, 1e-14, label + ": inverse values");
+
+            // Starting the period one knot later describes the same curve
+            // with the parameter shifted by that knot.
+            Geometry::DoubleVector knots_rot;
+            Geometry::PointVector cpts_rot;
+            for (size_t j = 0; j <= m; ++j) {
+                const size_t src = (j + 1) % m;
+                knots_rot.push_back(knots[src] + (j + 1 >= m ? knots[m] - knots[0] : 0.0));
+            }
+            for (size_t j = 0; j < m; ++j) {
+                const size_t src = (j + 1) % m;
+                cpts_rot.push_back(cpts[2 * src]);
+                cpts_rot.push_back(cpts[2 * src + 1]);
+            }
+            const auto rotated = SurfGBS::makePeriodicRibbon(degree, knots_rot, cpts_rot, 2);
+            const double shift = (knots[1] - knots[0]) / (knots[m] - knots[0]);
+            double worst_rot = 0.0;
+            for (size_t k = 0; k < 50; ++k) {
+                const double u = double(k) / 50.0;
+                const double v = u + shift - std::floor(u + shift);
+                worst_rot = std::max(worst_rot,
+                                     (rotated.eval(u, 0.0) - ribbon.eval(v, 0.0)).norm());
+            }
+            checkBelow(worst_rot, 1e-12, label + ": shifted start of the period");
+        }
+    }
+}
+
+double g_target_length = 0.4; // domain mesh edge length used by build()
+
+struct Built {
+    SurfGBS gbs;
+    Mesh surface;
+    bool ok = false;
+};
+
+// Loads the square with the given hole loops and runs the GBS pipeline.
+void build(Built& b, const std::vector<std::vector<SurfGBS::Ribbon>>& holes,
+           const std::vector<bool>& closed, bool merge_inner_c1) {
+    std::vector<std::vector<SurfGBS::Ribbon>> ribbons{squareLoop()};
+    std::vector<bool> periodic_loops{false};
+    for (size_t k = 0; k < holes.size(); ++k) {
+        ribbons.push_back(holes[k]);
+        periodic_loops.push_back(closed[k]);
+    }
+    SurfGBS::InputParams params;
+    params.target_length = g_target_length;
+    params.merge_inner_c1 = merge_inner_c1;
+    b.ok = b.gbs.load_ribbons(ribbons, params, {}, nullptr, periodic_loops) &&
+           b.gbs.compute_domain_boundary() && b.gbs.compute_domain_mesh() &&
+           b.gbs.compute_local_parameters() && b.gbs.compute_blend_functions() &&
+           b.gbs.evaluate_mesh(b.surface, true, SurfGBS::GBS);
+}
+
+// The boundary vertices of a loop in order, each once.
+std::vector<Mesh::VertexHandle> loopVertices(const SurfGBS& g, size_t loop) {
+    std::vector<Mesh::VertexHandle> out;
+    for (const auto& side : g.domain_boundary_vertices[loop]) {
+        out.insert(out.end(), side.begin(), side.end() - 1);
+    }
+    return out;
+}
+
+// Sum of the wrapped differences of s around a closed vertex cycle.
+double period(const std::vector<double>& s, const std::vector<Mesh::VertexHandle>& cycle) {
+    double sum = 0.0;
+    for (size_t k = 0; k < cycle.size(); ++k) {
+        const size_t i = size_t(cycle[k].idx()), j = size_t(cycle[(k + 1) % cycle.size()].idx());
+        sum += wrapHalf(s[j] - s[i]);
+    }
+    return sum;
+}
+
+// Largest discrete-harmonicity defect of s (mod 1) over the vertices NOT on
+// `fixed`: sum_j w_ij * wrap(s_j - s_i), with the solver's cotangent
+// weights. Natural boundary conditions are part of this statement.
+double harmonicDefect(const SurfGBS& g, const std::vector<double>& s,
+                      const std::vector<Mesh::VertexHandle>& fixed) {
+    const size_t n = g.meshDomain.n_vertices();
+    MatrixUtil::SparseMatrix lap(n, n);
+    MatrixUtil::buildMatrixVertexLaplace(g.meshDomain, lap);
+    std::vector<double> residual(n, 0.0);
+    for (int col = 0; col < lap.outerSize(); ++col) {
+        for (MatrixUtil::SparseMatrix::InnerIterator it(lap, col); it; ++it) {
+            if (it.row() != it.col()) {
+                residual[size_t(it.row())] +=
+                    -it.value() * wrapHalf(s[size_t(it.col())] - s[size_t(it.row())]);
+            }
+        }
+    }
+    for (const auto& v : fixed) { residual[size_t(v.idx())] = 0.0; }
+    double worst = 0.0;
+    for (double r : residual) { worst = std::max(worst, std::abs(r)); }
+    return worst;
+}
+
+std::vector<double> sOfLoop(const SurfGBS& g, size_t loop) {
+    std::vector<double> s(g.meshDomain.n_vertices());
+    for (size_t i = 0; i < s.size(); ++i) { s[i] = g.s_coords[i][loop][0]; }
+    return s;
+}
+
+// Everything that must hold for the periodic s of `loop`.
+void checkPeriodicS(const SurfGBS& g, size_t loop, const std::string& label) {
+    const auto s = sOfLoop(g, loop);
+    const auto own = loopVertices(g, loop);
+    bool in_range = true;
+    for (double value : s) { in_range = in_range && value >= 0.0 && value < 1.0; }
+    check(in_range, label + ": s lies in [0, 1)");
+    checkBelow(harmonicDefect(g, s, own), 1e-9, label + ": s is harmonic mod 1");
+    for (size_t other = 0; other < g.num_loops; ++other) {
+        const double p = std::abs(period(s, loopVertices(g, other)));
+        // 1 around the own hole and, the form being closed, around the
+        // perimeter; 0 around every other hole.
+        const double expected = (other == loop || other == 0) ? 1.0 : 0.0;
+        checkBelow(std::abs(p - expected), 1e-9,
+                   label + ": period around loop " + std::to_string(other));
+    }
+    // The same s for every side of the loop.
+    double worst = 0.0;
+    for (size_t i = 0; i < s.size(); ++i) {
+        for (size_t side = 0; side < g.num_sides[loop]; ++side) {
+            worst = std::max(worst, std::abs(g.s_coords[i][loop][side] - s[i]));
+        }
+    }
+    checkBelow(worst, 0.0, label + ": one s per loop");
+}
+
+void testClosedRibbon(bool clockwise) {
+    const std::string label = std::string("closed ribbon (") +
+                              (clockwise ? "clockwise" : "counterclockwise") + ")";
+    Built b;
+    build(b, {{circleRibbon(7, 5.0, 5.2, 1.6, clockwise)}}, {true}, false);
+    check(b.ok, label + ": build");
+    if (!b.ok) { return; }
+    const SurfGBS& g = b.gbs;
+    check(g.periodic[1] && g.periodic_ribbon[1] && !g.periodic[0], label + ": flags");
+    check(g.num_sides[1] == 1, label + ": one side");
+    check(!g.side_deformed[1][0], label + ": a periodic loop is not deformed");
+
+    checkPeriodicS(g, 1, label);
+
+    // On the loop: s is the ribbon parameter, h vanishes; h is 1 on the
+    // perimeter; the surface interpolates the hole curve.
+    const auto& hole = g.domain_boundary_vertices[1][0];
+    double worst_s = 0.0, worst_h = 0.0, worst_pos = 0.0;
+    for (size_t i = 0; i + 1 < hole.size(); ++i) {
+        const size_t v = size_t(hole[i].idx());
+        worst_s = std::max(worst_s,
+                           std::abs(g.s_coords[v][1][0] - g.domain_boundary_params[1][0][i]));
+        worst_h = std::max(worst_h, std::abs(g.h_coords[v][1][0]));
+        const auto p = b.surface.point(hole[i]);
+        const auto& q = g.boundary_points[1][0][i];
+        worst_pos = std::max(worst_pos,
+                             (Eigen::Vector3d(p[0], p[1], p[2]) - q).norm());
+    }
+    checkBelow(worst_s, 0.0, label + ": s on the loop is the ribbon parameter");
+    checkBelow(worst_h, 1e-10, label + ": h vanishes on the loop");
+    checkBelow(worst_pos, 1e-9, label + ": the surface interpolates the hole curve");
+    double worst_far = 0.0, worst_outer = 0.0;
+    for (size_t side = 0; side < g.num_sides[0]; ++side) {
+        const auto& verts = g.domain_boundary_vertices[0][side];
+        for (size_t i = 0; i < verts.size(); ++i) {
+            const size_t v = size_t(verts[i].idx());
+            worst_far = std::max(worst_far, std::abs(g.h_coords[v][1][0] - 1.0));
+            const auto p = b.surface.point(verts[i]);
+            worst_outer = std::max(worst_outer, (Eigen::Vector3d(p[0], p[1], p[2]) -
+                                                 g.boundary_points[0][side][i]).norm());
+        }
+    }
+    checkBelow(worst_far, 1e-10, label + ": the hole's h is 1 on the perimeter");
+    checkBelow(worst_outer, 1e-9, label + ": the surface interpolates the perimeter");
+
+    // The hole's blend functions are the periodic basis times the Bernstein
+    // row: the wrapped copies of a column add up to its periodic function.
+    Geometry::DoubleVector knots;
+    Geometry::PointVector cpts;
+    SurfGBS::periodicRibbonData(g.ribbons[1][0], knots, cpts);
+    const size_t m = knots.size() - 1;
+    double worst_blend = 0.0;
+    for (size_t v = 0; v < g.meshDomain.n_vertices(); v += 7) {
+        const double s = g.s_coords[v][1][0];
+        const double h = std::min(std::max(g.h_coords[v][1][0], 0.0), 1.0);
+        const auto basis = SurfGBS::periodicBSplineBasis(3, knots, s);
+        const double bernstein[2] = {std::pow(1.0 - h, 3), 3.0 * h * std::pow(1.0 - h, 2)};
+        for (size_t row = 0; row < 2; ++row) {
+            std::vector<double> folded(m, 0.0);
+            for (size_t col = 0; col < g.num_cols[1][0]; ++col) {
+                // Wrapped column `col` is a copy of column (col - 1) mod m.
+                folded[(col + m - 1) % m] += g.blend_functions[v][1][0][row][col];
+            }
+            for (size_t j = 0; j < m; ++j) {
+                worst_blend = std::max(worst_blend,
+                                       std::abs(folded[j] - basis[j] * bernstein[row]));
+            }
+        }
+    }
+    checkBelow(worst_blend, 1e-12, label + ": blend = periodic basis x Bernstein");
+
+    // The solve does not depend on where the loop's data starts: rotating
+    // the vertex order leaves s unchanged, and shifting the parameters by a
+    // constant shifts s by that constant (mod 1).
+    const auto reference = sOfLoop(g, 1);
+    auto verts = loopVertices(g, 1);
+    std::vector<double> pars(g.domain_boundary_params[1][0].begin(),
+                             g.domain_boundary_params[1][0].end() - 1);
+    const size_t rot = verts.size() / 3;
+    std::rotate(verts.begin(), verts.begin() + rot, verts.end());
+    std::rotate(pars.begin(), pars.begin() + rot, pars.end());
+    std::vector<double> rotated;
+    check(g.solve_periodic_s(verts, pars, rotated), label + ": rotated solve");
+    const double shift = 0.37;
+    for (double& value : pars) { value += shift; }
+    std::vector<double> shifted;
+    check(g.solve_periodic_s(verts, pars, shifted), label + ": shifted solve");
+    double worst_rot = 0.0, worst_shift = 0.0;
+    for (size_t i = 0; i < reference.size() && i < rotated.size() && i < shifted.size(); ++i) {
+        worst_rot = std::max(worst_rot, std::abs(wrapHalf(rotated[i] - reference[i])));
+        worst_shift = std::max(worst_shift,
+                               std::abs(wrapHalf(shifted[i] - reference[i] - shift)));
+    }
+    checkBelow(worst_rot, 1e-10, label + ": independent of the starting vertex");
+    checkBelow(worst_shift, 1e-10, label + ": a parameter shift only shifts s");
+}
+
+// The biharmonic surface with a closed ribbon whose cross derivative rises
+// out of the plane (the loop runs clockwise, so that its normals agree with
+// the perimeter's, as the evaluator expects). The surface must leave the
+// hole curve along the ribbon's tangent plane. The mesh normal at a boundary
+// vertex is one-sided and only first-order accurate, so the deviation is
+// bounded loosely and required to shrink under refinement (measured: up to
+// 26 degrees at edge length 0.4, 9 degrees at 0.1). Differentiating the
+// periodic s without unwrapping it breaks these bounds (57 and 80 degrees).
+// NOT pinned here: that the loop's first sample gets the full derivative
+// condition instead of a corner's; its effect (2 to 5 degrees at that
+// sample) is within the mesh-dependent scatter of this measure.
+void testBiharmonic() {
+    const double lengths[2] = {0.4, 0.1};
+    const double bounds[2] = {30.0, 12.0};
+    for (size_t k = 0; k < 2; ++k) {
+        const std::string label = "biharmonic (edge length " + std::to_string(lengths[k]) + ")";
+        g_target_length = lengths[k];
+        Built b;
+        build(b, {{SurfGBS::makePeriodicRibbon(3, testKnots(8),
+                                               circleColumns(8, 5.0, 5.0, 1.8, true, 0.3), 2)}},
+              {true}, false);
+        g_target_length = 0.4;
+        check(b.ok, label + ": build");
+        if (!b.ok) { continue; }
+        Mesh surface;
+        check(b.gbs.evaluate_mesh(surface, true, SurfGBS::BIHARMONIC), label + ": evaluate");
+        const auto& hole = b.gbs.domain_boundary_vertices[1][0];
+        double worst_pos = 0.0, worst_angle = 0.0;
+        for (size_t i = 0; i + 1 < hole.size(); ++i) {
+            const auto p = surface.point(hole[i]);
+            worst_pos = std::max(worst_pos, (Eigen::Vector3d(p[0], p[1], p[2]) -
+                                             b.gbs.boundary_points[1][0][i]).norm());
+            // Angle between the mesh normal at the boundary vertex and the
+            // ribbon's normal there (orientation ignored).
+            const auto n = surface.normal(hole[i]);
+            const double c = std::abs(Eigen::Vector3d(n[0], n[1], n[2]).normalized().dot(
+                b.gbs.boundary_normals[1][0][i].normalized()));
+            worst_angle = std::max(worst_angle, std::acos(std::min(1.0, c)) * 180.0 / kPi);
+        }
+        checkBelow(worst_pos, 1e-9, label + ": the surface interpolates the hole curve");
+        checkBelow(worst_angle, bounds[k], label + ": tangent plane along the hole (degrees)");
+    }
+}
+
+void testTwoHoles() {
+    Built b;
+    build(b, {{circleRibbon(6, 3.0, 3.2, 1.1, false)}, {circleRibbon(8, 7.0, 6.6, 1.2, true)}},
+          {true, true}, false);
+    check(b.ok, "two holes: build");
+    if (!b.ok) { return; }
+    checkPeriodicS(b.gbs, 1, "two holes, loop 1");
+    checkPeriodicS(b.gbs, 2, "two holes, loop 2");
+}
+
+// A hole of four cubic Bezier arcs under merge_inner_c1 uses the same
+// periodic s solve (side si covering [si / 4, (si + 1) / 4)).
+void testBezierLoop() {
+    std::vector<SurfGBS::Ribbon> arcs;
+    const double k = 0.5522847498; // cubic circle-arc handle length
+    const double cx = 5.0, cy = 4.8, r = 1.5;
+    for (size_t q = 0; q < 4; ++q) {
+        const double a0 = 0.5 * kPi * double(q), a1 = a0 + 0.5 * kPi;
+        const Eigen::Vector2d p0(std::cos(a0), std::sin(a0)), p3(std::cos(a1), std::sin(a1));
+        const Eigen::Vector2d t0(-p0.y(), p0.x()), t3(-p3.y(), p3.x());
+        const Eigen::Vector2d unit[4] = {p0, p0 + k * t0, p3 - k * t3, p3};
+        Geometry::PointVector cpts;
+        for (const auto& u : unit) {
+            cpts.push_back({cx + r * u.x(), cy + r * u.y(), 0.0});
+            cpts.push_back({cx + (r + 0.3) * u.x(), cy + (r + 0.3) * u.y(), 0.0});
+        }
+        arcs.emplace_back(3, 1, Geometry::DoubleVector{0, 0, 0, 0, 1, 1, 1, 1},
+                          Geometry::DoubleVector{0, 0, 1, 1}, cpts);
+    }
+    Built b;
+    build(b, {arcs}, {false}, true);
+    check(b.ok, "Bezier loop: build");
+    if (!b.ok) { return; }
+    check(b.gbs.periodic[1] && !b.gbs.periodic_ribbon[1], "Bezier loop: flags");
+    check(b.gbs.num_sides[1] == 4, "Bezier loop: four sides");
+    checkPeriodicS(b.gbs, 1, "Bezier loop");
+}
+
+void testRejections() {
+    SurfGBS::InputParams params;
+    // The perimeter cannot be a closed ribbon.
+    SurfGBS a;
+    check(!a.load_ribbons({{circleRibbon(6, 0.0, 0.0, 5.0, false)}}, params, {}, nullptr, {true}),
+          "a closed-ribbon perimeter is rejected");
+    // A closed-ribbon loop must have a single side.
+    SurfGBS b;
+    check(!b.load_ribbons({squareLoop(), squareLoop()}, params, {}, nullptr, {false, true}),
+          "a multi-sided closed-ribbon loop is rejected");
+    // An ordinary (clamped) ribbon is not in the wrapped form.
+    SurfGBS c;
+    check(!c.load_ribbons({squareLoop(), {straightRibbon(4, 4, 6, 6)}}, params, {},
+                          nullptr, {false, true}),
+          "a clamped ribbon marked as closed is rejected");
+}
+
+// writeMGBS and readMGBS agree on the closed-ribbon format.
+void testFileRoundTrip() {
+    Built b;
+    build(b, {{circleRibbon(7, 5.0, 5.2, 1.6, false)}}, {true}, false);
+    check(b.ok, "round trip: build");
+    if (!b.ok) { return; }
+    const std::string path = "periodic_test_roundtrip.mgbs";
+    check(b.gbs.writeMGBS(path), "round trip: write");
+    SurfGBS back;
+    SurfGBS::InputParams params;
+    params.target_length = 0.4;
+    check(back.readMGBS(path, params), "round trip: read");
+    check(back.num_loops == 2 && back.periodic_ribbon.size() == 2 && back.periodic_ribbon[1],
+          "round trip: the hole is read as a closed ribbon");
+    if (back.num_loops == 2 && back.ribbons[1].size() == 1) {
+        const auto& r0 = b.gbs.ribbons[1][0];
+        const auto& r1 = back.ribbons[1][0];
+        check(r0.numControlPoints() == r1.numControlPoints(), "round trip: column count");
+        double worst = 0.0;
+        for (size_t k = 0; k < 40; ++k) {
+            const double u = double(k) / 40.0;
+            worst = std::max(worst, (r0.eval(u, 0.0) - r1.eval(u, 0.0)).norm());
+            worst = std::max(worst, (r0.eval(u, 1.0) - r1.eval(u, 1.0)).norm());
+        }
+        checkBelow(worst, 1e-12, "round trip: the same ribbon");
+    }
+    std::remove(path.c_str());
+}
+
+} // namespace
+
+int main() {
+    testBasis();
+    testClosedRibbon(false);
+    testClosedRibbon(true);
+    testTwoHoles();
+    testBiharmonic();
+    testBezierLoop();
+    testRejections();
+    testFileRoundTrip();
+
+    if (failures == 0) {
+        std::cout << "periodic_test: all checks passed" << std::endl;
+        return 0;
+    }
+    std::cerr << "periodic_test: " << failures << " check(s) failed" << std::endl;
+    return 1;
+}

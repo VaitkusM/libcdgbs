@@ -28,6 +28,29 @@ bool SurfGBS::writeMGBS(const std::string& filename) const
       // Header line for this side: <h-degree> <s-degree> <#layers> 0
       out << degH << ' ' << degS << ' ' << nRows << " 0\n";
 
+      // A closed ribbon is written in its periodic form: the m + 1 knots
+      // of the period, then per layer its m distinct columns followed by a
+      // repeat of the first (see readMGBS).
+      if (loop < periodic_ribbon.size() && periodic_ribbon[loop]) {
+        Geometry::DoubleVector knots;
+        Geometry::PointVector cpts;
+        periodicRibbonData(rib, knots, cpts);
+        const size_t m = knots.size() - 1;
+        out << std::setprecision(17);
+        for (size_t k = 0; k <= m; ++k) {
+          if (k) out << ' ';
+          out << knots[k];
+        }
+        out << '\n';
+        for (size_t row = 0; row < nRows; ++row) {
+          for (size_t col = 0; col <= m; ++col) {
+            const auto& cp = cpts[(col % m) * nRows + row];
+            out << cp[0] << ' ' << cp[1] << ' ' << cp[2] << '\n';
+          }
+        }
+        continue;
+      }
+
       // Full U knot-vector on one line (your reader consumes the entire line into doubles)
       out << std::setprecision(17);
       const auto& knotsU = rib.basisU().knots();

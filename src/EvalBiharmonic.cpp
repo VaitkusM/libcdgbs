@@ -1,3 +1,5 @@
+#include <cmath>
+
 #include "libcdgbs/Mesh.hpp"
 #include "libcdgbs/SurfGBS.hpp"
 #include "libcdgbs/GeomUtil.hpp"
@@ -90,7 +92,34 @@ bool SurfGBS::evaluate_mesh_biharmonic(Mesh& mesh, bool reset)
         return s_coords[vh.idx()][loop][side];
       };
       meshDomain.computeFaceGradientofFunction(f_h, grad_h);
-      meshDomain.computeFaceGradientofFunction(f_s, grad_s);
+      if (!periodic[loop]) {
+        meshDomain.computeFaceGradientofFunction(f_s, grad_s);
+      }
+      else {
+        // A periodic s is defined mod 1 only, so its gradient is taken
+        // from values unwrapped within each face (relative to the face's
+        // first vertex); plain interpolation would produce a spurious
+        // unit jump in the faces that straddle the wrap. Otherwise this
+        // is Mesh::computeFaceGradientofFunction.
+        grad_s.assign(meshDomain.n_faces(), Mesh::Point(0.0, 0.0, 0.0));
+        for (auto ff : meshDomain.faces()) {
+          const double area = meshDomain.calc_sector_area(meshDomain.halfedge_handle(ff));
+          const double ref = f_s(meshDomain.to_vertex_handle(meshDomain.halfedge_handle(ff)));
+          Mesh::Point gradient(0.0, 0.0, 0.0);
+          for (auto fh : meshDomain.fh_range(ff)) {
+            const auto ev = meshDomain.calc_edge_vector(fh);
+            const auto vv = meshDomain.to_vertex_handle(meshDomain.next_halfedge_handle(fh));
+            const double value = f_s(vv);
+            const double u = value - std::round(value - ref); // within 1/2 of ref
+            gradient += u * Mesh::Point(-ev[1], ev[0], 0.0);
+          }
+          grad_s[ff.idx()] = gradient / (2.0 * area);
+        }
+      }
+      // On a closed ribbon the first sample is an ordinary boundary point
+      // (its neighbours are the second and the last-but-one sample), not a
+      // corner, and it gets the full derivative condition.
+      const bool closed_ribbon = loop < periodic_ribbon.size() && periodic_ribbon[loop];
       for (size_t ii = 0; ii < side_res[loop][side]; ++ii) {
         auto idx = domain_boundary_vertices[loop][side][ii].idx();
         auto pt = boundary_points[loop][side][ii];
@@ -101,8 +130,8 @@ bool SurfGBS::evaluate_mesh_biharmonic(Mesh& mesh, bool reset)
           pos_bd(idx, 2) = pt[2];
         }
 
-        if (ii > 0 && ii < side_res[loop][side] - 1) {
-          size_t idx_m1 = domain_boundary_vertices[loop][side][ii - 1].idx();
+        if ((ii > 0 && ii < side_res[loop][side] - 1) || (closed_ribbon && ii == 0)) {
+          size_t idx_m1 = domain_boundary_vertices[loop][side][ii > 0 ? ii - 1 : side_res[loop][side] - 2].idx();
           size_t idx_p1 = domain_boundary_vertices[loop][side][ii + 1].idx();
 
           auto vim1 = meshDomain.vertex_handle(idx_m1);

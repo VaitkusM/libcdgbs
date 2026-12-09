@@ -42,6 +42,9 @@ void printUsage(const char* prog) {
         << "                          arc-length boundary sampling [arclength]\n"
         << "  --mergeinnerc1 | --nomergeinnerc1\n"
         << "                          C1 merge of the inner loops [nomergeinnerc1]\n"
+        << "  --legacycut | --nolegacycut\n"
+        << "                          former traced-cut periodic s of the C1 inner\n"
+        << "                          loops, for comparison only [nolegacycut]\n"
         << "  -h, --help              print this message\n"
         << "\n"
         << "For compatibility, up to three bare numbers are also accepted and\n"
@@ -124,6 +127,7 @@ int main(int argc, char* argv[]) {
         {"--usehwidths", "--nohwidths", &params.use_h_widths},
         {"--arclength", "--noarclength", &params.arclength_sampling},
         {"--mergeinnerc1", "--nomergeinnerc1", &params.merge_inner_c1},
+        {"--legacycut", "--nolegacycut", &params.legacy_periodic_cut},
     };
     struct Value {
         const char* name;
@@ -229,7 +233,8 @@ int main(int argc, char* argv[]) {
               << "  c1 merge       " << params.c1_merge << "\n"
               << "  use h-widths   " << params.use_h_widths << "\n"
               << "  arclength      " << params.arclength_sampling << "\n"
-              << "  merge inner c1 " << params.merge_inner_c1 << std::endl;
+              << "  merge inner c1 " << params.merge_inner_c1 << "\n"
+              << "  legacy cut     " << params.legacy_periodic_cut << std::endl;
 
     libcdgbs::Example example;
     return example.say_hello(filename, params, uniform_drawback) ? 0 : 1;

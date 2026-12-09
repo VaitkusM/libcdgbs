@@ -52,6 +52,10 @@ namespace libcdgbs {
         // least one side has no drawback: evaluate_mesh_gbs fails where
         // every blend is zero.
         std::vector<std::vector<double> > drawback;
+        /// Use the former traced-cut solve for the periodic s of C1 Bezier
+        /// hole loops (see compute_harmonic_parameters); off by default and
+        /// kept only for comparison with earlier results.
+        bool legacy_periodic_cut;
 
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
@@ -64,7 +68,8 @@ namespace libcdgbs {
           merge_inner_c1(false),
           ribbon_init_placement(false),
           cross_degree(0),
-          drawback(){
+          drawback(),
+          legacy_periodic_cut(false){
         };
 
         InputParams(double target_length_,
@@ -90,13 +95,21 @@ namespace libcdgbs {
           merge_inner_c1(merge_inner_c1_),
           ribbon_init_placement(ribbon_init_placement_),
           cross_degree(cross_degree_),
-          drawback(drawback_){
+          drawback(drawback_),
+          legacy_periodic_cut(false){
         };
     };
 
     std::vector<std::vector<Ribbon> > ribbons;
     std::vector<std::vector<size_t> > num_segments;
+    /// Per loop: the loop has no corners and shares one (s, h) pair. Set
+    /// for the loops of periodic_ribbon, and for every inner loop under
+    /// merge_inner_c1 (N cubic Bezier ribbons treated as one C1 loop).
     std::vector<bool> periodic;
+    /// Per loop: the loop is ONE closed ribbon, periodic in s, stored in the
+    /// wrapped form of makePeriodicRibbon. Input of load_ribbons (empty =
+    /// none); only inner loops (index > 0) with a single side qualify.
+    std::vector<bool> periodic_ribbon;
 
     Mesh meshDomain;
     Mesh meshSurface;
@@ -172,16 +185,23 @@ namespace libcdgbs {
     // surface is always the blend-normalized sum).
     Eigen::Vector3d central_control_point = Eigen::Vector3d::Zero();
 
+    bool legacy_periodic_cut = false; ///< see InputParams::legacy_periodic_cut
+
     bool debug_outputs = false;
 
     SurfGBS();
 
     // cross_degrees: optional h-degree of each side (same shape as
     // ribbon_surfs; 0: not given). central_cp: optional central control
-    // point (nullptr: computed from the ribbons).
-    void load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs, const InputParams& params,
+    // point (nullptr: computed from the ribbons). periodic_loops: optional
+    // flag per loop marking the inner loops given as ONE closed ribbon
+    // built by makePeriodicRibbon. Returns false if a marked loop is the
+    // perimeter, has more than one side, or is not in that form (such a
+    // loop is then treated as an ordinary one, which is not meaningful).
+    bool load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs, const InputParams& params,
       const std::vector<std::vector<size_t> >& cross_degrees = {},
-      const Eigen::Vector3d* central_cp = nullptr);
+      const Eigen::Vector3d* central_cp = nullptr,
+      const std::vector<bool>& periodic_loops = {});
     void load_ribbons_and_evaluate(const std::vector<std::vector<Ribbon> >& ribbon_surfs, Mesh& mesh, const InputParams& params, SurfaceType surface_type = GBS);
 
     void init_data();
@@ -209,6 +229,43 @@ namespace libcdgbs {
     bool compute_deformed_parameters();
 
     static std::vector<double> periodicC1CubicBSplineBasis(double u, size_t N);
+
+    // ---- Closed (periodic) ribbons: see src/PeriodicRibbon.cpp ----
+
+    /// Builds a closed ribbon, periodic in u, from m control columns and
+    /// m + 1 strictly increasing knots t_0 < ... < t_m (period t_m - t_0;
+    /// any offset and scale). @p cpts holds the columns one after the
+    /// other, @p rows points each (row 0 = the boundary curve); the v
+    /// direction is a single Bezier span of degree rows - 1.
+    /// CONVENTION: the basis function of column j is centred on knot t_j;
+    /// for the cubic case its support is [t_(j-2), t_(j+2)], indices
+    /// cyclic. The result is an ordinary B-spline surface over u in [0, 1]
+    /// with unclamped knots and `degree` wrapped copies of the columns, so
+    /// evaluation, sampling and the tensor-product blends need no special
+    /// treatment. Throws std::invalid_argument on inconsistent input.
+    static Ribbon makePeriodicRibbon(size_t degree, const Geometry::DoubleVector& knots,
+                                     const Geometry::PointVector& cpts, size_t rows);
+    /// The inverse of makePeriodicRibbon: the number of distinct columns m,
+    /// the knots normalized to t_0 = 0, t_m = 1, and the m distinct columns.
+    static size_t periodicRibbonColumns(const Ribbon& ribbon);
+    static void periodicRibbonData(const Ribbon& ribbon, Geometry::DoubleVector& knots,
+                                   Geometry::PointVector& cpts);
+    /// Periodic B-spline basis of degree @p degree on the m + 1 knots of
+    /// makePeriodicRibbon, evaluated at the normalized parameter u (any
+    /// real; taken mod 1): m values that sum to 1, value j belonging to
+    /// column j. A direct evaluation, independent of the wrapped form.
+    static std::vector<double> periodicBSplineBasis(size_t degree, const Geometry::DoubleVector& knots,
+                                                    double u);
+
+    /// The periodic s-coordinate of a closed loop: harmonic over the domain
+    /// mesh, equal to @p loop_params on @p loop_vertices (the loop's
+    /// boundary vertices in order, parameters increasing within one period
+    /// of length 1 from the first vertex), natural on every other boundary,
+    /// gaining exactly 1 per turn around this loop and 0 around any other
+    /// hole. @p s receives the values mod 1, in [0, 1), per mesh vertex.
+    bool solve_periodic_s(const std::vector<VertexHandle>& loop_vertices,
+                          const std::vector<double>& loop_params,
+                          std::vector<double>& s) const;
 
     void projectCurves2Domain(
       const std::vector<std::vector<Eigen::Vector3d>>& curves_xyz, 

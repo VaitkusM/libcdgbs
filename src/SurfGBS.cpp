@@ -77,10 +77,48 @@ SurfGBS::SurfGBS()
 
 }
 
-void SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs, const InputParams& params,
-  const std::vector<std::vector<size_t> >& cross_degrees, const Eigen::Vector3d* central_cp)
+bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs, const InputParams& params,
+  const std::vector<std::vector<size_t> >& cross_degrees, const Eigen::Vector3d* central_cp,
+  const std::vector<bool>& periodic_loops)
 {
   ribbons = ribbon_surfs;
+
+  // Closed-ribbon loops: only single-sided inner loops qualify, and the
+  // ribbon must be in the wrapped form of makePeriodicRibbon (domain
+  // [0, 1], closed there).
+  bool ok = true;
+  periodic_ribbon.assign(ribbons.size(), false);
+  for (size_t loop = 0; loop < ribbons.size() && loop < periodic_loops.size(); ++loop) {
+    if (!periodic_loops[loop]) { continue; }
+    bool valid = loop > 0 && ribbons[loop].size() == 1;
+    if (valid) {
+      const auto& rib = ribbons[loop][0];
+      const auto& knots = rib.basisU().knots();
+      const size_t p = rib.basisU().degree();
+      const size_t n = rib.numControlPoints()[0];
+      valid = n > p && knots[p] == 0.0 && knots[n] == 1.0;
+      if (valid) {
+        const size_t rows = rib.numControlPoints()[1];
+        double scale = 0.0, gap = 0.0;
+        for (size_t r = 0; r < rows; ++r) {
+          for (size_t c = 0; c < p; ++c) { // the wrapped copies must agree
+            gap = std::max(gap, (rib.controlPoint(c, r) - rib.controlPoint(n - p + c, r)).norm());
+          }
+          for (size_t c = 0; c < n; ++c) {
+            scale = std::max(scale, (rib.controlPoint(c, r) - rib.controlPoint(0, 0)).norm());
+          }
+        }
+        valid = gap <= 1e-9 * std::max(scale, 1e-300);
+      }
+    }
+    if (!valid) {
+      std::cerr << "Error: loop " << loop << " is not a valid closed ribbon (a single-sided "
+                << "inner loop built by makePeriodicRibbon is required)" << std::endl;
+      ok = false;
+      continue;
+    }
+    periodic_ribbon[loop] = true;
+  }
 
   // Cross-degrees given with the input; used only if they match the
   // ribbons side by side.
@@ -109,11 +147,14 @@ void SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   else {
     Eigen::Vector3d sum = Eigen::Vector3d::Zero();
     size_t count = 0;
-    for (const auto& loop_ribbons : ribbons) {
-      for (const auto& rib : loop_ribbons) {
+    for (size_t loop = 0; loop < ribbons.size(); ++loop) {
+      for (const auto& rib : ribbons[loop]) {
         const auto ncp = rib.numControlPoints();
         if (ncp[1] == 0) { continue; }
-        for (size_t col = 0; col < ncp[0]; ++col) {
+        // A closed ribbon repeats its first `degree` columns at the end
+        // (makePeriodicRibbon); each distinct column counts once.
+        const size_t cols = periodic_ribbon[loop] ? ncp[0] - rib.basisU().degree() : ncp[0];
+        for (size_t col = 0; col < cols; ++col) {
           const auto cp = rib.controlPoint(col, ncp[1] - 1);
           sum += Eigen::Vector3d(cp[0], cp[1], cp[2]);
           ++count;
@@ -149,6 +190,7 @@ void SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::arclength_sampling = params.arclength_sampling;
   SurfGBS::merge_inner_c1 = params.merge_inner_c1;
   SurfGBS::ribbon_init_placement = params.ribbon_init_placement;
+  SurfGBS::legacy_periodic_cut = params.legacy_periodic_cut;
 
   num_segments.clear();
   num_segments.resize(ribbons.size());
@@ -168,6 +210,7 @@ void SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   }
 
   check_cross_degrees();
+  return ok;
 }
 
 size_t SurfGBS::default_cross_degree(size_t rows)
@@ -457,6 +500,9 @@ void SurfGBS::init_data()
     if(merge_inner_c1 && loop > 0) {
       periodic[loop] = true;
     }
+    if(loop < periodic_ribbon.size() && periodic_ribbon[loop]) {
+      periodic[loop] = true; // a closed ribbon is periodic by construction
+    }
   }
 
   // Set number of samples based on target edge length
@@ -468,6 +514,13 @@ void SurfGBS::init_data()
 
         auto num_samples = std::max(1.0, curve_length / target_length);
         side_res[loop][side] = std::max(static_cast<size_t>(num_samples), size_t(5));
+        if (loop < periodic_ribbon.size() && periodic_ribbon[loop]) {
+          // A closed ribbon is the whole loop: keep at least four samples
+          // per knot span, however coarse the target length (the +1 is
+          // the closing sample, which repeats the first).
+          side_res[loop][side] = std::max(side_res[loop][side],
+                                          4 * periodicRibbonColumns(rib) + 1);
+        }
         //side_res[loop][side] = 200; //forcing 200 for now
         side_segment_res[loop][side][0] = side_res[loop][side];
       }
@@ -565,7 +618,12 @@ bool SurfGBS::compute_domain_boundary()
       // Determine fixed orientation by lexicographic order of endpoints
       const auto p_start = rib.eval(0.0, 0.0);
       const auto p_end = rib.eval(1.0, 0.0);
-      const bool reversed = (std::tie(p_start[0], p_start[1], p_start[2]) < std::tie(p_end[0], p_end[1], p_end[2])); 
+      // A closed ribbon starts and ends at the same point, so the order
+      // below would be decided by rounding; it is also never reversed,
+      // because reversing unclamped knots does not preserve its domain.
+      const bool closed_ribbon = loop < periodic_ribbon.size() && periodic_ribbon[loop];
+      const bool reversed = !closed_ribbon &&
+        (std::tie(p_start[0], p_start[1], p_start[2]) < std::tie(p_end[0], p_end[1], p_end[2])); 
       //(rib.eval(0.0, 0.0).normSqr() > rib.eval(1.0, 0.0).normSqr());
 
       const size_t res = side_res[loop][side];
@@ -910,7 +968,11 @@ bool SurfGBS::compute_blend_functions()
     Bf.resize(num_loops);
     for (size_t loop = 0; loop < num_loops; ++loop) {
       Bf[loop].resize(num_sides[loop]);
-      const bool is_periodic = periodic[loop];
+      // A closed ribbon in wrapped form takes the ordinary tensor-product
+      // path with mu = 1 (it has no corners); the remaining periodic loops
+      // are the C1 Bezier loops of merge_inner_c1.
+      const bool closed_ribbon = loop < periodic_ribbon.size() && periodic_ribbon[loop];
+      const bool is_periodic = periodic[loop] && !closed_ribbon;
       for (size_t side = 0; side < num_sides[loop]; ++side) {
         Bf[loop][side].resize(
           num_rows[loop][side],
@@ -946,7 +1008,7 @@ bool SurfGBS::compute_blend_functions()
             for (size_t col = 0; col <= deg_s; ++col) {
               const size_t ri = row;
               const size_t ci = col + span_u - deg_s;
-              const double mu = get_mu(v, loop, side, ri, ci);
+              const double mu = closed_ribbon ? 1.0 : get_mu(v, loop, side, ri, ci);
               Bf[loop][side][ri][ci] =
                 mu * Bs[col] * Bh[row];
             }

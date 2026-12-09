@@ -468,7 +468,20 @@ bool SurfGBS::compute_harmonic_parameters()
 
       }
     }
-    else {
+    else if (legacy_periodic_cut && !(loop < periodic_ribbon.size() && periodic_ribbon[loop])) {
+      // LEGACY periodic s of the C1 Bezier loops (merge_inner_c1), kept
+      // verbatim as an option for comparison with earlier results. It
+      // traces a cut from the loop's first vertex up the gradient of h and
+      // imposes a jump of 1 across it. Assessment (2026-12): it is NOT
+      // recommended. The sign of the jump is hard-coded, which is right
+      // for only one direction of the loop's parameter in the domain; in
+      // the other direction (examples/threeloops.mlp as shipped) the
+      // periods of s around the boundary loops do not sum to zero and s is
+      // wrong over the whole domain. In the favourable direction a local
+      // defect remains at the seam, and the cut may end on another hole,
+      // which changes the period of s around that hole. The default
+      // solve_periodic_s below has none of these problems. Closed ribbons
+      // always use the default.
       //Periodic loop
       std::vector<VertexHandle> side_pts;
       for(size_t si = 0; si < num_sides[loop]; ++si) {
@@ -604,6 +617,33 @@ bool SurfGBS::compute_harmonic_parameters()
       }
       
     }
+    else {
+      // Periodic loop: one s for the whole loop, running once around it.
+      // Side si of the loop covers [si / N, (si + 1) / N); a closed ribbon
+      // is the case N = 1. The loop's boundary vertices are collected in
+      // order, each once (the last sample of a side is the first of the
+      // next), with their parameters as the Dirichlet data.
+      std::vector<VertexHandle> loop_pts;
+      std::vector<double> loop_pars;
+      for(size_t si = 0; si < num_sides[loop]; ++si) {
+        const auto u_min = double(si) / double(num_sides[loop]);
+        const auto u_max = double(si + 1) / double(num_sides[loop]);
+        for (size_t i = 0; i < domain_boundary_vertices[loop][si].size() - 1; ++i) {
+          loop_pts.push_back(domain_boundary_vertices[loop][si][i]);
+          loop_pars.push_back(u_min + domain_boundary_params[loop][si][i] * (u_max - u_min));
+        }
+      }
+
+      std::vector<double> s_loop;
+      if (!solve_periodic_s(loop_pts, loop_pars, s_loop)) {
+        return false;
+      }
+      for (auto v : mesh.vertices()) {
+        for(size_t side = 0; side < num_sides[loop]; ++side) {
+          s_coords[v.idx()][loop][side] = s_loop[v.idx()];
+        }
+      }
+    }
   }
 
 
@@ -631,7 +671,10 @@ bool SurfGBS::compute_deformed_parameters()
       // }
 
       // For now, just deform ribbons with more than deg + 1 control points in u direction
-      if (ribbons[li][si].numControlPoints()[0] > ribbons[li][si].basisU().degree() + 1) {
+      // Periodic loops are never deformed: the deformation is built on
+      // s * (1 - s), which vanishes at the (arbitrary) seam of a periodic s.
+      if (!periodic[li] &&
+          ribbons[li][si].numControlPoints()[0] > ribbons[li][si].basisU().degree() + 1) {
         side_deformed[li][si] = true;
         deform_splines[li][si].controlPoint(1,1) = { deform_value, deform_value, deform_value }; //pull down the middle coefficient
         if (debug_outputs) std::cout << "Deforming side " << si << " of loop " << li << std::endl;
