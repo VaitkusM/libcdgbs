@@ -13,7 +13,11 @@
 // domains with holes at depth 2 (closed ribbons in both directions, C1
 // Bezier loops, holes with corners, two holes), including the rules that
 // keep the cycle around a hole simple and around the hole, and what is
-// refused there (higher depths, the Euclidean variant).
+// refused there (higher depths by dual refinement, the Euclidean variant);
+// and the lattice refinement of both template types at depths 3 to 6, with
+// and without holes (structure against the dual refinement, columns along
+// the sides, side-edges, positions inside the domain, the Bezier control
+// net on the square).
 
 #include "libcdgbs/MedialTemplate.hpp"
 #include "libcdgbs/SurfGBS.hpp"
@@ -472,6 +476,47 @@ double sideParameter(const TemplateDomain& domain, const libcdgbs::DomainLocator
     return periodic ? value - std::floor(value) : value;
 }
 
+// No edge leaves the domain: every sample of every edge polyline is its own
+// nearest point of the tessellation (up to a tenth of a mesh edge), and
+// every polyline joins the positions of its two vertices.
+void checkInside(const MedialTemplate& tpl, const TemplateDomain& domain,
+                 const std::string& label) {
+    const libcdgbs::DomainLocator locator(domain.points, domain.tris);
+    double mesh_edge = 0.0, scale = 0.0;
+    for (const auto& tri : domain.tris) {
+        mesh_edge += (domain.points[tri[0]] - domain.points[tri[1]]).norm();
+    }
+    mesh_edge /= double(domain.tris.size());
+    for (const auto& p : domain.points) {
+        scale = std::max(scale, (p - domain.points[0]).norm());
+    }
+    double worst_outside = 0.0;
+    bool ends = true;
+    for (const auto& e : tpl.edges) {
+        ends = ends && e.polyline.size() >= 2 &&
+               (e.polyline.front() - tpl.vertices[e.a].uv).norm() < 1e-6 * scale &&
+               (e.polyline.back() - tpl.vertices[e.b].uv).norm() < 1e-6 * scale;
+        for (size_t k = 0; k + 1 < e.polyline.size(); ++k) {
+            for (int m = 0; m <= 8; ++m) {
+                const Geometry::Point2D p =
+                    e.polyline[k] + (e.polyline[k + 1] - e.polyline[k]) * (double(m) / 8.0);
+                size_t tri = 0;
+                double b[3];
+                if (!locator.locate(p, tri, b)) {
+                    worst_outside = 1e30;
+                    continue;
+                }
+                const Geometry::Point2D q = domain.points[domain.tris[tri][0]] * b[0] +
+                                            domain.points[domain.tris[tri][1]] * b[1] +
+                                            domain.points[domain.tris[tri][2]] * b[2];
+                worst_outside = std::max(worst_outside, (q - p).norm());
+            }
+        }
+    }
+    check(ends, label + ": edge polylines join their vertices");
+    checkBelow(worst_outside, 0.1 * mesh_edge, label + ": edges stay inside the domain");
+}
+
 // The geometry of a depth-2 template: quads, counter-clockwise; every edge
 // polyline joins its two vertices; the boundary edges of a side add up to
 // the side; and (parametric templates only) every foot lies at the s of its
@@ -515,33 +560,7 @@ void checkGeometry(const MedialTemplate& tpl, const TemplateDomain& domain, bool
     }
     check(ends, label + ": edge polylines join their vertices");
 
-    // No edge leaves the domain: every sample of every polyline is its own
-    // nearest point of the tessellation (up to a tenth of a mesh edge).
-    double mesh_edge = 0.0;
-    for (const auto& tri : domain.tris) {
-        mesh_edge += (domain.points[tri[0]] - domain.points[tri[1]]).norm();
-    }
-    mesh_edge /= double(domain.tris.size());
-    double worst_outside = 0.0;
-    for (const auto& e : tpl.edges) {
-        for (size_t k = 0; k + 1 < e.polyline.size(); ++k) {
-            for (int m = 0; m <= 8; ++m) {
-                const Geometry::Point2D p =
-                    e.polyline[k] + (e.polyline[k + 1] - e.polyline[k]) * (double(m) / 8.0);
-                size_t tri = 0;
-                double b[3];
-                if (!locator.locate(p, tri, b)) {
-                    worst_outside = 1e30;
-                    continue;
-                }
-                const Geometry::Point2D q = domain.points[domain.tris[tri][0]] * b[0] +
-                                            domain.points[domain.tris[tri][1]] * b[1] +
-                                            domain.points[domain.tris[tri][2]] * b[2];
-                worst_outside = std::max(worst_outside, (q - p).norm());
-            }
-        }
-    }
-    checkBelow(worst_outside, 0.1 * mesh_edge, label + ": edges stay inside the domain");
+    checkInside(tpl, domain, label);
     for (size_t i = 0; i < tpl.sides; ++i) {
         const double expected = polylineLength(domain.boundary[i]);
         check(std::abs(side_length[i] - expected) < 0.02 * expected,
@@ -617,7 +636,7 @@ HoleCounts checkHoledTemplates(const HoledDomain& hd, size_t corners, const std:
         std::string why;
         check(!libcdgbs::buildMedialTemplate(domain, refused, &why) &&
                   why.find("depths above 2") != std::string::npos,
-              name + ": depth 3 is refused");
+              name + ": depth 3 by dual refinement is refused");
         refused.depth = 2;
         refused.euclidean = true;
         why.clear();
@@ -921,6 +940,321 @@ void testCycleSimplification() {
     }
 }
 
+// What identifies the structure of a template up to the numbering of its
+// elements, as far as counts can: vertices, edges, faces, the faces by their
+// number of sides, the boundary edges per side, the vertices by degree.
+std::string signature(const MedialTemplate& t) {
+    std::string s = std::to_string(t.vertices.size()) + " vertices, " +
+                    std::to_string(t.edges.size()) + " edges, " +
+                    std::to_string(t.faces.size()) + " faces:";
+    for (const auto& c : ngonCounts(t)) {
+        s += " " + std::to_string(c.second) + "x" + std::to_string(c.first);
+    }
+    s += "; boundary";
+    for (int c : boundaryCounts(t)) {
+        s += " " + std::to_string(c);
+    }
+    std::vector<int> degree(t.vertices.size(), 0);
+    for (const auto& e : t.edges) {
+        ++degree[e.a];
+        ++degree[e.b];
+    }
+    std::map<int, int> by_degree;
+    for (int d : degree) {
+        ++by_degree[d];
+    }
+    s += "; degrees";
+    for (const auto& c : by_degree) {
+        s += " " + std::to_string(c.second) + "x" + std::to_string(c.first);
+    }
+    return s;
+}
+
+MedialTemplateOptions latticeOptions(int depth, bool bspline) {
+    MedialTemplateOptions options;
+    options.depth = depth;
+    options.refinement = MedialTemplateOptions::Refinement::Lattice;
+    options.type = bspline ? MedialTemplateOptions::Type::BSpline
+                           : MedialTemplateOptions::Type::Bezier;
+    return options;
+}
+
+// Faces counter-clockwise (by the polygon of their vertices) and the lifted
+// positions set.
+void checkOrientation(const MedialTemplate& tpl, const std::string& label) {
+    bool ccw = true, lifted = true;
+    for (const auto& face : tpl.faces) {
+        double area = 0.0;
+        for (size_t k = 0; k < face.verts.size(); ++k) {
+            const auto& a = tpl.vertices[face.verts[k]].uv;
+            const auto& b = tpl.vertices[face.verts[(k + 1) % face.verts.size()]].uv;
+            area += a[0] * b[1] - b[0] * a[1];
+        }
+        ccw = ccw && area > 0.0;
+    }
+    for (const auto& e : tpl.edges) {
+        lifted = lifted && e.world.size() == e.polyline.size();
+    }
+    check(ccw, label + ": faces are counter-clockwise");
+    check(lifted, label + ": edges are lifted");
+}
+
+// Number of side-edges (foot edges between two side quads) ending on each
+// side of a depth-2 template, and the positions of their feet.
+void sideEdges(const MedialTemplate& base, std::vector<int>& count,
+               std::vector<std::vector<Geometry::Point2D>>& feet) {
+    count.assign(base.sides, 0);
+    feet.assign(base.sides, {});
+    for (const auto& e : base.edges) {
+        if (e.kind != MedialTemplate::Edge::Kind::Foot) {
+            continue;
+        }
+        size_t side_quads = 0, faces = 0;
+        int side = -1;
+        for (const auto& f : base.faces) {
+            bool has_a = false, has_b = false;
+            for (size_t v : f.verts) {
+                has_a = has_a || v == e.a;
+                has_b = has_b || v == e.b;
+            }
+            if (has_a && has_b) {
+                ++faces;
+                if (f.region.size() == 1) {
+                    ++side_quads;
+                    side = int(f.region[0]);
+                }
+            }
+        }
+        if (faces == 2 && side_quads == 2) {
+            ++count[size_t(side)];
+            feet[size_t(side)].push_back(base.vertices[e.a].uv);
+        }
+    }
+}
+
+// The lattice refinement: subdivision of the depth-2 quads with positions by
+// arc length and Coons interpolation.
+void testLattice() {
+    struct Case {
+        std::string name;
+        TemplateDomain domain;
+        size_t corners = 0;
+        int max_depth = 6;
+    };
+    std::vector<Case> cases;
+    const auto addPolygon = [&](const std::string& name,
+                                const std::vector<std::array<double, 2>>& pts, int max_depth) {
+        Case c;
+        c.name = name;
+        c.corners = pts.size();
+        c.max_depth = max_depth;
+        check(polygonDomain(pts, 0.6, c.domain), "lattice, " + name + ": domain");
+        cases.push_back(c);
+    };
+    const auto addHoled = [&](const std::string& name,
+                              const std::vector<std::vector<SurfGBS::Ribbon>>& loops,
+                              const std::vector<bool>& closed, size_t corners, int max_depth) {
+        HoledDomain hd;
+        holedDomain(hd, loops, closed);
+        check(hd.ok, "lattice, " + name + ": domain");
+        Case c;
+        c.name = name;
+        c.domain = hd.domain;
+        c.corners = corners;
+        c.max_depth = max_depth;
+        cases.push_back(c);
+    };
+    const std::vector<std::array<double, 2>> square{{0, 0}, {10, 0}, {10, 10}, {0, 10}};
+    const std::vector<std::array<double, 2>> rect{{0, 0}, {20, 0}, {20, 10}, {0, 10}};
+    const std::vector<std::array<double, 2>> penta{{0, 0}, {14, -1}, {19, 7}, {9, 14}, {-2, 8}};
+    addPolygon("square", regularPolygon(4, 10.0), 6);
+    addPolygon("triangle", regularPolygon(3, 10.0), 6);
+    addPolygon("pentagon", regularPolygon(5, 10.0), 6);
+    addPolygon("irregular pentagon", penta, 6);
+    addPolygon("slender rectangle", {{0, 0}, {30, 0}, {30, 8}, {0, 8}}, 6);
+    // An L: the corner quad at the reflex corner is a sliver whose Coons
+    // patch folds next to the corner. From depth 5 on its innermost points
+    // lie outside the domain (marginally at 5; depth 6 is refused).
+    addPolygon("L", {{0, 0}, {20, 0}, {20, 8}, {8, 8}, {8, 20}, {0, 20}}, 4);
+    addHoled("round hole", {polygonLoop(square), {circleRibbon(8, 5, 5, 2, true)}},
+             {false, true}, 4, 6);
+    addHoled("rectangle, hole", {polygonLoop(rect), {circleRibbon(8, 8, 5.5, 2, true)}},
+             {false, true}, 4, 6);
+    addHoled("two holes", {polygonLoop(rect), {circleRibbon(8, 5, 5.2, 2, true)},
+                           {circleRibbon(8, 14, 4.6, 2.2, false)}},
+             {false, true, true}, 4, 6);
+    addHoled("pentagon, square hole",
+             {polygonLoop(penta), polygonLoop({{6, 8}, {10, 8}, {10, 4}, {6, 4}})},
+             {false, false}, 9, 4); // reflex corners, as for the L
+
+    for (const Case& c : cases) {
+        if (c.domain.points.empty()) {
+            continue;
+        }
+        std::string error;
+        const auto base = libcdgbs::buildMedialTemplate(c.domain, MedialTemplateOptions(), &error);
+        if (!base) {
+            check(false, "lattice, " + c.name + ": depth 2: " + error);
+            continue;
+        }
+        std::vector<int> side_edges;
+        std::vector<std::vector<Geometry::Point2D>> side_edge_feet;
+        sideEdges(*base, side_edges, side_edge_feet);
+        const auto base_boundary = boundaryCounts(*base);
+        std::vector<char> periodic(c.domain.sides(), 0);
+        for (const auto& lp : c.domain.loops) {
+            periodic[lp.first] = lp.periodic ? 1 : 0;
+        }
+
+        for (int depth = 3; depth <= c.max_depth; ++depth) {
+            const std::string label = "lattice, " + c.name + " depth " + std::to_string(depth);
+            const bool odd = depth % 2 == 1;
+            const auto bezier =
+                libcdgbs::buildMedialTemplate(c.domain, latticeOptions(depth, false), &error);
+            if (!bezier) {
+                check(false, label + " Bezier: " + error);
+                continue;
+            }
+            const auto bspline =
+                libcdgbs::buildMedialTemplate(c.domain, latticeOptions(depth, true), &error);
+            if (!bspline) {
+                check(false, label + " B-spline: " + error);
+                continue;
+            }
+            for (const auto* tpl : {&*bezier, &*bspline}) {
+                const std::string which = label + (tpl == &*bezier ? " Bezier" : " B-spline");
+                check(tpl->depth == depth && tpl->holes == c.domain.holes(), which + ": depth");
+                checkComplex(*tpl, which, c.corners);
+                checkInside(*tpl, c.domain, which);
+                checkOrientation(*tpl, which);
+            }
+
+            // The Bezier type has the structure of the dual refinement
+            // (which is available without holes).
+            if (c.domain.holes() == 0) {
+                MedialTemplateOptions dual;
+                dual.depth = depth;
+                const auto reference = libcdgbs::buildMedialTemplate(c.domain, dual, &error);
+                check(reference && signature(*reference) == signature(*bezier),
+                      label + ": Bezier type has the structure of the dual refinement");
+            }
+            // Both types coincide at even depths.
+            if (!odd) {
+                check(signature(*bezier) == signature(*bspline),
+                      label + ": the types coincide at even depths");
+            }
+
+            // Columns along the sides. With m = depth / 2 a side has m edges
+            // in each of its two corner quads. Between them: at even depths
+            // one edge per side quad; at odd depths one column per side quad
+            // (Bezier), or the side-edges and the two outer middle columns
+            // (B-spline), which is one column more if there is a side-edge.
+            // A periodic side has one edge per side quad at every depth.
+            const auto bz = boundaryCounts(*bezier);
+            const auto bs = boundaryCounts(*bspline);
+            const int m = depth / 2;
+            bool columns = true;
+            for (size_t i = 0; i < c.domain.sides(); ++i) {
+                if (periodic[i]) {
+                    columns = columns && bz[i] == base_boundary[i] && bs[i] == base_boundary[i];
+                    continue;
+                }
+                const int quads = base_boundary[i] - 2; // side quads along the side
+                const int expected = 2 * m + quads + (odd ? 1 : 0);
+                columns = columns && bz[i] == expected &&
+                          bs[i] == expected + (odd && side_edges[i] > 0 ? 1 : 0);
+            }
+            check(columns, label + ": columns along the sides");
+
+            // B-spline type: the feet of the side-edges are vertices at every
+            // depth. Bezier type: at even depths only.
+            const auto hasVertexAt = [](const MedialTemplate& t, const Geometry::Point2D& p) {
+                for (const auto& v : t.vertices) {
+                    if ((v.uv - p).norm() < 1e-9) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            bool kept = true, absent = true;
+            size_t feet = 0;
+            for (const auto& list : side_edge_feet) {
+                for (const auto& p : list) {
+                    ++feet;
+                    kept = kept && hasVertexAt(*bspline, p);
+                    absent = absent && !hasVertexAt(*bezier, p);
+                }
+            }
+            check(kept, label + ": side-edges are columns of the B-spline type");
+            if (odd && feet > 0) {
+                check(absent, label + ": no side-edge columns in the Bezier type at odd depths");
+            }
+        }
+    }
+
+    // On the square the vertices are the points (i / d, j / d) of the square:
+    // the control net of a Bezier patch of degree d.
+    {
+        TemplateDomain domain;
+        check(polygonDomain(regularPolygon(4, 10.0), 0.6, domain), "lattice grid: domain");
+        std::string error;
+        for (int depth = 3; depth <= 6; ++depth) {
+            const auto tpl =
+                libcdgbs::buildMedialTemplate(domain, latticeOptions(depth, false), &error);
+            if (!tpl) {
+                check(false, "lattice grid depth " + std::to_string(depth) + ": " + error);
+                continue;
+            }
+            // The corners in the order of the sides: side i ends at corner i.
+            std::vector<Geometry::Point2D> corner;
+            for (const auto& b : domain.boundary) {
+                corner.push_back(b.back());
+            }
+            double worst = 0.0;
+            for (int i = 0; i <= depth; ++i) {
+                for (int j = 0; j <= depth; ++j) {
+                    const double u = double(i) / depth, v = double(j) / depth;
+                    const Geometry::Point2D p =
+                        corner[3] * ((1 - u) * (1 - v)) + corner[0] * (u * (1 - v)) +
+                        corner[1] * (u * v) + corner[2] * ((1 - u) * v);
+                    double nearest = 1e30;
+                    for (const auto& vert : tpl->vertices) {
+                        nearest = std::min(nearest, (vert.uv - p).norm());
+                    }
+                    worst = std::max(worst, nearest);
+                }
+            }
+            check(tpl->vertices.size() == size_t((depth + 1) * (depth + 1)),
+                  "lattice grid depth " + std::to_string(depth) + ": vertex count");
+            // Side length 14.1; the feet and the centre come from the
+            // tessellation (mesh edge 0.6).
+            checkBelow(worst, 0.05, "lattice grid depth " + std::to_string(depth) +
+                                        ": vertices on the Bezier control net");
+        }
+
+        // The refinement function itself.
+        const auto base = libcdgbs::buildMedialTemplate(domain, MedialTemplateOptions(), &error);
+        if (base) {
+            const auto same = libcdgbs::refineTemplateLattice(
+                *base, 2, MedialTemplateOptions::Type::Bezier, &error);
+            check(same && same->vertices.size() == base->vertices.size(),
+                  "refineTemplateLattice: depth 2 is the template itself");
+            check(!libcdgbs::refineTemplateLattice(*base, 1, MedialTemplateOptions::Type::Bezier,
+                                                   &error),
+                  "refineTemplateLattice: depth below 2");
+            const MedialTemplate deeper = libcdgbs::elevateTemplate(*base);
+            error.clear();
+            check(!libcdgbs::refineTemplateLattice(deeper, 4, MedialTemplateOptions::Type::Bezier,
+                                                   &error) &&
+                      !error.empty(),
+                  "refineTemplateLattice: input that is not of depth 2");
+        }
+        else {
+            check(false, "refineTemplateLattice: depth 2: " + error);
+        }
+    }
+}
+
 // Inputs that are refused.
 void testRejections() {
     // Fewer than three sides, or missing fields.
@@ -1053,6 +1387,7 @@ int main() {
     testLift();
     testHoles();
     testCycleSimplification();
+    testLattice();
 
     if (failures == 0) {
         std::cout << "medial_template_test: all checks passed" << std::endl;

@@ -12,7 +12,8 @@
 /// ("feet"). The EUCLIDEAN variant swaps the distance fields for true
 /// point-to-side distances and connects feet by closest-point segments.
 ///
-/// Higher depths arise by a dual (Doo-Sabin-style) refinement — the
+/// Higher depths arise either by subdivision of these quads
+/// (refineTemplateLattice) or by a dual (Doo-Sabin-style) refinement — the
 /// topological analogue of Bézier degree elevation: one new vertex per face
 /// and per boundary edge, corners persist, one new face per old vertex. At
 /// odd depths each interior valence-v vertex becomes a v-gon face (the
@@ -26,10 +27,11 @@
 /// around every hole. Along a periodic side there are no corner quads: its
 /// side quads form a closed ring, separated by the feet of the skeleton
 /// vertices on the cycle around it (at least three).
-/// For domains with holes only the PARAMETRIC template of DEPTH 2 is
-/// built; the following are refused with an error:
-///  - higher depths: the dual refinement places vertices at face centroids
-///    and joins them by straight edges, which fall into a hole;
+/// For domains with holes only the PARAMETRIC template is built; the
+/// following are refused with an error:
+///  - depths above 2 by the dual refinement, which places vertices at face
+///    centroids and joins them by straight edges, which fall into a hole
+///    (use MedialTemplateOptions::Refinement::Lattice);
 ///  - the Euclidean variant;
 ///  - a hole whose region is enclosed by the region of a single side, or
 ///    whose cycle passes through a single branch vertex (typically a hole
@@ -280,6 +282,24 @@ struct MedialTemplateOptions {
     /// Receives informational messages (a manual edit that matches no
     /// skeleton edge and is skipped). Empty: silent.
     std::function<void(const std::string &)> log;
+
+    /// How depths above 2 are produced.
+    ///  - Dual: repeated dual refinement (elevateTemplate); new vertices at
+    ///    face centroids, straight edges. Not available on domains with
+    ///    holes.
+    ///  - Lattice: subdivision of the depth-2 quads with positions by arc
+    ///    length and Coons interpolation (refineTemplateLattice). The same
+    ///    structure as Dual for the Bezier type; follows curved boundaries
+    ///    and holes.
+    enum class Refinement { Dual, Lattice };
+    Refinement refinement = Refinement::Dual;
+    /// The template type (Lattice only; the types differ at odd depths).
+    ///  - Bezier: the structure of the dual refinement.
+    ///  - BSpline: the foot edges between two side quads ("side-edges")
+    ///    remain columns of the template at every depth, so a periodic
+    ///    side has the same columns at every depth.
+    enum class Type { Bezier, BSpline };
+    Type type = Type::Bezier;
 };
 
 /// The quad template at some depth. Faces are CCW vertex loops; every
@@ -359,6 +379,32 @@ void simplifyMedialTree(MedialTree &tree, const MedialTemplateOptions &options);
 std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
                                                   const MedialTemplateOptions &options,
                                                   std::string *error);
+
+/// The template of the given depth over a depth-2 template, by subdivision
+/// of its quads: with m = depth / 2 (rounded down), a side has m + 1 rows of
+/// vertices, row r at the fraction 2 r / depth of the way from the boundary
+/// to the medial axis (along the foot edges, by arc length), and a corner
+/// quad carries the (m + 1) x (m + 1) points with these fractions in both
+/// directions. Vertices inside a quad are placed by the bilinear Coons
+/// patch of its four edge curves, and the template edges run inside the
+/// quads, so the result follows curved boundaries and holes.
+/// At even depths the foot edges and the medial axis are edge paths of the
+/// template and both types coincide. At odd depths there is a polygon
+/// around every medial-axis vertex; the Bezier type has the structure of
+/// the dual refinement (one column of vertices in the middle of each side
+/// quad), in the B-spline type the side-edges remain columns (and a side
+/// quad between two side-edges has no middle column).
+/// LIMITATION: the Coons patch of a corner quad at a REFLEX corner (interior
+/// angle above 180 degrees, e.g. the inner corner of an L or a corner of a
+/// hole) folds next to the corner, so the points nearest to the corner can
+/// fall outside the domain; in the cases tried this starts at depth 5.
+/// buildMedialTemplate refuses a result with an edge outside the domain.
+/// Only uv positions and edge polylines are set; `world` is left empty
+/// (buildMedialTemplate lifts them). Returns nullopt with a reason if
+/// @p depth2 is not a valid depth-2 template.
+std::optional<MedialTemplate> refineTemplateLattice(const MedialTemplate &depth2, int depth,
+                                                    MedialTemplateOptions::Type type,
+                                                    std::string *error);
 
 /// One dual refinement step (depth + 1). Exposed for tests. Purely
 /// combinatorial with straight new edges: on a template of a domain with

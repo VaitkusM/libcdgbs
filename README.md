@@ -155,27 +155,42 @@ so the cells are found by clipping) and gives the depth-2 template: one
 quad per domain corner and two quads per interior edge of the axis, with
 transversal edges along curves of constant side parameter `s`.
 `MedialTemplateOptions::euclidean` uses the distances to the sides in the
-domain instead. Higher depths follow by a dual refinement, the topological
-counterpart of degree elevation: for a four-sided domain depth `d` has the
-topology of a Bézier control net of degree `d`.
+domain instead. For a four-sided domain depth `d` has the topology of a
+Bézier control net of degree `d`. Higher depths are produced in one of two
+ways (`MedialTemplateOptions::refinement`):
+
+- `Dual` (default): repeated dual refinement, the topological counterpart
+  of degree elevation, with new vertices at face centroids.
+- `Lattice`: subdivision of the depth-2 quads as in Section 4.2 of the 2025
+  paper (Vaitkus et al., see the references): the edges are divided by arc
+  length and the interior
+  vertices come from the Coons patch of each curved quad, so the template
+  follows curved boundaries and holes. `MedialTemplateOptions::type` selects
+  the structure at odd depths: `Bezier` (that of the dual refinement) or
+  `BSpline`, in which the foot edges between two side quads remain columns
+  of the template, so that a periodic hole has the same columns at every
+  depth. Known limitation: at a reflex corner the Coons patch folds, and
+  from about depth 5 the result is refused there.
 
 ```cpp
 libcdgbs::TemplateDomain domain;
 surf.template_domain(domain, &mesh);        // after compute_local_parameters
 libcdgbs::MedialTemplateOptions options;
-options.depth = 3;
+options.depth = 4;
+options.refinement = libcdgbs::MedialTemplateOptions::Refinement::Lattice;
 std::string error;
 auto tpl = libcdgbs::buildMedialTemplate(domain, options, &error);
 ```
 
-Domains with holes are supported for the parametric template of depth 2:
-the medial axis then has one cycle around every hole. A hole with corners
-is treated like the perimeter. A periodic hole (one closed ribbon, or a C1
-loop of Bézier ribbons) is one side without corners: its side quads form a
-closed ring, separated by the feet of the skeleton vertices around it.
-Higher depths and the Euclidean variant are refused on domains with holes
-(the dual refinement is not aware of the holes), and so is a hole that is
-too small for the domain mesh to resolve its surroundings.
+Domains with holes are supported for the parametric template: the medial
+axis then has one cycle around every hole. A hole with corners is treated
+like the perimeter. A periodic hole (one closed ribbon, or a C1 loop of
+Bézier ribbons) is one side without corners: its side quads form a closed
+ring, separated by the feet of the skeleton vertices around it. Depths
+above 2 need the `Lattice` refinement there (the dual refinement is not
+aware of the holes and is refused), the Euclidean variant is refused, and
+so is a hole that is too small for the domain mesh to resolve its
+surroundings.
 
 The code reads only a `TemplateDomain` (points, triangles, boundary
 polylines, the per-side `s` and `h` at the vertices, and the table of
@@ -251,6 +266,24 @@ MIT License. See [LICENSE](LICENSE) for full details.
   publisher = {Elsevier},
   doi = {10.1016/j.cagd.2021.102019},
   url = {https://doi.org/10.1016/j.cagd.2021.102019}
+}
+
+@article{vaitkus2024interior,
+  author = {M{\'a}rton Vaitkus and P{\'e}ter Salvi and Tam{\'a}s V{\'a}rady},
+  title = {Interior control structure for Generalized B{\'e}zier patches over curved domains},
+  journal = {Computers \& Graphics},
+  year = {2024}
+}
+
+@article{vaitkus2025general,
+  author = {M{\'a}rton Vaitkus and P{\'e}ter Salvi and Tam{\'a}s V{\'a}rady},
+  title = {A general framework for adding interior control to ribbon-based multi-sided surfaces},
+  journal = {Computers \& Graphics},
+  volume = {131},
+  pages = {104322},
+  year = {2025},
+  doi = {10.1016/j.cag.2025.104322},
+  url = {https://doi.org/10.1016/j.cag.2025.104322}
 }
 
 @misc{libcdgbs,

@@ -8,6 +8,8 @@
 
 #include "libcdgbs/MedialTemplate.hpp"
 
+#include "MedialTemplateDetail.hpp"
+
 #include <algorithm>
 #include <array>
 #include <climits>
@@ -31,10 +33,16 @@ using Geometry::Point3D;
 using Geometry::PointVector;
 using Geometry::Vector2D;
 
+using namespace detail; // shared with TemplateLattice.cpp
+
 namespace {
 
 using Domain = TemplateDomain;
 using Triangle = std::array<size_t, 3>;
+
+} // namespace
+
+namespace detail {
 
 double polylineLength(const std::vector<Point2D> &poly) {
     double len = 0;
@@ -55,6 +63,10 @@ Point2D polylineAt(const std::vector<Point2D> &poly, double t) {
     }
     return poly.empty() ? Point2D(0, 0) : poly.back();
 }
+
+} // namespace detail
+
+namespace {
 
 /// Splits a polyline at arc fraction t into two halves (both keep the cut point).
 void splitPolyline(const std::vector<Point2D> &poly, double t,
@@ -1452,6 +1464,13 @@ std::vector<Point2D> traceFoot(const Domain &domain, const MeshTopo &topo,
 } // namespace
 
 MedialTemplate elevateTemplate(const MedialTemplate &tpl) {
+    return detail::elevateWithProvenance(tpl, nullptr, nullptr, nullptr);
+}
+
+MedialTemplate detail::elevateWithProvenance(const MedialTemplate &tpl,
+                                             std::vector<int> *corner_out,
+                                             std::vector<int> *edge_out,
+                                             std::vector<int> *face_out) {
     using VKind = MedialTemplate::Vertex::Kind;
     using EKind = MedialTemplate::Edge::Kind;
     MedialTemplate out;
@@ -1656,6 +1675,12 @@ MedialTemplate elevateTemplate(const MedialTemplate &tpl) {
             std::reverse(face.verts.begin(), face.verts.end());
         out.faces.push_back(std::move(face));
     }
+    if (corner_out)
+        *corner_out = corner_new;
+    if (edge_out)
+        *edge_out = bev;
+    if (face_out)
+        *face_out = fv;
     return out;
 }
 
@@ -1679,8 +1704,10 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
     // The dual refinement places new vertices at face centroids and joins
     // them by straight edges, which fall into the hole next to its (from
     // the domain, convex) boundary.
-    if (st.holes > 0 && std::clamp(options.depth, 2, 10) > 2)
-        return fail("depths above 2 are not available for domains with holes");
+    const bool lattice = options.refinement == MedialTemplateOptions::Refinement::Lattice;
+    if (st.holes > 0 && std::clamp(options.depth, 2, 10) > 2 && !lattice)
+        return fail("depths above 2 by dual refinement are not available for domains with "
+                    "holes (use the lattice refinement)");
     const MeshTopo topo(domain.tris);
     const DomainLocator locator(domain.points, topo.tris);
     std::vector<SideChain> chains;
@@ -1945,11 +1972,11 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
     // With holes: no edge may leave the domain (a straight fallback foot or
     // a moved skeleton edge could cut through a hole). A point is outside
     // if the nearest point of the tessellation is not the point itself.
-    if (st.holes > 0) {
-        double mean_edge = 0;
-        for (const auto &[e, tt] : topo.edge_tris)
-            mean_edge += (domain.points[e.first] - domain.points[e.second]).norm();
-        mean_edge /= double(std::max<size_t>(topo.edge_tris.size(), 1));
+    double mean_edge = 0;
+    for (const auto &[e, tt] : topo.edge_tris)
+        mean_edge += (domain.points[e.first] - domain.points[e.second]).norm();
+    mean_edge /= double(std::max<size_t>(topo.edge_tris.size(), 1));
+    const auto leavesDomain = [&](const MedialTemplate &t) {
         const auto outside = [&](const Point2D &p) {
             size_t tri = 0;
             double b[3];
@@ -1960,7 +1987,7 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
                               domain.points[topo.tris[tri][2]] * b[2];
             return (q - p).norm() > 0.25 * mean_edge;
         };
-        for (const auto &edge : tpl.edges) {
+        for (const auto &edge : t.edges) {
             if (edge.kind == EKind::Boundary)
                 continue;
             for (size_t k = 0; k + 1 < edge.polyline.size(); ++k) {
@@ -1969,15 +1996,30 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
                     1, static_cast<size_t>(std::ceil((b - a).norm() / mean_edge)));
                 for (size_t m = 0; m <= steps; ++m)
                     if (outside(a + (b - a) * (double(m) / double(steps))))
-                        return fail("a template edge leaves the domain (through a hole)");
+                        return true;
             }
         }
-    }
+        return false;
+    };
+    if (st.holes > 0 && leavesDomain(tpl))
+        return fail("a template edge leaves the domain (through a hole)");
 
-    // Elevate to the requested depth, then lift everything to the surface.
+    // Refine to the requested depth, then lift everything to the surface.
     MedialTemplate result = std::move(tpl);
-    for (int depth = 2; depth < std::clamp(options.depth, 2, 10); ++depth)
-        result = elevateTemplate(result);
+    const int target_depth = std::clamp(options.depth, 2, 10);
+    if (lattice) {
+        if (target_depth > 2) {
+            auto refined = refineTemplateLattice(result, target_depth, options.type, error);
+            if (!refined)
+                return std::nullopt;
+            result = std::move(*refined);
+            if (leavesDomain(result))
+                return fail("a refined template edge leaves the domain");
+        }
+    } else {
+        for (int depth = 2; depth < target_depth; ++depth)
+            result = elevateTemplate(result);
+    }
 
     for (auto &vert : result.vertices)
         vert.world = locator.lift(domain.world, vert.uv);
