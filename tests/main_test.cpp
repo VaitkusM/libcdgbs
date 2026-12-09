@@ -54,6 +54,17 @@ void printUsage(const char* prog) {
         << "                          Displacement GBS: the base patch refined in\n"
         << "                          blended form plus the displacements of the\n"
         << "                          ribbons [nodisplacement]\n"
+        << "  --template <depth>      also build the template patch of this depth\n"
+        << "                          (4 to 10) and write <name>_template.obj,\n"
+        << "                          _template_net.obj and _template_surf.obj\n"
+        << "  --hybrid | --nohybrid   the Hybrid GBS patch (the ribbons interpolated)\n"
+        << "                          instead of the template patch; sets the\n"
+        << "                          cross-degree to the depth and --basemu\n"
+        << "                          [nohybrid]\n"
+        << "  --template-type <t>     auto, bezier or bspline [auto]\n"
+        << "  --template-interior <m> interior control points: smooth, elevate\n"
+        << "                          (Bezier type), gbs or biharmonic (fit to that\n"
+        << "                          surface) [smooth]\n"
         << "  -h, --help              print this message\n"
         << "\n"
         << "For compatibility, up to three bare numbers are also accepted and\n"
@@ -123,6 +134,8 @@ int main(int argc, char* argv[]) {
     std::string filename = "Concave";
     libcdgbs::SurfGBS::InputParams params;
     double uniform_drawback = 0.0; // used if params.drawback is empty
+    libcdgbs::TemplatePatchOptions template_options; // used with --template
+    bool use_template = false;
 
     struct Flag {
         const char* on;
@@ -181,6 +194,49 @@ int main(int argc, char* argv[]) {
         if (arg == "--cross-degree") {
             if (i + 1 >= argc || !parseCount(argv[i + 1], params.cross_degree)) {
                 std::cerr << "Error: " << arg << " needs a non-negative integer" << std::endl;
+                return 1;
+            }
+            ++i;
+            continue;
+        }
+        if (arg == "--template") {
+            size_t depth = 0;
+            if (i + 1 >= argc || !parseCount(argv[i + 1], depth) || depth < 4 || depth > 10) {
+                std::cerr << "Error: " << arg << " needs a depth from 4 to 10" << std::endl;
+                return 1;
+            }
+            template_options.depth = int(depth);
+            use_template = true;
+            ++i;
+            continue;
+        }
+        if (arg == "--hybrid" || arg == "--nohybrid") {
+            template_options.kind = arg == "--hybrid" ? libcdgbs::TemplatePatchOptions::Kind::Hybrid
+                                                      : libcdgbs::TemplatePatchOptions::Kind::Template;
+            continue;
+        }
+        if (arg == "--template-type" || arg == "--template-interior") {
+            const std::string value = i + 1 < argc ? argv[i + 1] : "";
+            using Options = libcdgbs::TemplatePatchOptions;
+            bool known = true;
+            if (arg == "--template-type") {
+                if (value == "auto") { template_options.type = Options::Type::Auto; }
+                else if (value == "bezier") { template_options.type = Options::Type::Bezier; }
+                else if (value == "bspline") { template_options.type = Options::Type::BSpline; }
+                else { known = false; }
+            }
+            else {
+                if (value == "smooth") { template_options.interior = Options::Interior::Smoothing; }
+                else if (value == "elevate") { template_options.interior = Options::Interior::Elevation; }
+                else if (value == "gbs") { template_options.interior = Options::Interior::GuideGBS; }
+                else if (value == "biharmonic") { template_options.interior = Options::Interior::GuideBiharmonic; }
+                else { known = false; }
+            }
+            if (!known) {
+                std::cerr << "Error: " << arg << " needs "
+                          << (arg == "--template-type" ? "auto, bezier or bspline"
+                                                       : "smooth, elevate, gbs or biharmonic")
+                          << std::endl;
                 return 1;
             }
             ++i;
@@ -251,6 +307,21 @@ int main(int argc, char* argv[]) {
               << "  lsq base       " << params.base_least_squares << "\n"
               << "  displacement   " << params.displacement << std::endl;
 
+    if (use_template && template_options.kind == libcdgbs::TemplatePatchOptions::Kind::Hybrid) {
+        // The Hybrid GBS patch keeps the GBS exterior at the depth as
+        // cross-degree, with weights that add up like the template's.
+        params.cross_degree = size_t(template_options.depth);
+        if (!params.displacement) {
+            params.base_refined_mu = true;
+        }
+    }
+    if (use_template) {
+        std::cout << "  template       depth " << template_options.depth
+                  << (template_options.kind == libcdgbs::TemplatePatchOptions::Kind::Hybrid
+                          ? ", Hybrid GBS" : ", template patch") << std::endl;
+    }
+
     libcdgbs::Example example;
-    return example.say_hello(filename, params, uniform_drawback) ? 0 : 1;
+    return example.say_hello(filename, params, uniform_drawback,
+                             use_template ? &template_options : nullptr) ? 0 : 1;
 }

@@ -24,15 +24,18 @@
 // (exact exterior for Bezier data, a bicubic surface reproduced through the
 // guide fit, affine reproduction of the smoothing, depth elevation, a patch
 // with a periodic hole); and the Hybrid GBS patch (the GBS exterior with
-// the template's interior: exact interpolation of the ribbons).
+// the template's interior: exact interpolation of the ribbons), also through
+// the single call of TemplatePatch.hpp.
 
 #include "libcdgbs/MedialTemplate.hpp"
 #include "libcdgbs/SurfGBS.hpp"
+#include "libcdgbs/TemplatePatch.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <fstream>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -2739,6 +2742,183 @@ void testHybrid() {
     check(!early.gbs_exterior_part(none) && none.points.empty(), "hybrid: no blend functions yet");
 }
 
+// The whole pipeline in one call (TemplatePatch.hpp) gives what the steps
+// give one by one.
+void testPatchCall() {
+    using Options = libcdgbs::TemplatePatchOptions;
+    const auto squareLoop = polygonLoop({{0, 0}, {10, 0}, {10, 10}, {0, 10}});
+    const auto meshPoints = [](const libcdgbs::Mesh& mesh) {
+        Geometry::PointVector points;
+        for (const auto v : mesh.vertices()) {
+            const auto& q = mesh.point(v);
+            points.push_back(Geometry::Point3D(q[0], q[1], q[2]));
+        }
+        return points;
+    };
+    const auto largest = [](const Geometry::PointVector& a, const Geometry::PointVector& b) {
+        double worst = a.size() == b.size() ? 0.0 : 1e30;
+        for (size_t p = 0; p < a.size() && p < b.size(); ++p) {
+            worst = std::max(worst, (a[p] - b[p]).norm());
+        }
+        return worst;
+    };
+
+    for (int hybrid = 0; hybrid < 2; ++hybrid) {
+        const std::string label = hybrid ? "patch call, hybrid" : "patch call, template";
+        SurfGBS surf;
+        SurfGBS::InputParams params;
+        params.target_length = 0.35;
+        if (hybrid) {
+            params.cross_degree = 4;
+            params.base_refined_mu = true;
+        }
+        libcdgbs::Mesh gbs_mesh;
+        const bool loaded =
+            surf.load_ribbons({squareLoop, {circleRibbon(8, 5, 5, 2, true)}}, params, {}, nullptr,
+                              {false, true}) &&
+            surf.compute_domain_boundary() && surf.compute_domain_mesh() &&
+            surf.compute_local_parameters() && surf.compute_blend_functions() &&
+            surf.evaluate_mesh(gbs_mesh);
+        check(loaded, label + ": prepare");
+        if (!loaded) {
+            continue;
+        }
+        check(libcdgbs::templateTypeFor(surf) == MedialTemplateOptions::Type::BSpline,
+              label + ": a hole makes it the B-spline type");
+        Options options;
+        options.depth = 4;
+        options.kind = hybrid ? Options::Kind::Hybrid : Options::Kind::Template;
+        libcdgbs::Mesh mesh;
+        libcdgbs::TemplatePatch patch;
+        std::string error;
+        if (!libcdgbs::evaluateTemplatePatchMesh(surf, options, mesh, &patch, &error)) {
+            check(false, label + ": " + error);
+            continue;
+        }
+        // The steps one by one.
+        Pipeline pl;
+        buildPipeline(pl, surf, 4, true, label);
+        libcdgbs::TemplateControlPoints cps;
+        if (!pl.ok ||
+            !libcdgbs::fitTemplateExterior(pl.layers, pl.blends, surf.template_boundary(), cps,
+                                           nullptr, &error) ||
+            !libcdgbs::placeTemplateInterior(pl.tpl, pl.layers, pl.blends, pl.domain,
+                                             libcdgbs::TemplateInteriorOptions(), cps, &error)) {
+            check(false, label + ": steps: " + error);
+            continue;
+        }
+        Geometry::PointVector expected;
+        if (hybrid) {
+            libcdgbs::TemplateExteriorPart exterior;
+            surf.gbs_exterior_part(exterior);
+            expected = libcdgbs::evaluateHybridPatch(pl.blends, cps.interior, exterior);
+        }
+        else {
+            expected = libcdgbs::evaluateTemplatePatch(pl.layers, pl.blends, cps);
+        }
+        checkBelow(largest(patch.points, expected), 1e-12, label + ": the same patch");
+        checkBelow(largest(meshPoints(mesh), expected), 1e-12, label + ": written to the mesh");
+        check(patch.type == MedialTemplateOptions::Type::BSpline &&
+                  patch.tpl.vertices.size() == pl.tpl.vertices.size() &&
+                  patch.exterior_fit.position_error.size() == 5,
+              label + ": details");
+        // The template is lifted onto the patch: a corner of the square.
+        double corner_gap = 1e30;
+        for (const auto& v : patch.tpl.vertices) {
+            if (v.kind == MedialTemplate::Vertex::Kind::Corner) {
+                corner_gap = std::min(corner_gap, (v.world - Geometry::Point3D(0, 0, 0)).norm());
+            }
+        }
+        checkBelow(corner_gap, 1e-6, label + ": template lifted onto the patch");
+
+        // A guide fit brings the patch closer to the GBS surface.
+        const Geometry::PointVector gbs_points = meshPoints(gbs_mesh);
+        Options guided = options;
+        guided.interior = Options::Interior::GuideGBS;
+        libcdgbs::Mesh guided_mesh;
+        check(libcdgbs::evaluateTemplatePatchMesh(surf, guided, guided_mesh, nullptr, &error),
+              label + ": guide fit: " + error);
+        check(largest(meshPoints(guided_mesh), gbs_points) < largest(expected, gbs_points),
+              label + ": the guide fit brings the patch closer to the GBS surface");
+
+        // The two files of the template: polylines, and the control net.
+        const std::string lines = "medial_template_test_lines.obj";
+        const std::string net = "medial_template_test_net.obj";
+        check(libcdgbs::writeTemplateOBJ(patch, lines, false) &&
+                  libcdgbs::writeTemplateOBJ(patch, net, true),
+              label + ": OBJ files written");
+        size_t net_vertices = 0, net_lines = 0, polylines = 0;
+        {
+            std::ifstream file(net);
+            std::string line;
+            while (std::getline(file, line)) {
+                net_vertices += line.rfind("v ", 0) == 0 ? 1 : 0;
+                net_lines += line.rfind("l ", 0) == 0 ? 1 : 0;
+            }
+            std::ifstream other(lines);
+            while (std::getline(other, line)) {
+                polylines += line.rfind("l ", 0) == 0 ? 1 : 0;
+            }
+        }
+        check(net_vertices == patch.tpl.vertices.size() && net_lines == patch.tpl.edges.size() &&
+                  polylines == patch.tpl.edges.size(),
+              label + ": OBJ contents");
+        std::remove(lines.c_str());
+        std::remove(net.c_str());
+
+        // What is refused; the mesh is left as it was.
+        Options shallow = options;
+        shallow.depth = 3;
+        libcdgbs::Mesh untouched;
+        untouched.add_vertex(libcdgbs::Mesh::Point(1, 2, 3));
+        error.clear();
+        check(!libcdgbs::evaluateTemplatePatchMesh(surf, shallow, untouched, nullptr, &error) &&
+                  !error.empty() && untouched.n_vertices() == 1,
+              label + ": depth 3 refused");
+        Options elevated = options;
+        elevated.interior = Options::Interior::Elevation;
+        check(!libcdgbs::evaluateTemplatePatchMesh(surf, elevated, untouched, nullptr, &error),
+              label + ": depth elevation refused for the B-spline type");
+        if (!hybrid) {
+            Options wrong = options;
+            wrong.kind = Options::Kind::Hybrid; // the ribbons have cross-degree 3
+            error.clear();
+            check(!libcdgbs::evaluateTemplatePatchMesh(surf, wrong, untouched, nullptr, &error) &&
+                      error.find("cross-degree") != std::string::npos,
+                  label + ": Hybrid refused at another cross-degree");
+        }
+    }
+
+    // Bezier ribbons without a hole: the Bezier type, and depth elevation.
+    {
+        SurfGBS surf;
+        check(prepare(surf, {squareLoop}, 0.5), "patch call, Bezier: prepare");
+        check(libcdgbs::templateTypeFor(surf) == MedialTemplateOptions::Type::Bezier,
+              "patch call, Bezier: type");
+        Options options;
+        options.depth = 5;
+        options.interior = Options::Interior::Elevation;
+        libcdgbs::Mesh mesh;
+        libcdgbs::TemplatePatch patch;
+        std::string error;
+        check(libcdgbs::evaluateTemplatePatchMesh(surf, options, mesh, &patch, &error) &&
+                  patch.type == MedialTemplateOptions::Type::Bezier,
+              "patch call, Bezier: depth elevation: " + error);
+        // Straight sides with normal cross derivatives: a planar patch.
+        double off_plane = 0.0;
+        for (const auto& q : patch.points) {
+            off_plane = std::max(off_plane, std::abs(q[2]));
+        }
+        checkBelow(off_plane, 1e-9, "patch call, Bezier: planar");
+        // Without local parameters there is nothing to build on.
+        SurfGBS early;
+        error.clear();
+        check(!libcdgbs::evaluateTemplatePatchMesh(early, options, mesh, nullptr, &error) &&
+                  !error.empty(),
+              "patch call: refused before the parameters exist");
+    }
+}
+
 // Inputs that are refused.
 void testRejections() {
     // Fewer than three sides, or missing fields.
@@ -2876,6 +3056,7 @@ int main() {
     testBlends();
     testControlPoints();
     testHybrid();
+    testPatchCall();
 
     if (failures == 0) {
         std::cout << "medial_template_test: all checks passed" << std::endl;

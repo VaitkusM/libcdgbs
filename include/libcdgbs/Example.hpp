@@ -1,5 +1,6 @@
 #pragma once
 #include "SurfGBS.hpp"
+#include "TemplatePatch.hpp"
 
 namespace libcdgbs {
 
@@ -15,6 +16,11 @@ namespace libcdgbs {
         /// advance; it is used only if params.drawback is empty. Per-side
         /// drawbacks that do not match the sides (after merging) or are
         /// outside [0, 1] are an error.
-        bool say_hello(const std::string& filename = "", const SurfGBS::InputParams& params = SurfGBS::InputParams(), double uniform_drawback = 0.0);
+        /// @p template_options, if given, also builds the template patch (or
+        /// the Hybrid GBS patch) and writes <name>_template.obj (the
+        /// template on the patch), <name>_template_net.obj (its control
+        /// net) and <name>_template_surf.obj (the patch).
+        bool say_hello(const std::string& filename = "", const SurfGBS::InputParams& params = SurfGBS::InputParams(), double uniform_drawback = 0.0,
+                       const TemplatePatchOptions* template_options = nullptr);
     };
 }

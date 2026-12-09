@@ -59,7 +59,8 @@ namespace libcdgbs {
   }
 
 
-  bool Example::say_hello(const std::string& input, const SurfGBS::InputParams& input_params, double uniform_drawback) {
+  bool Example::say_hello(const std::string& input, const SurfGBS::InputParams& input_params, double uniform_drawback,
+                          const TemplatePatchOptions* template_options) {
     // The drawbacks are applied after reading, when the sides are known,
     // so that a list that does not fit them is an error here rather than
     // a warning of the library.
@@ -146,6 +147,28 @@ namespace libcdgbs {
     gbs.writeMGBS(filename + "_out.mgbs");
     if (!evaluated) {
       std::cerr << "Error: the surface could not be evaluated everywhere" << std::endl;
+    }
+
+    if (template_options) {
+      Mesh template_mesh;
+      TemplatePatch patch;
+      std::string error;
+      if (!evaluateTemplatePatchMesh(gbs, *template_options, template_mesh, &patch, &error)) {
+        std::cerr << "Error: template patch: " << error << std::endl;
+        return false;
+      }
+      size_t interior = 0;
+      for (int layer : patch.layers.layer) { interior += layer >= 2 ? 1 : 0; }
+      std::cout << "Template: depth " << patch.tpl.depth << ", "
+                << (patch.type == MedialTemplateOptions::Type::Bezier ? "Bezier" : "B-spline")
+                << " type, " << patch.tpl.vertices.size() << " vertices (" << interior
+                << " interior), " << patch.tpl.faces.size() << " faces" << std::endl;
+      double fit = 0.0;
+      for (double e : patch.exterior_fit.position_error) { fit = std::max(fit, e); }
+      std::cout << "Template exterior: largest deviation from the boundary curves " << fit << std::endl;
+      gbs.writeOBJ(template_mesh, filename + "_template_surf.obj");
+      writeTemplateOBJ(patch, filename + "_template.obj", false);
+      writeTemplateOBJ(patch, filename + "_template_net.obj", true);
     }
 
     // std::cout << "Hello from libcdgbs!" << std::endl;

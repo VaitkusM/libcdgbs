@@ -287,7 +287,37 @@ paper assumes. With the default corner weights it exceeds 1 on sides with
 several spans, where the interior control points would enter with a
 negative weight.
 
-Not there yet: an option of the test driver.
+All of this in one call, on a `SurfGBS` whose domain, parameters and blend
+functions are computed (`libcdgbs/TemplatePatch.hpp`):
+
+```cpp
+libcdgbs::TemplatePatchOptions options;      // depth, type, kind, interior placement
+options.depth = 4;
+options.kind = libcdgbs::TemplatePatchOptions::Kind::Hybrid;
+libcdgbs::Mesh mesh;
+libcdgbs::TemplatePatch patch;               // template, blends, control points
+std::string error;
+libcdgbs::evaluateTemplatePatchMesh(surf, options, mesh, &patch, &error);
+```
+
+The type is chosen automatically unless set: Bézier if the domain has no
+holes and every ribbon is a single Bézier span, B-spline otherwise.
+
+The test driver does the same with `--template <depth>` (4 to 10), and
+writes `<name>_template.obj` (the template drawn on the patch),
+`<name>_template_net.obj` (its control net) and `<name>_template_surf.obj`
+(the patch):
+
+```sh
+./libcdgbs_test VShape_hole.mgbs --template 4                       # template patch
+./libcdgbs_test VShape_hole.mgbs --template 5 --hybrid              # Hybrid GBS
+./libcdgbs_test Palack_V3.mgbs --template 4 --hybrid --template-interior gbs
+```
+
+`--hybrid` sets the cross-degree to the depth and turns `--basemu` on;
+`--template-type auto|bezier|bspline` and
+`--template-interior smooth|elevate|gbs|biharmonic` select the type and how
+the interior control points are set.
 
 The code reads only a `TemplateDomain` (points, triangles, boundary
 polylines, the per-side `s` and `h` at the vertices, and the table of
