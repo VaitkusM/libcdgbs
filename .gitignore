@@ -9,6 +9,10 @@ CMakeCache.txt
 *.user
 *.suo
 
+# clangd (index cache, compilation database)
+.cache/
+compile_commands.json
+
 # External dependencies (if not using submodules)
 # Ignore everything in external/
 # external/*
