@@ -144,9 +144,8 @@ the two directions of a loop (including `examples/threeloops.mlp`).
 
 `libcdgbs/MedialTemplate.hpp` builds the quad template of a domain from
 its medial axis, the first step towards an interior control structure. It
-is work in progress: the template is topological (vertices, edges and
-faces over the domain, lifted to the surface), without blending functions
-or control points yet.
+is work in progress: the template and the blending functions of its
+vertices are there, the control points and the surface are not yet.
 
 The parametric medial axis is the set of domain points where the two
 smallest distance parameters `h` of the sides are equal. It is extracted
@@ -191,6 +190,21 @@ above 2 need the `Lattice` refinement there (the dual refinement is not
 aware of the holes and is refused), the Euclidean variant is refused, and
 so is a hole that is too small for the domain mesh to resolve its
 surroundings.
+
+`templateLayers` finds the control-net structure of a template: along
+every side the vertices form `depth / 2 + 1` rows with the same columns in
+each row. Rows 0 and 1 of a side are its exterior vertices (boundary curve
+and cross-derivative), the vertices beyond them are interior.
+`templateBlendFunctions` gives the blending functions at the vertices of
+the domain mesh, for templates of depth 4 or more: the exterior functions
+per side, row and column, and one interior function per interior vertex,
+which share out the weight deficiency of the exterior ones (Eq. 6 of the
+2024 paper, Eq. 10 of the 2025 paper). The `Bezier` type uses Bernstein
+polynomials along the sides; the `BSpline` type cubic B-splines whose
+knots are the side parameters of the template's columns, periodic on a
+periodic side, with the paper's reparameterization of the distance
+parameter. Control points and the evaluation of the patch are not there
+yet.
 
 The code reads only a `TemplateDomain` (points, triangles, boundary
 polylines, the per-side `s` and `h` at the vertices, and the table of

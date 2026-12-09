@@ -434,4 +434,88 @@ std::optional<MedialAxisDisplay> buildMedialAxisDisplay(const TemplateDomain &do
 /// (the vertex lies beyond the medial skeleton as seen from side i).
 std::vector<std::vector<int>> templateSideDistances(const MedialTemplate &tpl);
 
+// --- Control-net structure and blending functions ----------------------------
+//
+// A template of depth D is a control net: along every side its vertices
+// form L = D / 2 + 1 (rounded down) rows, row 0 on the boundary and each
+// further row one edge deeper, with the same number of columns in every row
+// (on a side with corners the first and last columns lie on the two adjacent
+// sides). A vertex generally belongs to the grids of several sides.
+
+/// The rows and columns of a template, per side.
+struct TemplateLayers {
+    /// rows[side][row][column]: the template vertex. Columns are in the
+    /// order of increasing s; on a periodic side column 0 is the one with
+    /// the smallest s.
+    std::vector<std::vector<std::vector<size_t>>> rows;
+    struct Entry {
+        size_t side = 0;
+        int row = 0, col = 0;
+    };
+    /// Per vertex: every (side, row, column) it has.
+    std::vector<std::vector<Entry>> entries;
+    /// Per vertex: its smallest row over all sides. Vertices of layer 0 and
+    /// 1 are EXTERIOR (they carry the boundary curves and the cross
+    /// derivatives, one control point per side they are exterior for), the
+    /// others INTERIOR.
+    std::vector<int> layer;
+};
+/// Finds the rows and columns of a template (of either refinement) from
+/// its discrete side distances and its edges. Fails with a reason if the
+/// template is not such a grid along some side.
+std::optional<TemplateLayers> templateLayers(const MedialTemplate &tpl,
+                                             const TemplateDomain &domain,
+                                             std::string *error);
+
+struct TemplateBlendOptions {
+    /// Bezier: Bernstein polynomials along the sides (degree = columns - 1),
+    /// after Vaitkus et al. 2024. BSpline: cubic B-splines along the sides
+    /// with knots taken from the template, after Vaitkus et al. 2025; needed
+    /// for periodic sides.
+    MedialTemplateOptions::Type type = MedialTemplateOptions::Type::Bezier;
+    /// B-spline type: reparameterize h per vertex so that the Bernstein
+    /// polynomial of its row has its maximum at the vertex (2025, App. D).
+    bool reparameterize_h = true;
+};
+
+/// The blending functions of a template, sampled at the vertices of the
+/// domain mesh. The per-side function of column j and row k of side i is
+///     sigma_ijk = mu_ij * N_j(s_i) * B^D_k(h_i),
+/// with D the depth, B the Bernstein polynomials, N_j the basis along the
+/// side (see TemplateBlendOptions) and mu the rational weights that remove
+/// the side's contribution on its two neighbours (1 on a periodic side).
+///  - B-spline type, side with corners: cubic and clamped, the interior
+///    knots being the s of the columns 2 .. last - 2 of row 0; mu_ij is the
+///    j-th coefficient of [alpha, alpha, beta, beta] after inserting these
+///    knots, with alpha = h_prev^2 / (h_prev^2 + h_i^2), beta likewise with
+///    the next side.
+///  - B-spline type, periodic side: cubic and periodic, one knot per
+///    column at its s (the basis function of column j centred on knot j).
+///  - Bezier type: mu is alpha for the first two columns, beta for the last
+///    two and 1 in between.
+/// The patch they define, with exterior control points E and interior
+/// control points C, is
+///     S = sum E_ijk exterior_ijk + (1 - exterior_sum) / interior_sum
+///         * sum C_l interior_l,
+/// i.e. the interior functions share out the weight deficiency of the
+/// exterior ones. Needs depth 4 or more (below that there is no interior
+/// vertex).
+struct TemplateBlendFunctions {
+    /// Per side: the knots along s. B-spline type: the full clamped knot
+    /// vector, or for a periodic side one knot per column plus the one
+    /// closing the period. Empty for the Bezier type.
+    std::vector<std::vector<double>> knots;
+    /// exterior[side][row 0 or 1][column][domain vertex] = sigma.
+    std::vector<std::vector<std::vector<std::vector<double>>>> exterior;
+    /// interior[template vertex][domain vertex]: the mean of sigma over the
+    /// vertex's entries of smallest row; empty for exterior vertices.
+    std::vector<std::vector<double>> interior;
+    /// Their sums per domain vertex.
+    std::vector<double> exterior_sum, interior_sum;
+};
+std::optional<TemplateBlendFunctions>
+templateBlendFunctions(const MedialTemplate &tpl, const TemplateLayers &layers,
+                       const TemplateDomain &domain, const TemplateBlendOptions &options,
+                       std::string *error);
+
 } // namespace libcdgbs

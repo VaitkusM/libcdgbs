@@ -17,7 +17,10 @@
 // and the lattice refinement of both template types at depths 3 to 6, with
 // and without holes (structure against the dual refinement, columns along
 // the sides, side-edges, positions inside the domain, the Bezier control
-// net on the square).
+// net on the square); and the rows and columns of the templates with the
+// blending functions of both types (partition of unity and vanishing on the
+// boundary, the tensor-product Bezier patch on the square, knot vectors,
+// the reparameterization of h).
 
 #include "libcdgbs/MedialTemplate.hpp"
 #include "libcdgbs/SurfGBS.hpp"
@@ -1255,6 +1258,333 @@ void testLattice() {
     }
 }
 
+// The rows and columns of a template and the blending functions of its
+// vertices.
+void testBlends() {
+    struct Case {
+        std::string name;
+        TemplateDomain domain;
+        double mesh_edge = 0.6;
+    };
+    std::vector<Case> cases;
+    const auto addPolygon = [&](const std::string& name,
+                                const std::vector<std::array<double, 2>>& pts) {
+        Case c;
+        c.name = name;
+        check(polygonDomain(pts, 0.6, c.domain), "blends, " + name + ": domain");
+        cases.push_back(c);
+    };
+    const auto addHoled = [&](const std::string& name,
+                              const std::vector<std::vector<SurfGBS::Ribbon>>& loops,
+                              const std::vector<bool>& closed) {
+        HoledDomain hd;
+        holedDomain(hd, loops, closed);
+        check(hd.ok, "blends, " + name + ": domain");
+        cases.push_back({name, hd.domain, 0.35});
+    };
+    const std::vector<std::array<double, 2>> rect{{0, 0}, {20, 0}, {20, 10}, {0, 10}};
+    addPolygon("square", regularPolygon(4, 10.0));
+    addPolygon("pentagon", regularPolygon(5, 10.0));
+    addPolygon("irregular pentagon", {{0, 0}, {14, -1}, {19, 7}, {9, 14}, {-2, 8}});
+    addPolygon("slender rectangle", {{0, 0}, {30, 0}, {30, 8}, {0, 8}});
+    addHoled("round hole", {polygonLoop({{0, 0}, {10, 0}, {10, 10}, {0, 10}}),
+                            {circleRibbon(8, 5, 5, 2, true)}}, {false, true});
+    addHoled("two holes", {polygonLoop(rect), {circleRibbon(8, 5, 5.2, 2, true)},
+                           {circleRibbon(8, 14, 4.6, 2.2, false)}}, {false, true, true});
+
+    double argmax_plain = 0.0, argmax_reparameterized = 0.0;
+    size_t argmax_count = 0;
+    for (const Case& c : cases) {
+        if (c.domain.points.empty()) {
+            continue;
+        }
+        const size_t n = c.domain.sides(), np = c.domain.points.size();
+        std::vector<char> periodic(n, 0);
+        std::vector<size_t> prev(n), next(n);
+        for (size_t i = 0; i < n; ++i) {
+            next[i] = (i + 1) % n;
+            prev[i] = (i + n - 1) % n;
+        }
+        for (const auto& lp : c.domain.loops) {
+            periodic[lp.first] = lp.periodic ? 1 : 0;
+            for (size_t k = 0; k < lp.count; ++k) {
+                next[lp.first + k] = lp.first + (k + 1) % lp.count;
+                prev[lp.first + k] = lp.first + (k + lp.count - 1) % lp.count;
+            }
+        }
+        for (int depth = 4; depth <= 6; ++depth) {
+            for (int type = 0; type < 2; ++type) {
+                const bool bspline = type == 1;
+                if (!bspline && c.domain.holes() > 0) {
+                    continue; // periodic sides need the B-spline type
+                }
+                const std::string label = "blends, " + c.name + " depth " +
+                                          std::to_string(depth) +
+                                          (bspline ? " B-spline" : " Bezier");
+                std::string error;
+                const auto tpl =
+                    libcdgbs::buildMedialTemplate(c.domain, latticeOptions(depth, bspline), &error);
+                if (!tpl) {
+                    check(false, label + ": template: " + error);
+                    continue;
+                }
+                const auto layers = libcdgbs::templateLayers(*tpl, c.domain, &error);
+                if (!layers) {
+                    check(false, label + ": layers: " + error);
+                    continue;
+                }
+
+                // Rows and columns.
+                const auto boundary = boundaryCounts(*tpl);
+                bool grid = layers->rows.size() == n, ends = true;
+                for (size_t i = 0; grid && i < n; ++i) {
+                    const auto& rows = layers->rows[i];
+                    grid = rows.size() == size_t(depth / 2 + 1);
+                    const size_t cols = size_t(boundary[i]) + (periodic[i] ? 0 : 1);
+                    for (const auto& row : rows) {
+                        grid = grid && row.size() == cols;
+                    }
+                    if (!grid || periodic[i]) {
+                        continue;
+                    }
+                    // The first and last columns are the boundary rows of the
+                    // two adjacent sides, read from the common corner.
+                    for (size_t k = 0; k < rows.size(); ++k) {
+                        const auto& before = layers->rows[prev[i]][0];
+                        const auto& after = layers->rows[next[i]][0];
+                        ends = ends && rows[k].front() == before[before.size() - 1 - k] &&
+                               rows[k].back() == after[k];
+                    }
+                }
+                check(grid, label + ": rows and columns");
+                check(ends, label + ": end columns lie on the adjacent sides");
+                size_t interior = 0;
+                for (int l : layers->layer) {
+                    interior += l >= 2 ? 1 : 0;
+                }
+                if (c.name == "square") {
+                    check(interior == size_t((depth - 3) * (depth - 3)),
+                          label + ": interior vertices of the square");
+                }
+                check(interior > 0, label + ": has interior vertices");
+                // The dual refinement has the same rows and columns.
+                if (c.domain.holes() == 0 && !bspline) {
+                    MedialTemplateOptions dual;
+                    dual.depth = depth;
+                    const auto reference = libcdgbs::buildMedialTemplate(c.domain, dual, &error);
+                    const auto ref_layers =
+                        reference ? libcdgbs::templateLayers(*reference, c.domain, &error)
+                                  : std::nullopt;
+                    bool same = ref_layers.has_value();
+                    for (size_t i = 0; same && i < n; ++i) {
+                        same = ref_layers->rows[i].size() == layers->rows[i].size() &&
+                               ref_layers->rows[i][0].size() == layers->rows[i][0].size();
+                    }
+                    check(same, label + ": the dual refinement has the same rows and columns");
+                }
+
+                libcdgbs::TemplateBlendOptions options;
+                options.type = latticeOptions(depth, bspline).type;
+                const auto blends =
+                    libcdgbs::templateBlendFunctions(*tpl, *layers, c.domain, options, &error);
+                if (!blends) {
+                    check(false, label + ": blends: " + error);
+                    continue;
+                }
+                // Knots: clamped cubic with the columns' s inside, or one
+                // knot per column of a periodic side.
+                bool knots = true;
+                for (size_t i = 0; i < n; ++i) {
+                    const size_t cols = layers->rows[i][0].size();
+                    const auto& u = blends->knots[i];
+                    if (!bspline) {
+                        knots = knots && u.empty();
+                    }
+                    else if (periodic[i]) {
+                        knots = knots && u.size() == cols + 1 &&
+                                std::abs(u.back() - u.front() - 1.0) < 1e-12;
+                    }
+                    else {
+                        knots = knots && u.size() == cols + 4 && u[3] == 0.0 && u[cols] == 1.0;
+                    }
+                    for (size_t k = 0; knots && k + 1 < u.size(); ++k) {
+                        knots = u[k] <= u[k + 1];
+                    }
+                }
+                check(knots, label + ": knot vectors");
+
+                // Non-negative; the sums are those of the functions; on the
+                // boundary the exterior functions sum to 1 and the interior
+                // ones vanish; on a side only its own row 0 is nonzero (apart
+                // from its two corners).
+                double lowest = 0.0, sum_error = 0.0, on_boundary = 0.0, foreign = 0.0;
+                double highest_sum = 0.0;
+                std::vector<double> exterior(np, 0.0), inner(np, 0.0);
+                for (size_t i = 0; i < n; ++i) {
+                    for (size_t k = 0; k < 2; ++k) {
+                        for (size_t j = 0; j < layers->rows[i][k].size(); ++j) {
+                            const auto& f = blends->exterior[i][k][j];
+                            for (size_t p = 0; p < np; ++p) {
+                                lowest = std::min(lowest, f[p]);
+                                exterior[p] += f[p];
+                                for (size_t o = 0; o < n; ++o) {
+                                    const bool corner = c.domain.h[prev[o]][p] < 1e-9 ||
+                                                        c.domain.h[next[o]][p] < 1e-9;
+                                    if (c.domain.h[o][p] < 1e-9 && (o != i || k == 1) &&
+                                        (periodic[o] || !corner)) {
+                                        foreign = std::max(foreign, f[p]);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                for (size_t v = 0; v < tpl->vertices.size(); ++v) {
+                    check(blends->interior[v].empty() == (layers->layer[v] < 2),
+                          label + ": interior functions belong to the interior vertices");
+                    for (size_t p = 0; p < blends->interior[v].size(); ++p) {
+                        lowest = std::min(lowest, blends->interior[v][p]);
+                        inner[p] += blends->interior[v][p];
+                    }
+                }
+                for (size_t p = 0; p < np; ++p) {
+                    sum_error = std::max(sum_error, std::abs(exterior[p] - blends->exterior_sum[p]) +
+                                                        std::abs(inner[p] - blends->interior_sum[p]));
+                    highest_sum = std::max(highest_sum, exterior[p]);
+                    bool boundary_vertex = false;
+                    for (size_t i = 0; i < n; ++i) {
+                        boundary_vertex = boundary_vertex || c.domain.h[i][p] < 1e-9;
+                    }
+                    if (boundary_vertex) {
+                        on_boundary = std::max(on_boundary,
+                                               std::abs(exterior[p] - 1.0) + std::abs(inner[p]));
+                    }
+                }
+                checkBelow(-lowest, 1e-12, label + ": non-negative");
+                checkBelow(sum_error, 1e-12, label + ": sums");
+                checkBelow(on_boundary, 1e-9, label + ": partition of unity on the boundary");
+                checkBelow(foreign, 1e-9, label + ": only a side's own row 0 on its boundary");
+                if (!bspline) {
+                    // With the piecewise weights of the Bezier type the
+                    // exterior functions never exceed a partition of unity.
+                    checkBelow(highest_sum, 1.0 + 1e-9, label + ": exterior sum at most 1");
+                }
+
+                // On the square the Bezier type is the tensor-product Bezier
+                // patch of degree `depth`, whose control net (the lattice)
+                // reproduces the identity map.
+                if (c.name == "square" && !bspline) {
+                    double worst = 0.0;
+                    for (size_t p = 0; p < np; ++p) {
+                        Geometry::Point2D outer(0, 0), middle(0, 0);
+                        for (size_t i = 0; i < n; ++i) {
+                            for (size_t k = 0; k < 2; ++k) {
+                                for (size_t j = 0; j < layers->rows[i][k].size(); ++j) {
+                                    outer += tpl->vertices[layers->rows[i][k][j]].uv *
+                                             blends->exterior[i][k][j][p];
+                                }
+                            }
+                        }
+                        for (size_t v = 0; v < tpl->vertices.size(); ++v) {
+                            if (!blends->interior[v].empty()) {
+                                middle += tpl->vertices[v].uv * blends->interior[v][p];
+                            }
+                        }
+                        if (blends->interior_sum[p] > 1e-12) {
+                            outer += middle * ((1.0 - blends->exterior_sum[p]) /
+                                               blends->interior_sum[p]);
+                        }
+                        worst = std::max(worst, (outer - c.domain.points[p]).norm());
+                    }
+                    // Side 14.1; the parameters and the lattice come from the
+                    // tessellation (mesh edge 0.6).
+                    checkBelow(worst, 0.02, label + ": tensor-product Bezier patch on the square");
+                }
+
+                // B-spline type: the maximum of an interior function lies
+                // near its vertex, and the reparameterization of h brings it
+                // nearer.
+                if (bspline) {
+                    libcdgbs::TemplateBlendOptions plain = options;
+                    plain.reparameterize_h = false;
+                    const auto unshifted =
+                        libcdgbs::templateBlendFunctions(*tpl, *layers, c.domain, plain, &error);
+                    check(unshifted.has_value(), label + ": blends without reparameterization");
+                    double mean = 0.0;
+                    size_t count = 0;
+                    for (size_t v = 0; unshifted && v < tpl->vertices.size(); ++v) {
+                        if (blends->interior[v].empty()) {
+                            continue;
+                        }
+                        size_t best = 0, best_plain = 0;
+                        for (size_t p = 0; p < np; ++p) {
+                            if (blends->interior[v][p] > blends->interior[v][best]) {
+                                best = p;
+                            }
+                            if (unshifted->interior[v][p] > unshifted->interior[v][best_plain]) {
+                                best_plain = p;
+                            }
+                        }
+                        const double d = (c.domain.points[best] - tpl->vertices[v].uv).norm();
+                        mean += d;
+                        argmax_reparameterized += d;
+                        argmax_plain +=
+                            (c.domain.points[best_plain] - tpl->vertices[v].uv).norm();
+                        ++count;
+                        ++argmax_count;
+                    }
+                    checkBelow(mean / double(std::max<size_t>(count, 1)), 2.0 * c.mesh_edge,
+                               label + ": maxima near the vertices");
+                }
+            }
+        }
+    }
+    check(argmax_count > 0 && argmax_reparameterized < 0.9 * argmax_plain,
+          "blends: the reparameterization of h moves the maxima towards the vertices");
+
+    // What is refused.
+    {
+        TemplateDomain domain;
+        check(polygonDomain(regularPolygon(5, 10.0), 0.6, domain), "blends, refusals: domain");
+        std::string error;
+        const auto shallow = libcdgbs::buildMedialTemplate(domain, latticeOptions(3, false), &error);
+        const auto shallow_layers =
+            shallow ? libcdgbs::templateLayers(*shallow, domain, &error) : std::nullopt;
+        check(shallow_layers.has_value(), "blends, refusals: layers at depth 3");
+        if (shallow_layers) {
+            error.clear();
+            check(!libcdgbs::templateBlendFunctions(*shallow, *shallow_layers, domain,
+                                                    libcdgbs::TemplateBlendOptions(), &error) &&
+                      error.find("depth 4") != std::string::npos,
+                  "blends, refusals: depth below 4");
+        }
+        const auto deep = libcdgbs::buildMedialTemplate(domain, latticeOptions(4, false), &error);
+        if (deep && shallow_layers) {
+            error.clear();
+            check(!libcdgbs::templateBlendFunctions(*deep, *shallow_layers, domain,
+                                                    libcdgbs::TemplateBlendOptions(), &error) &&
+                      !error.empty(),
+                  "blends, refusals: layers of another template");
+        }
+        HoledDomain hd;
+        holedDomain(hd, {polygonLoop({{0, 0}, {10, 0}, {10, 10}, {0, 10}}),
+                         {circleRibbon(8, 5, 5, 2, true)}}, {false, true});
+        const auto holed =
+            hd.ok ? libcdgbs::buildMedialTemplate(hd.domain, latticeOptions(4, true), &error)
+                  : std::nullopt;
+        const auto holed_layers =
+            holed ? libcdgbs::templateLayers(*holed, hd.domain, &error) : std::nullopt;
+        check(holed_layers.has_value(), "blends, refusals: holed layers");
+        if (holed_layers) {
+            error.clear();
+            check(!libcdgbs::templateBlendFunctions(*holed, *holed_layers, hd.domain,
+                                                    libcdgbs::TemplateBlendOptions(), &error) &&
+                      error.find("B-spline") != std::string::npos,
+                  "blends, refusals: periodic side with the Bezier type");
+        }
+    }
+}
+
 // Inputs that are refused.
 void testRejections() {
     // Fewer than three sides, or missing fields.
@@ -1388,6 +1718,7 @@ int main() {
     testHoles();
     testCycleSimplification();
     testLattice();
+    testBlends();
 
     if (failures == 0) {
         std::cout << "medial_template_test: all checks passed" << std::endl;
