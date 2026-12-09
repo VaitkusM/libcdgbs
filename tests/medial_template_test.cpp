@@ -20,7 +20,10 @@
 // net on the square); and the rows and columns of the templates with the
 // blending functions of both types (partition of unity and vanishing on the
 // boundary, the tensor-product Bezier patch on the square, knot vectors,
-// the reparameterization of h).
+// the reparameterization of h); and the control points and the patch
+// (exact exterior for Bezier data, a bicubic surface reproduced through the
+// guide fit, affine reproduction of the smoothing, a patch with a periodic
+// hole).
 
 #include "libcdgbs/MedialTemplate.hpp"
 #include "libcdgbs/SurfGBS.hpp"
@@ -1258,6 +1261,78 @@ void testLattice() {
     }
 }
 
+// The columns of every side are in the order of increasing s at every depth
+// and for both refinements, including sides with only three columns.
+void testLayerOrder() {
+    std::vector<std::pair<std::string, TemplateDomain>> cases;
+    const auto addPolygon = [&](const std::string& name,
+                                const std::vector<std::array<double, 2>>& pts) {
+        TemplateDomain domain;
+        check(polygonDomain(pts, 0.6, domain), "layer order, " + name + ": domain");
+        cases.push_back({name, domain});
+    };
+    addPolygon("triangle", regularPolygon(3, 10.0));
+    addPolygon("square", regularPolygon(4, 10.0));
+    addPolygon("pentagon", regularPolygon(5, 10.0));
+    addPolygon("irregular pentagon", {{0, 0}, {14, -1}, {19, 7}, {9, 14}, {-2, 8}});
+    addPolygon("slender rectangle", {{0, 0}, {30, 0}, {30, 8}, {0, 8}});
+    for (int cw = 0; cw < 2; ++cw) {
+        HoledDomain hd;
+        holedDomain(hd, {polygonLoop({{0, 0}, {10, 0}, {10, 10}, {0, 10}}),
+                         {circleRibbon(8, 5, 5, 2, cw == 1)}}, {false, true});
+        check(hd.ok, "layer order, hole: domain");
+        cases.push_back({cw ? "hole cw" : "hole ccw", hd.domain});
+    }
+    for (const auto& c : cases) {
+        const TemplateDomain& domain = c.second;
+        if (domain.points.empty()) {
+            continue;
+        }
+        const libcdgbs::DomainLocator locator(domain.points, domain.tris);
+        std::vector<char> periodic(domain.sides(), 0);
+        for (const auto& lp : domain.loops) {
+            periodic[lp.first] = lp.periodic ? 1 : 0;
+        }
+        for (int depth = 2; depth <= 5; ++depth) {
+            for (int kind = 0; kind < 3; ++kind) { // dual, lattice Bezier, lattice B-spline
+                if (kind == 0 && domain.holes() > 0 && depth > 2) {
+                    continue;
+                }
+                MedialTemplateOptions options = latticeOptions(depth, kind == 2);
+                if (kind == 0) {
+                    options.refinement = MedialTemplateOptions::Refinement::Dual;
+                }
+                const std::string label = "layer order, " + c.first + " depth " +
+                                          std::to_string(depth) + " kind " + std::to_string(kind);
+                std::string error;
+                const auto tpl = libcdgbs::buildMedialTemplate(domain, options, &error);
+                const auto layers =
+                    tpl ? libcdgbs::templateLayers(*tpl, domain, &error) : std::nullopt;
+                if (!layers) {
+                    check(false, label + ": " + error);
+                    continue;
+                }
+                bool increasing = true;
+                for (size_t i = 0; i < domain.sides(); ++i) {
+                    const auto& row = layers->rows[i][0];
+                    std::vector<double> sv;
+                    for (size_t v : row) {
+                        sv.push_back(sideParameter(domain, locator, i, periodic[i] != 0,
+                                                   tpl->vertices[v].uv));
+                    }
+                    for (size_t j = 0; j + 1 < sv.size(); ++j) {
+                        increasing = increasing && sv[j] < sv[j + 1];
+                    }
+                    if (!periodic[i]) {
+                        increasing = increasing && sv.front() < 1e-6 && sv.back() > 1.0 - 1e-6;
+                    }
+                }
+                check(increasing, label + ": columns at increasing s");
+            }
+        }
+    }
+}
+
 // The rows and columns of a template and the blending functions of its
 // vertices.
 void testBlends() {
@@ -1412,6 +1487,29 @@ void testBlends() {
                     }
                 }
                 check(knots, label + ": knot vectors");
+                // The basis along a side: a partition of unity; on a side
+                // with corners the end columns interpolate.
+                double basis_error = 0.0;
+                for (size_t i = 0; i < n; ++i) {
+                    const size_t cols = layers->rows[i][0].size();
+                    for (double t : {0.0, 0.013, 0.37, 0.5, 0.92, 1.0}) {
+                        const auto basis = libcdgbs::templateSideBasis(*blends, i, t);
+                        double sum = 0.0;
+                        for (double x : basis) {
+                            sum += x;
+                        }
+                        basis_error = std::max(basis_error, std::abs(sum - 1.0) +
+                                                               std::abs(double(basis.size()) -
+                                                                        double(cols)));
+                    }
+                    if (!periodic[i]) {
+                        basis_error = std::max(
+                            basis_error,
+                            std::abs(libcdgbs::templateSideBasis(*blends, i, 0.0).front() - 1.0) +
+                                std::abs(libcdgbs::templateSideBasis(*blends, i, 1.0).back() - 1.0));
+                    }
+                }
+                checkBelow(basis_error, 1e-12, label + ": basis along the sides");
 
                 // Non-negative; the sums are those of the functions; on the
                 // boundary the exterior functions sum to 1 and the interior
@@ -1585,6 +1683,546 @@ void testBlends() {
     }
 }
 
+// The cross derivative of an evaluated patch against the boundary data, by
+// one-sided differences: for the mesh vertices close to side i (and away
+// from its corners), (S - C(s)) / h should be T(s) up to O(h). Returns the
+// largest error relative to the size of T; `count` receives the number of
+// vertices used.
+double crossDerivativeError(const TemplateDomain& domain, const Geometry::PointVector& surface,
+                            const libcdgbs::TemplateBoundary& boundary, size_t i,
+                            bool periodic, size_t& count) {
+    double worst = 0.0;
+    count = 0;
+    for (size_t p = 0; p < surface.size(); ++p) {
+        const double h = domain.h[i][p], s = domain.s[i][p];
+        if (!(h > 1e-6 && h < 0.06) || (!periodic && (s < 0.2 || s > 0.8))) {
+            continue;
+        }
+        const Geometry::Vector3D expected = boundary.cross(i, s);
+        const Geometry::Vector3D measured = (surface[p] - boundary.point(i, s)) / h;
+        worst = std::max(worst, (measured - expected).norm() / expected.norm());
+        ++count;
+    }
+    return worst;
+}
+
+// The patch pipeline of a prepared SurfGBS: template, layers, blending
+// functions.
+struct Pipeline {
+    TemplateDomain domain;
+    MedialTemplate tpl;
+    libcdgbs::TemplateLayers layers;
+    libcdgbs::TemplateBlendFunctions blends;
+    bool ok = false;
+};
+void buildPipeline(Pipeline& out, const SurfGBS& surf, int depth, bool bspline,
+                   const std::string& label) {
+    out.ok = false;
+    std::string error;
+    if (!surf.template_domain(out.domain)) {
+        check(false, label + ": domain");
+        return;
+    }
+    const auto tpl = libcdgbs::buildMedialTemplate(out.domain, latticeOptions(depth, bspline), &error);
+    const auto layers = tpl ? libcdgbs::templateLayers(*tpl, out.domain, &error) : std::nullopt;
+    libcdgbs::TemplateBlendOptions options;
+    options.type = latticeOptions(depth, bspline).type;
+    const auto blends =
+        layers ? libcdgbs::templateBlendFunctions(*tpl, *layers, out.domain, options, &error)
+               : std::nullopt;
+    if (!blends) {
+        check(false, label + ": " + error);
+        return;
+    }
+    out.tpl = *tpl;
+    out.layers = *layers;
+    out.blends = *blends;
+    out.ok = true;
+}
+
+// The control points of the patch (exterior by approximation of the
+// boundary data, interior by smoothing or by fitting a guide surface) and
+// its evaluation.
+void testControlPoints() {
+    // A bicubic Bezier surface over the square [0, 10]^2 with straight
+    // boundaries and a bulge inside, given by its four ribbons (the two
+    // outer rows of its control net on each side).
+    const double size = 10.0;
+    Geometry::Point3D net[4][4];
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            const bool inside = i > 0 && i < 3 && j > 0 && j < 3;
+            net[i][j] = Geometry::Point3D(size * i / 3.0, size * j / 3.0,
+                                          inside ? 2.0 + 1.5 * i - 0.8 * j : 0.0);
+        }
+    }
+    const auto ribbonOf = [&](int side) {
+        Geometry::PointVector cpts;
+        for (int c = 0; c < 4; ++c) {
+            // Outer and second row of the net along the side, in the
+            // direction of travel (counter-clockwise).
+            const int along = side < 2 ? c : 3 - c;
+            const int outer = (side == 0 || side == 3) ? 0 : 3;
+            const int second = (side == 0 || side == 3) ? 1 : 2;
+            const bool horizontal = side == 0 || side == 2;
+            cpts.push_back(horizontal ? net[along][outer] : net[outer][along]);
+            cpts.push_back(horizontal ? net[along][second] : net[second][along]);
+        }
+        return SurfGBS::Ribbon(3, 1, Geometry::DoubleVector{0, 0, 0, 0, 1, 1, 1, 1},
+                               Geometry::DoubleVector{0, 0, 1, 1}, cpts);
+    };
+    const auto bernstein3 = [](int k, double t) {
+        const double c[4] = {1, 3, 3, 1};
+        return c[k] * std::pow(t, k) * std::pow(1 - t, 3 - k);
+    };
+    {
+        SurfGBS surf;
+        check(prepare(surf, {{ribbonOf(0), ribbonOf(1), ribbonOf(2), ribbonOf(3)}}, 0.5),
+              "bicubic patch: prepare");
+        const libcdgbs::TemplateBoundary boundary = surf.template_boundary();
+        // The boundary data: the curves of the net, cross derivative 3 x
+        // the row difference; adjacent sides meet in the corners.
+        const Geometry::Point3D mid = boundary.point(0, 0.5);
+        const Geometry::Vector3D across = boundary.cross(0, 0.5);
+        Geometry::Point3D expected(0, 0, 0), expected_across(0, 0, 0);
+        for (int i = 0; i < 4; ++i) {
+            expected += net[i][0] * bernstein3(i, 0.5);
+            expected_across += (net[i][1] - net[i][0]) * (3.0 * bernstein3(i, 0.5));
+        }
+        checkBelow((mid - expected).norm() + (across - expected_across).norm(), 1e-12,
+                   "bicubic patch: boundary data");
+        checkBelow((boundary.point(0, 1.0) - boundary.point(1, 0.0)).norm() +
+                       (boundary.point(3, 1.0) - boundary.point(0, 0.0)).norm(),
+                   1e-12, "bicubic patch: sides meet in the corners");
+
+        for (int depth = 4; depth <= 6; ++depth) {
+            const std::string label = "bicubic patch depth " + std::to_string(depth);
+            Pipeline pl;
+            buildPipeline(pl, surf, depth, false, label);
+            if (!pl.ok) {
+                continue;
+            }
+            // The exterior control points reproduce the cubic boundary data
+            // exactly (degree elevation).
+            libcdgbs::TemplateControlPoints cps;
+            libcdgbs::TemplateExteriorFit report;
+            std::string error;
+            if (!libcdgbs::fitTemplateExterior(pl.layers, pl.blends, boundary, cps, &report,
+                                               &error)) {
+                check(false, label + ": exterior: " + error);
+                continue;
+            }
+            for (size_t i = 0; i < 4; ++i) {
+                checkBelow(report.position_error[i], 1e-9, label + ": exact boundary curve");
+                checkBelow(report.cross_error[i], 1e-9, label + ": exact cross derivative");
+                check(report.cross_size[i] > 1.0, label + ": cross derivative size reported");
+            }
+            // The surface itself at the domain vertices. Its parameters are
+            // the distance parameters of the sides x = 0 (side 3) and y = 0
+            // (side 0), which are linear on the square. (The side parameter
+            // s is not: it is left free on the opposite side.)
+            Geometry::PointVector truth;
+            for (size_t p = 0; p < pl.domain.points.size(); ++p) {
+                const double u = pl.domain.h[3][p], v = pl.domain.h[0][p];
+                Geometry::Point3D q(0, 0, 0);
+                for (int i = 0; i < 4; ++i) {
+                    for (int j = 0; j < 4; ++j) {
+                        q += net[i][j] * (bernstein3(i, u) * bernstein3(j, v));
+                    }
+                }
+                truth.push_back(q);
+            }
+            // Smoothed interior: a patch through the boundary, but not the
+            // surface (the smoothing knows nothing of the bulge's size).
+            check(libcdgbs::placeTemplateInterior(pl.tpl, pl.layers, pl.blends, pl.domain,
+                                                  libcdgbs::TemplateInteriorOptions(), cps,
+                                                  &error),
+                  label + ": smoothing: " + error);
+            Geometry::PointVector surface =
+                libcdgbs::evaluateTemplatePatch(pl.layers, pl.blends, cps);
+            check(surface.size() == truth.size(), label + ": evaluation");
+            double on_boundary = 0.0, smoothed = 0.0;
+            for (size_t p = 0; p < surface.size(); ++p) {
+                bool boundary_vertex = false;
+                for (size_t i = 0; i < 4; ++i) {
+                    boundary_vertex = boundary_vertex || pl.domain.h[i][p] < 1e-9;
+                }
+                const double d = (surface[p] - truth[p]).norm();
+                smoothed = std::max(smoothed, d);
+                if (boundary_vertex) {
+                    on_boundary = std::max(on_boundary, d);
+                }
+            }
+            checkBelow(on_boundary, 1e-9, label + ": the patch interpolates the boundary");
+            const libcdgbs::TemplateControlPoints smoothed_cps = cps;
+            // The cross derivative of the patch is the one asked for, for
+            // both types (first-order differences on a mesh of edge 0.5).
+            for (int type = 0; type < 2; ++type) {
+                Pipeline other;
+                buildPipeline(other, surf, depth, type == 1, label);
+                libcdgbs::TemplateControlPoints c2;
+                if (!other.ok ||
+                    !libcdgbs::fitTemplateExterior(other.layers, other.blends, boundary, c2,
+                                                   nullptr, &error) ||
+                    !libcdgbs::placeTemplateInterior(other.tpl, other.layers, other.blends,
+                                                     other.domain,
+                                                     libcdgbs::TemplateInteriorOptions(), c2,
+                                                     &error)) {
+                    check(false, label + ": cross-derivative pipeline: " + error);
+                    continue;
+                }
+                const auto patch = libcdgbs::evaluateTemplatePatch(other.layers, other.blends, c2);
+                for (size_t i = 0; i < 4; ++i) {
+                    size_t used = 0;
+                    const double e =
+                        crossDerivativeError(other.domain, patch, boundary, i, false, used);
+                    check(used > 0, label + ": vertices near side " + std::to_string(i));
+                    checkBelow(e, 0.25, label + (type ? " B-spline" : " Bezier") +
+                                            ": cross derivative on side " + std::to_string(i));
+                }
+            }
+            // Fitted to the surface as the guide, without regularization:
+            // the Bezier-type patch of this depth contains the bicubic
+            // surface, so it is reproduced (up to the accuracy of the
+            // harmonic parameters on the mesh, edge 0.5).
+            check(libcdgbs::fitTemplateInteriorToGuide(pl.layers, pl.blends, truth, 0.0, cps,
+                                                       &error),
+                  label + ": guide fit: " + error);
+            surface = libcdgbs::evaluateTemplatePatch(pl.layers, pl.blends, cps);
+            double fitted = 0.0;
+            for (size_t p = 0; p < surface.size(); ++p) {
+                fitted = std::max(fitted, (surface[p] - truth[p]).norm());
+            }
+            checkBelow(fitted, 0.01, label + ": the bicubic surface is reproduced");
+            // (The smoothing alone is within 0.02 to 0.08 of it: all of a
+            // bicubic net lies in the two outer rows of its ribbons.)
+            checkBelow(smoothed, 0.2, label + ": the smoothed patch is near the surface");
+            check(fitted < 0.5 * smoothed, label + ": the guide fit improves on the smoothing");
+            // A strong regularization keeps the control points where they
+            // were (the smoothed ones, which the plain fit moved).
+            libcdgbs::TemplateControlPoints kept = smoothed_cps;
+            check(libcdgbs::fitTemplateInteriorToGuide(pl.layers, pl.blends, truth, 1e9, kept,
+                                                       &error),
+                  label + ": regularized guide fit");
+            double moved = 0.0, apart = 0.0;
+            for (size_t v = 0; v < kept.interior.size(); ++v) {
+                moved = std::max(moved, (kept.interior[v] - smoothed_cps.interior[v]).norm());
+                apart = std::max(apart, (cps.interior[v] - smoothed_cps.interior[v]).norm());
+            }
+            checkBelow(moved, 1e-6, label + ": strong regularization keeps the control points");
+            check(apart > 1e-3, label + ": the plain fit moves the control points");
+            // A moderate weight: the result minimizes
+            //   mean |S - guide|^2 + weight * mean |C - C_start|^2,
+            // so it is no worse than the start and than the plain fit.
+            const double weight = 0.05;
+            libcdgbs::TemplateControlPoints balanced = smoothed_cps;
+            check(libcdgbs::fitTemplateInteriorToGuide(pl.layers, pl.blends, truth, weight,
+                                                       balanced, &error),
+                  label + ": balanced guide fit");
+            const auto objective = [&](const libcdgbs::TemplateControlPoints& c) {
+                const auto at = libcdgbs::evaluateTemplatePatch(pl.layers, pl.blends, c);
+                double deviation = 0.0, displacement = 0.0;
+                size_t interior = 0;
+                for (size_t p = 0; p < at.size(); ++p) {
+                    deviation += (at[p] - truth[p]).normSqr();
+                }
+                for (size_t v = 0; v < c.interior.size(); ++v) {
+                    if (pl.layers.layer[v] >= 2) {
+                        displacement += (c.interior[v] - smoothed_cps.interior[v]).normSqr();
+                        ++interior;
+                    }
+                }
+                return deviation / double(at.size()) + weight * displacement / double(interior);
+            };
+            const double best = objective(balanced);
+            check(best <= objective(smoothed_cps) * (1.0 + 1e-9) &&
+                      best <= objective(cps) * (1.0 + 1e-9) && best < objective(smoothed_cps),
+                  label + ": the balanced fit minimizes its objective");
+            // ... also against small changes of one control point.
+            bool minimal = true;
+            for (size_t v = 0; v < balanced.interior.size() && minimal; ++v) {
+                if (pl.layers.layer[v] < 2) {
+                    continue;
+                }
+                for (int c = 0; c < 3; ++c) {
+                    for (double step : {-1e-3, 1e-3}) {
+                        libcdgbs::TemplateControlPoints moved_cps = balanced;
+                        moved_cps.interior[v][c] += step;
+                        minimal = minimal && objective(moved_cps) >= best * (1.0 - 1e-12);
+                    }
+                }
+                break; // one control point is enough
+            }
+            check(minimal, label + ": the balanced fit is a minimum");
+        }
+    }
+
+    // Smoothing reproduces affine maps: with the exterior control points at
+    // an affine image of their vertices and the weights computed at the
+    // vertex positions, the interior ones land on the same image, for every
+    // order. Also on a domain with a hole.
+    const auto affine = [](const Geometry::Point2D& p) {
+        return Geometry::Point3D(2.0 * p[0] + 0.3 * p[1] + 1.0, -0.5 * p[0] + 1.5 * p[1],
+                                 0.2 * p[0] - 0.1 * p[1] + 3.0);
+    };
+    for (int holed = 0; holed < 2; ++holed) {
+        SurfGBS surf;
+        SurfGBS::InputParams params;
+        params.target_length = 0.5;
+        const std::vector<std::vector<SurfGBS::Ribbon>> loops =
+            holed ? std::vector<std::vector<SurfGBS::Ribbon>>{
+                        polygonLoop({{0, 0}, {20, 0}, {20, 10}, {0, 10}}),
+                        {circleRibbon(8, 8, 5.5, 2, true)}}
+                  : std::vector<std::vector<SurfGBS::Ribbon>>{
+                        polygonLoop({{0, 0}, {14, -1}, {19, 7}, {9, 14}, {-2, 8}})};
+        const std::string name = holed ? "affine, hole" : "affine, pentagon";
+        const bool loaded = surf.load_ribbons(loops, params, {}, nullptr,
+                                              holed ? std::vector<bool>{false, true}
+                                                    : std::vector<bool>{}) &&
+                            surf.compute_domain_boundary() && surf.compute_domain_mesh() &&
+                            surf.compute_local_parameters();
+        check(loaded, name + ": prepare");
+        if (!loaded) {
+            continue;
+        }
+        for (int depth = 4; depth <= 5; ++depth) {
+            const std::string label = name + " depth " + std::to_string(depth);
+            Pipeline pl;
+            buildPipeline(pl, surf, depth, true, label);
+            if (!pl.ok) {
+                continue;
+            }
+            libcdgbs::TemplateControlPoints cps;
+            cps.interior.assign(pl.tpl.vertices.size(), Geometry::Point3D(0, 0, 0));
+            for (const auto& rows : pl.layers.rows) {
+                cps.exterior.emplace_back();
+                for (size_t k = 0; k < 2; ++k) {
+                    cps.exterior.back().emplace_back();
+                    for (size_t v : rows[k]) {
+                        cps.exterior.back().back().push_back(affine(pl.tpl.vertices[v].uv));
+                    }
+                }
+            }
+            for (int order = 1; order <= 3; ++order) {
+                libcdgbs::TemplateInteriorOptions options;
+                options.order = order;
+                options.at_maxima = false;
+                std::string error;
+                if (!libcdgbs::placeTemplateInterior(pl.tpl, pl.layers, pl.blends, pl.domain,
+                                                     options, cps, &error)) {
+                    check(false, label + " order " + std::to_string(order) + ": " + error);
+                    continue;
+                }
+                double worst = 0.0;
+                size_t interior = 0;
+                for (size_t v = 0; v < pl.tpl.vertices.size(); ++v) {
+                    if (pl.layers.layer[v] >= 2) {
+                        ++interior;
+                        worst = std::max(worst,
+                                         (cps.interior[v] - affine(pl.tpl.vertices[v].uv)).norm());
+                    }
+                }
+                check(interior > 0, label + ": has interior vertices");
+                checkBelow(worst, 1e-7, label + " order " + std::to_string(order) +
+                                            ": affine maps are reproduced");
+            }
+        }
+    }
+
+    // A domain with a periodic hole, B-spline type: the straight cubic sides
+    // are reproduced, the circle is approximated in the periodic basis of
+    // the template; the patch is planar, finite and through the boundary
+    // within the accuracy of that approximation.
+    {
+        SurfGBS surf;
+        SurfGBS::InputParams params;
+        params.target_length = 0.35;
+        const bool loaded =
+            surf.load_ribbons({polygonLoop({{0, 0}, {10, 0}, {10, 10}, {0, 10}}),
+                               {circleRibbon(8, 5, 5, 2, true)}},
+                              params, {}, nullptr, {false, true}) &&
+            surf.compute_domain_boundary() && surf.compute_domain_mesh() &&
+            surf.compute_local_parameters();
+        check(loaded, "hole patch: prepare");
+        const libcdgbs::TemplateBoundary boundary = surf.template_boundary();
+        if (loaded) {
+            checkBelow((boundary.point(4, 0.3) - boundary.point(4, 1.3)).norm() +
+                           (boundary.point(4, 0.0) - boundary.point(4, 1.0)).norm(),
+                       1e-9, "hole patch: periodic boundary data");
+        }
+        for (int depth = 4; loaded && depth <= 6; ++depth) {
+            const std::string label = "hole patch depth " + std::to_string(depth);
+            Pipeline pl;
+            buildPipeline(pl, surf, depth, true, label);
+            if (!pl.ok) {
+                continue;
+            }
+            libcdgbs::TemplateControlPoints cps;
+            libcdgbs::TemplateExteriorFit report;
+            std::string error;
+            if (!libcdgbs::fitTemplateExterior(pl.layers, pl.blends, boundary, cps, &report,
+                                               &error)) {
+                check(false, label + ": exterior: " + error);
+                continue;
+            }
+            for (size_t i = 0; i < 4; ++i) {
+                checkBelow(report.position_error[i], 1e-9, label + ": straight sides are exact");
+            }
+            // Radius 2: within 1% of it.
+            checkBelow(report.position_error[4], 0.02, label + ": circle approximated");
+            check(libcdgbs::placeTemplateInterior(pl.tpl, pl.layers, pl.blends, pl.domain,
+                                                  libcdgbs::TemplateInteriorOptions(), cps,
+                                                  &error),
+                  label + ": smoothing: " + error);
+            const Geometry::PointVector surface =
+                libcdgbs::evaluateTemplatePatch(pl.layers, pl.blends, cps);
+            double off_plane = 0.0, outer = 0.0, hole = 0.0;
+            bool finite = surface.size() == pl.domain.points.size();
+            for (size_t p = 0; p < surface.size(); ++p) {
+                finite = finite && std::isfinite(surface[p][0]) && std::isfinite(surface[p][1]);
+                off_plane = std::max(off_plane, std::abs(surface[p][2]));
+                for (size_t i = 0; i < 5; ++i) {
+                    if (pl.domain.h[i][p] > 1e-9) {
+                        continue;
+                    }
+                    const double d =
+                        (surface[p] - boundary.point(i, pl.domain.s[i][p])).norm();
+                    (i == 4 ? hole : outer) = std::max(i == 4 ? hole : outer, d);
+                }
+            }
+            check(finite, label + ": finite");
+            checkBelow(off_plane, 1e-9, label + ": planar data gives a planar patch");
+            checkBelow(outer, 1e-9, label + ": through the straight sides");
+            checkBelow(hole, report.position_error[4] + 1e-9, label + ": through the hole curve");
+            // The cross derivative on the hole. (Differences cannot show it
+            // here: the first ring of mesh vertices around the hole is at h
+            // of about 0.15, where the interior control points already have
+            // a tenth of the weight.) Instead, exactly: the exterior
+            // functions of a row of the periodic side add up to the
+            // Bernstein polynomial of that row in the side's own h, so the
+            // patch has the curve sum N_j E_j0 and the cross derivative
+            // depth * sum N_j (E_j1 - E_j0) there, and the fit reproduces
+            // the given cross derivative in that form.
+            double row_sums = 0.0;
+            for (size_t p = 0; p < pl.domain.points.size(); ++p) {
+                const double h = std::min(1.0, std::max(0.0, pl.domain.h[4][p]));
+                double sum0 = 0.0, sum1 = 0.0;
+                for (size_t j = 0; j < pl.layers.rows[4][0].size(); ++j) {
+                    sum0 += pl.blends.exterior[4][0][j][p];
+                    sum1 += pl.blends.exterior[4][1][j][p];
+                }
+                row_sums = std::max(row_sums,
+                                    std::abs(sum0 - std::pow(1.0 - h, depth)) +
+                                        std::abs(sum1 - depth * h * std::pow(1.0 - h, depth - 1)));
+            }
+            checkBelow(row_sums, 1e-12, label + ": rows of the periodic side are Bernstein in h");
+            checkBelow(report.cross_error[4], 0.05 * report.cross_size[4],
+                       label + ": cross derivative of the hole approximated");
+        }
+    }
+
+    // A C1 loop of four cubic Bezier arcs: its boundary data are those of
+    // the periodic spline it is blended as (through the two middle control
+    // columns of every arc), which is what the library's own GBS surface
+    // has on that loop.
+    {
+        std::vector<SurfGBS::Ribbon> arcs;
+        const double k = 0.5522847498, cx = 5.0, cy = 4.8, r = 1.8;
+        for (size_t q = 0; q < 4; ++q) {
+            const double a0 = 0.5 * kPi * double(q), a1 = a0 + 0.5 * kPi;
+            const double p0[2] = {std::cos(a0), std::sin(a0)}, p3[2] = {std::cos(a1), std::sin(a1)};
+            const double unit[4][2] = {{p0[0], p0[1]},
+                                       {p0[0] - k * p0[1], p0[1] + k * p0[0]},
+                                       {p3[0] + k * p3[1], p3[1] - k * p3[0]},
+                                       {p3[0], p3[1]}};
+            Geometry::PointVector cpts;
+            for (const auto& u : unit) {
+                cpts.push_back({cx + r * u[0], cy + r * u[1], 0.0});
+                cpts.push_back({cx + (r + 0.3) * u[0], cy + (r + 0.3) * u[1], 0.0});
+            }
+            arcs.emplace_back(3, 1, Geometry::DoubleVector{0, 0, 0, 0, 1, 1, 1, 1},
+                              Geometry::DoubleVector{0, 0, 1, 1}, cpts);
+        }
+        SurfGBS surf;
+        SurfGBS::InputParams params;
+        params.target_length = 0.35;
+        params.merge_inner_c1 = true;
+        libcdgbs::Mesh mesh;
+        const bool loaded =
+            surf.load_ribbons({polygonLoop({{0, 0}, {10, 0}, {10, 10}, {0, 10}}), arcs}, params) &&
+            surf.compute_domain_boundary() && surf.compute_domain_mesh() &&
+            surf.compute_local_parameters() && surf.compute_blend_functions() &&
+            surf.evaluate_mesh(mesh);
+        check(loaded, "C1 loop patch: prepare");
+        Pipeline pl;
+        if (loaded) {
+            buildPipeline(pl, surf, 4, true, "C1 loop patch");
+        }
+        if (pl.ok) {
+            const libcdgbs::TemplateBoundary boundary = surf.template_boundary();
+            checkBelow((boundary.point(4, 0.2) - boundary.point(4, 1.2)).norm(), 1e-12,
+                       "C1 loop patch: periodic boundary data");
+            // The library's surface on the loop is this curve.
+            double on_loop = 0.0;
+            size_t used = 0;
+            for (size_t p = 0; p < pl.domain.points.size(); ++p) {
+                if (pl.domain.h[4][p] > 1e-9) {
+                    continue;
+                }
+                const auto& q = mesh.point(mesh.vertex_handle(static_cast<unsigned int>(p)));
+                on_loop = std::max(on_loop, (Geometry::Point3D(q[0], q[1], q[2]) -
+                                             boundary.point(4, pl.domain.s[4][p])).norm());
+                ++used;
+            }
+            check(used > 8, "C1 loop patch: boundary vertices");
+            checkBelow(on_loop, 1e-9, "C1 loop patch: boundary data match the GBS surface");
+            libcdgbs::TemplateControlPoints cps;
+            libcdgbs::TemplateExteriorFit report;
+            std::string error;
+            check(libcdgbs::fitTemplateExterior(pl.layers, pl.blends, boundary, cps, &report,
+                                                &error),
+                  "C1 loop patch: exterior: " + error);
+            if (report.position_error.size() == 5) {
+                checkBelow(report.position_error[4], 0.02, "C1 loop patch: loop approximated");
+            }
+        }
+    }
+
+    // What is refused.
+    {
+        SurfGBS surf;
+        check(prepare(surf, {polygonLoop(regularPolygon(5, 10.0))}, 0.6), "control refusals: prepare");
+        Pipeline pl;
+        buildPipeline(pl, surf, 4, false, "control refusals");
+        if (pl.ok) {
+            libcdgbs::TemplateControlPoints cps;
+            std::string error;
+            check(!libcdgbs::fitTemplateExterior(pl.layers, pl.blends, libcdgbs::TemplateBoundary(),
+                                                 cps, nullptr, &error) &&
+                      !error.empty(),
+                  "control refusals: no boundary data");
+            check(libcdgbs::evaluateTemplatePatch(pl.layers, pl.blends, cps).empty(),
+                  "control refusals: evaluation without control points");
+            check(libcdgbs::fitTemplateExterior(pl.layers, pl.blends, surf.template_boundary(), cps,
+                                                nullptr, &error),
+                  "control refusals: exterior");
+            libcdgbs::TemplateInteriorOptions options;
+            options.order = 4;
+            error.clear();
+            check(!libcdgbs::placeTemplateInterior(pl.tpl, pl.layers, pl.blends, pl.domain, options,
+                                                   cps, &error) &&
+                      !error.empty(),
+                  "control refusals: order 4");
+            error.clear();
+            check(!libcdgbs::fitTemplateInteriorToGuide(pl.layers, pl.blends,
+                                                        Geometry::PointVector(3), 1.0, cps,
+                                                        &error) &&
+                      !error.empty(),
+                  "control refusals: guide of the wrong size");
+        }
+    }
+}
+
 // Inputs that are refused.
 void testRejections() {
     // Fewer than three sides, or missing fields.
@@ -1718,7 +2356,9 @@ int main() {
     testHoles();
     testCycleSimplification();
     testLattice();
+    testLayerOrder();
     testBlends();
+    testControlPoints();
 
     if (failures == 0) {
         std::cout << "medial_template_test: all checks passed" << std::endl;

@@ -5,9 +5,94 @@
 #include "libcdgbs/MedialTemplate.hpp"
 #include "libcdgbs/SurfGBS.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 
 using namespace libcdgbs;
+
+TemplateBoundary SurfGBS::template_boundary() const
+{
+  // The ribbon and its own parameter for a side of the template domain: a
+  // periodic loop is one side over all its ribbons, ribbon r covering
+  // [r / N, (r + 1) / N).
+  struct Place {
+    size_t loop = 0, ribbon = 0;
+    double u = 0.0;
+  };
+  const SurfGBS* self = this;
+  const auto place = [self](size_t side, double s) {
+    Place out;
+    size_t first = 0;
+    for (size_t loop = 0; loop < self->num_loops; ++loop) {
+      const bool closed = loop < self->periodic.size() && self->periodic[loop];
+      const size_t count = closed ? 1 : self->num_sides[loop];
+      if (side < first + count) {
+        out.loop = loop;
+        if (closed) {
+          const double n = double(self->num_sides[loop]);
+          const double t = (s - std::floor(s)) * n;
+          out.ribbon = std::min(size_t(t), self->num_sides[loop] - 1);
+          out.u = t - double(out.ribbon);
+        }
+        else {
+          out.ribbon = side - first;
+          out.u = std::min(std::max(s, 0.0), 1.0);
+        }
+        return out;
+      }
+      first += count;
+    }
+    return out;
+  };
+  // A C1 loop of Bezier ribbons (merge_inner_c1) is blended as ONE periodic
+  // C1 cubic spline through the two middle columns of every ribbon (see
+  // compute_blend_functions); the end columns of the ribbons are not used.
+  const auto c1Loop = [self](size_t loop) {
+    return loop < self->periodic.size() && self->periodic[loop] &&
+           !(loop < self->periodic_ribbon.size() && self->periodic_ribbon[loop]);
+  };
+  // Row `row` of that spline at s, or (difference = true) row 1 - row 0.
+  const auto c1Row = [self](size_t loop, double s, bool difference) {
+    const size_t count = self->num_sides[loop];
+    const std::vector<double> basis = periodicC1CubicBSplineBasis(s, count);
+    Geometry::Point3D sum(0.0, 0.0, 0.0);
+    for (size_t r = 0; r < count; ++r) {
+      for (size_t c = 0; c < 2; ++c) {
+        const auto& ribbon = self->ribbons[loop][r];
+        Geometry::Point3D term = ribbon.controlPoint(c + 1, 0);
+        if (difference) {
+          term = ribbon.controlPoint(c + 1, 1) - term;
+        }
+        sum += term * basis[2 * r + c];
+      }
+    }
+    return sum;
+  };
+  TemplateBoundary boundary;
+  boundary.point = [self, place, c1Loop, c1Row](size_t side, double s) {
+    const Place at = place(side, s);
+    if (c1Loop(at.loop)) {
+      return c1Row(at.loop, s, false);
+    }
+    return self->ribbons[at.loop][at.ribbon].eval(at.u, 0.0);
+  };
+  boundary.cross = [self, place, c1Loop, c1Row](size_t side, double s) -> Geometry::Vector3D {
+    const Place at = place(side, s);
+    if (c1Loop(at.loop)) {
+      // The blend sum_k B^d_k(h / drawback) row_k has the cross derivative
+      // (d / drawback) (row 1 - row 0): cross_derivative_scale times the
+      // V-degree of the ribbon.
+      const double deg_v =
+        double(std::max<size_t>(self->ribbons[at.loop][at.ribbon].basisV().degree(), 1));
+      return c1Row(at.loop, s, true) * (self->cross_derivative_scale(at.loop, at.ribbon) * deg_v);
+    }
+    Geometry::VectorMatrix derivatives;
+    self->ribbons[at.loop][at.ribbon].eval(at.u, 0.0, 1, derivatives);
+    return derivatives[0][1] * self->cross_derivative_scale(at.loop, at.ribbon);
+  };
+  return boundary;
+}
 
 bool SurfGBS::template_domain(TemplateDomain& domain, const Mesh* surface) const
 {

@@ -88,6 +88,8 @@ void bsplineAll(const std::vector<double> &knots, size_t degree, double t,
     size_t span = degree;
     while (span + 1 < count && t >= knots[span + 1])
         ++span;
+    while (span > degree && !(knots[span] < knots[span + 1]))
+        --span; // t = 1 with a knot of higher multiplicity at the end
     std::vector<double> n(degree + 1, 0.0), left(degree + 1, 0.0), right(degree + 1, 0.0);
     n[0] = 1.0;
     for (size_t j = 1; j <= degree; ++j) {
@@ -106,7 +108,34 @@ void bsplineAll(const std::vector<double> &knots, size_t degree, double t,
         out[span - degree + j] = n[j];
 }
 
+/// The coefficient c1 of the quadratic reparameterization
+///     h^ = c1 * 2 h (1 - h) + h^2
+/// that takes hv, the h of a vertex of row k, to k / depth (Vaitkus et al.
+/// 2025, Appendix D); 1/2 is the identity. Clamped to [0, 1], where h^ is
+/// monotone.
+double reparameterization(double hv, size_t k, size_t depth) {
+    const double denom = 2.0 * hv * (1.0 - hv);
+    if (denom <= 1e-10)
+        return 0.5;
+    return clamp01((double(k) / double(depth) - hv * hv) / denom);
+}
+
 } // namespace
+
+std::vector<double> templateSideBasis(const TemplateBlendFunctions &blends, size_t side,
+                                      double s) {
+    std::vector<double> basis;
+    if (side >= blends.exterior.size() || blends.exterior[side].empty())
+        return basis;
+    const size_t cols = blends.exterior[side][0].size();
+    if (side < blends.periodic.size() && blends.periodic[side])
+        return SurfGBS::periodicBSplineBasis(3, blends.knots[side], s - blends.knots[side][0]);
+    if (blends.type == MedialTemplateOptions::Type::BSpline)
+        bsplineAll(blends.knots[side], 3, s, basis);
+    else
+        bernsteinAll(cols - 1, clamp01(s), basis);
+    return basis;
+}
 
 std::optional<TemplateLayers> templateLayers(const MedialTemplate &tpl,
                                              const TemplateDomain &domain,
@@ -179,15 +208,16 @@ std::optional<TemplateLayers> templateLayers(const MedialTemplate &tpl,
                            tpl.vertices[row[j]].uv, s[j]))
                 return fail("a template vertex lies outside the domain mesh");
         if (!periodic[i]) {
-            if (s[1] > s[row.size() - 2])
+            // s is 0 at the side's first corner and 1 at its last.
+            if (s.front() > s.back())
                 std::reverse(row.begin(), row.end());
         } else {
-            double turn = 0;
-            for (size_t j = 0; j < row.size(); ++j) {
-                const double step = s[(j + 1) % row.size()] - s[j];
-                turn += step - std::round(step);
-            }
-            if (turn < 0) {
+            // Around the loop, increasing s (mod 1) falls back once, at the
+            // seam; decreasing s falls at every step but one.
+            size_t falls = 0;
+            for (size_t j = 0; j < row.size(); ++j)
+                falls += s[(j + 1) % row.size()] < s[j] ? 1 : 0;
+            if (2 * falls > row.size()) {
                 std::reverse(row.begin(), row.end());
                 std::reverse(s.begin(), s.end());
             }
@@ -260,14 +290,35 @@ templateBlendFunctions(const MedialTemplate &tpl, const TemplateLayers &layers,
             next[i] = (i + 1) % n;
             prev[i] = (i + n - 1) % n;
         }
-    else
-        for (const auto &lp : domain.loops)
+    else {
+        size_t listed = 0;
+        for (const auto &lp : domain.loops) {
+            if (lp.first != listed || lp.count == 0 || lp.first + lp.count > n)
+                return fail("the loops of the domain do not match its sides");
             for (size_t k = 0; k < lp.count; ++k) {
                 next[lp.first + k] = lp.first + (k + 1) % lp.count;
                 prev[lp.first + k] = lp.first + (k + lp.count - 1) % lp.count;
             }
+            listed += lp.count;
+        }
+        if (listed != n)
+            return fail("the loops of the domain do not match its sides");
+    }
+    if (layers.layer.size() != nv)
+        return fail("the layers do not belong to the template");
+    for (size_t i = 0; i < n; ++i)
+        if (domain.s[i].size() != np || domain.h[i].size() != np)
+            return fail("the domain is missing parameters");
+    for (const auto &rows : layers.rows)
+        for (const auto &row : rows)
+            for (size_t v : row)
+                if (v >= nv)
+                    return fail("the layers do not belong to the template");
 
     TemplateBlendFunctions out;
+    out.type = options.type;
+    out.depth = tpl.depth;
+    out.periodic = periodic;
     out.knots.assign(n, {});
     out.exterior.assign(n, {});
     out.interior.assign(nv, {});
@@ -315,8 +366,14 @@ templateBlendFunctions(const MedialTemplate &tpl, const TemplateLayers &layers,
             if (cols < 5)
                 return fail("side " + std::to_string(i) + " has fewer than five columns");
             out.knots[i].assign(4, 0.0);
-            for (size_t j = 2; j + 2 < cols; ++j)
-                out.knots[i].push_back(std::max(out.knots[i].back(), clamp01(s[j])));
+            for (size_t j = 2; j + 2 < cols; ++j) {
+                // Strictly inside (0, 1): a knot at an end would take the
+                // interpolation of the end point away from the end column.
+                if (!(s[j] > 0.0 && s[j] < 1.0 && s[j] >= out.knots[i].back()))
+                    return fail("the columns of side " + std::to_string(i) +
+                                " are not at increasing s inside the side");
+                out.knots[i].push_back(s[j]);
+            }
             out.knots[i].insert(out.knots[i].end(), 4, 1.0);
             // The share of alpha in the weight of column j: the B-spline
             // coefficients of the cubic B_0 + B_1 = 1 - 3 t^2 + 2 t^3, by its
@@ -366,7 +423,7 @@ templateBlendFunctions(const MedialTemplate &tpl, const TemplateLayers &layers,
                 beta = (hp < eps && h < eps) ? 0.5 : hp * hp / (hp * hp + h * h);
             }
             for (size_t k = 0; k < rows.size(); ++k) {
-                if (!(bspline && options.reparameterize_h && k >= 1))
+                if (!(bspline && options.reparameterize_h && k >= 2))
                     bernsteinAll(depth, h, across);
                 for (size_t j = 0; j < cols; ++j) {
                     const size_t v = rows[k][j];
@@ -384,16 +441,16 @@ templateBlendFunctions(const MedialTemplate &tpl, const TemplateLayers &layers,
                         else if (j + 2 >= cols)
                             mu = beta;
                     }
-                    if (bspline && options.reparameterize_h && k >= 1) {
+                    if (bspline && options.reparameterize_h && k >= 2) {
                         // Quadratic reparameterization of h that takes the h
                         // of the vertex to k / depth, where the Bernstein
-                        // polynomial of row k has its maximum.
-                        const double hv = vertex_h[i][k][j];
-                        const double denom = 2.0 * hv * (1.0 - hv);
-                        const double c1 =
-                            denom > eps
-                                ? clamp01((double(k) / double(depth) - hv * hv) / denom)
-                                : 0.5;
+                        // polynomial of row k has its maximum. Interior rows
+                        // only: rows 0 and 1 keep h, so that the boundary
+                        // curve and the cross derivative are those of the
+                        // control points in the usual way (applied to row 1
+                        // it flattens the function at the boundary, which
+                        // moves the fitted control points far off).
+                        const double c1 = reparameterization(vertex_h[i][k][j], k, depth);
                         bernsteinAll(depth, c1 * 2.0 * h * (1.0 - h) + h * h, across);
                     }
                     const double sigma = mu * basis[j] * across[k];

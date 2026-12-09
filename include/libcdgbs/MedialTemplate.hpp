@@ -475,6 +475,8 @@ struct TemplateBlendOptions {
     MedialTemplateOptions::Type type = MedialTemplateOptions::Type::Bezier;
     /// B-spline type: reparameterize h per vertex so that the Bernstein
     /// polynomial of its row has its maximum at the vertex (2025, App. D).
+    /// Applied to the interior rows (2 and deeper) only: rows 0 and 1 keep
+    /// h, so the exterior functions are GBS blends of cross-degree `depth`.
     bool reparameterize_h = true;
 };
 
@@ -484,6 +486,9 @@ struct TemplateBlendOptions {
 /// with D the depth, B the Bernstein polynomials, N_j the basis along the
 /// side (see TemplateBlendOptions) and mu the rational weights that remove
 /// the side's contribution on its two neighbours (1 on a periodic side).
+/// On a side the patch therefore has the boundary curve sum_j N_j(s) E_j0
+/// and the cross derivative D * sum_j N_j(s) (E_j1 - E_j0) with respect
+/// to h.
 ///  - B-spline type, side with corners: cubic and clamped, the interior
 ///    knots being the s of the columns 2 .. last - 2 of row 0; mu_ij is the
 ///    j-th coefficient of [alpha, alpha, beta, beta] after inserting these
@@ -512,10 +517,105 @@ struct TemplateBlendFunctions {
     std::vector<std::vector<double>> interior;
     /// Their sums per domain vertex.
     std::vector<double> exterior_sum, interior_sum;
+
+    /// What the functions were built with (for templateSideBasis and the
+    /// fit of the exterior control points).
+    MedialTemplateOptions::Type type = MedialTemplateOptions::Type::Bezier;
+    int depth = 0;
+    std::vector<char> periodic; ///< per side
 };
+/// The basis functions N_j along a side at s (one value per column), as
+/// used by the blending functions.
+std::vector<double> templateSideBasis(const TemplateBlendFunctions &blends, size_t side,
+                                      double s);
 std::optional<TemplateBlendFunctions>
 templateBlendFunctions(const MedialTemplate &tpl, const TemplateLayers &layers,
                        const TemplateDomain &domain, const TemplateBlendOptions &options,
                        std::string *error);
+
+// --- Control points and the patch ---------------------------------------------
+
+/// The boundary data of the sides, as functions of the side parameter s in
+/// [0, 1] (periodic sides: any s, taken mod 1): the boundary curve, and the
+/// cross derivative the patch is to have there, i.e. its derivative with
+/// respect to the side's h at h = 0. SurfGBS::template_boundary gives those
+/// of its ribbons.
+struct TemplateBoundary {
+    std::function<Geometry::Point3D(size_t side, double s)> point;
+    std::function<Geometry::Vector3D(size_t side, double s)> cross;
+};
+
+/// The control points of a template patch.
+struct TemplateControlPoints {
+    /// exterior[side][row 0 or 1][column]. A vertex that is exterior for
+    /// two sides (near a corner) has one control point per side.
+    std::vector<std::vector<Geometry::PointVector>> exterior;
+    /// interior[template vertex]; not used for exterior vertices.
+    Geometry::PointVector interior;
+};
+
+/// How well the exterior control points reproduce the boundary data, per
+/// side: the largest deviation from the curve, the largest deviation of the
+/// cross derivative, and the largest cross derivative (for comparison).
+struct TemplateExteriorFit {
+    std::vector<double> position_error, cross_error, cross_size;
+};
+
+/// Sets the exterior control points by least-squares approximation of the
+/// boundary curves (row 0) and of the cross derivatives (row 1) in the
+/// basis of each side (2025, Section 6.1). The two ends of a side with
+/// corners are interpolated. Data that the basis can represent is
+/// reproduced: Bezier boundaries of a degree up to columns - 1 by the
+/// Bezier type (degree elevation). Sizes @p cps and zeroes its interior.
+bool fitTemplateExterior(const TemplateLayers &layers, const TemplateBlendFunctions &blends,
+                         const TemplateBoundary &boundary, TemplateControlPoints &cps,
+                         TemplateExteriorFit *report, std::string *error);
+
+struct TemplateInteriorOptions {
+    /// Power of the Laplacian: 1 harmonic, 2 biharmonic, 3 triharmonic (the
+    /// paper's recommendation).
+    int order = 3;
+    /// Compute the weights with every interior vertex at the maximum of its
+    /// blending function; else at its position in the template.
+    bool at_maxima = true;
+};
+/// Sets the interior control points by smoothing the control net with the
+/// exterior ones fixed (2025, Section 6.2): L^order x = 0 in the rows of
+/// the interior vertices, where row v of L is x_v - sum_u w_u x_u with the
+/// mean value coordinates w of the vertex in the polygon of the vertices
+/// of its faces. A vertex that is exterior for two sides is fixed at the
+/// mean of its two control points; boundary vertices have no row in L.
+/// The weights reproduce linear functions: if the exterior control points
+/// are an affine image of the positions the weights are computed at, so are
+/// the interior ones (with at_maxima those positions are the maxima for
+/// the interior vertices). A vertex whose polygon is degenerate falls back
+/// to equal weights of its edge neighbours, which gives that up locally.
+bool placeTemplateInterior(const MedialTemplate &tpl, const TemplateLayers &layers,
+                           const TemplateBlendFunctions &blends, const TemplateDomain &domain,
+                           const TemplateInteriorOptions &options, TemplateControlPoints &cps,
+                           std::string *error);
+
+/// Moves the interior control points so that the patch approximates a guide
+/// surface, given by one point per vertex of the domain mesh (2025, Section
+/// 6.3): minimizes the mean squared deviation from the guide plus
+/// @p regularization times the mean squared displacement of the interior
+/// control points from their current positions. The exterior control points
+/// stay as they are. Both terms are means, so the weight does not depend on
+/// the density of the mesh; the paper's equal weighting of the two SUMS is
+/// the value (interior control points) / (mesh vertices), typically 0.01
+/// to 0.05, and 1 keeps the control points close to where they are.
+/// Without regularization the fit can be singular (more control points
+/// than the mesh resolves).
+bool fitTemplateInteriorToGuide(const TemplateLayers &layers,
+                                const TemplateBlendFunctions &blends,
+                                const Geometry::PointVector &guide, double regularization,
+                                TemplateControlPoints &cps, std::string *error);
+
+/// The patch at the vertices of the domain mesh:
+///     S = sum E exterior + (1 - exterior_sum) / interior_sum * sum C interior.
+/// Empty if the arguments do not belong together.
+Geometry::PointVector evaluateTemplatePatch(const TemplateLayers &layers,
+                                            const TemplateBlendFunctions &blends,
+                                            const TemplateControlPoints &cps);
 
 } // namespace libcdgbs

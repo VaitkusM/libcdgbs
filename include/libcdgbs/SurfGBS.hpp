@@ -4,7 +4,8 @@
 #include <Eigen/Eigen>
 
 namespace libcdgbs {
-  struct TemplateDomain; // MedialTemplate.hpp
+  struct TemplateDomain;   // MedialTemplate.hpp
+  struct TemplateBoundary; // MedialTemplate.hpp
 
   class SurfGBS {
   public:
@@ -282,6 +283,23 @@ namespace libcdgbs {
     /// domain points with z = 0. Returns false (and an empty domain) if
     /// the data is missing or inconsistent.
     bool template_domain(TemplateDomain& domain, const Mesh* surface = nullptr) const;
+    /// The boundary data of the ribbons for the control points of a
+    /// template patch, with the sides numbered as in template_domain: the
+    /// boundary curve of a side at its parameter s, and the cross derivative
+    /// of the GBS blend of its ribbon with respect to the h that the blend
+    /// is evaluated at (cross_derivative_scale times the ribbon's own). For
+    /// a C1 loop of Bezier ribbons both are those of the periodic spline
+    /// the loop is blended as.
+    /// NOTE: template_domain gives the h as computed, and the template
+    /// patch takes this as its cross derivative with respect to that h. On
+    /// a side whose h the GBS blends deform (side_deformed: more control
+    /// columns than degree + 1, with deform_value != 0.5) the GBS surface
+    /// itself has a smaller cross derivative with respect to the same h, by
+    /// the slope of the deformation (down to deform_value + 0.5 at
+    /// mid-side). The directions agree, so the tangent planes do.
+    /// The functions refer to this object, which must outlive them and keep
+    /// its ribbons.
+    TemplateBoundary template_boundary() const;
 
     void projectCurves2Domain(
       const std::vector<std::vector<Eigen::Vector3d>>& curves_xyz, 

@@ -144,8 +144,9 @@ the two directions of a loop (including `examples/threeloops.mlp`).
 
 `libcdgbs/MedialTemplate.hpp` builds the quad template of a domain from
 its medial axis, the first step towards an interior control structure. It
-is work in progress: the template and the blending functions of its
-vertices are there, the control points and the surface are not yet.
+is work in progress: the template, the blending functions, the control
+points and the (approximating) template patch are there; the exactly
+interpolating Hybrid GBS patch is not yet.
 
 The parametric medial axis is the set of domain points where the two
 smallest distance parameters `h` of the sides are equal. It is extracted
@@ -203,8 +204,34 @@ which share out the weight deficiency of the exterior ones (Eq. 6 of the
 polynomials along the sides; the `BSpline` type cubic B-splines whose
 knots are the side parameters of the template's columns, periodic on a
 periodic side, with the paper's reparameterization of the distance
-parameter. Control points and the evaluation of the patch are not there
-yet.
+parameter (on the interior rows).
+
+The control points and the patch follow Section 6 of the 2025 paper, for
+both types:
+
+- `fitTemplateExterior` sets the exterior control points by least-squares
+  approximation of the boundary curves and cross derivatives, given as a
+  `TemplateBoundary` (`SurfGBS::template_boundary` gives those of the
+  ribbons). Bézier boundaries are reproduced by the Bézier type.
+- `placeTemplateInterior` sets the interior control points by smoothing the
+  control net (a power of a Laplacian with mean-value weights, the exterior
+  fixed).
+- `fitTemplateInteriorToGuide` moves them so that the patch approximates a
+  guide surface given at the vertices of the domain mesh.
+- `evaluateTemplatePatch` evaluates the patch at those vertices.
+
+```cpp
+auto layers = libcdgbs::templateLayers(*tpl, domain, &error);
+libcdgbs::TemplateBlendOptions blend_options;       // Bezier or BSpline
+auto blends = libcdgbs::templateBlendFunctions(*tpl, *layers, domain, blend_options, &error);
+libcdgbs::TemplateControlPoints cps;
+libcdgbs::fitTemplateExterior(*layers, *blends, surf.template_boundary(), cps, nullptr, &error);
+libcdgbs::placeTemplateInterior(*tpl, *layers, *blends, domain, {}, cps, &error);
+Geometry::PointVector points = libcdgbs::evaluateTemplatePatch(*layers, *blends, cps);
+```
+
+Not there yet: the Hybrid GBS patch, which reproduces the input ribbons
+exactly, and an option of the test driver.
 
 The code reads only a `TemplateDomain` (points, triangles, boundary
 polylines, the per-side `s` and `h` at the vertices, and the table of
