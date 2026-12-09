@@ -60,6 +60,20 @@ namespace libcdgbs {
         /// hole loops (see compute_harmonic_parameters); off by default and
         /// kept only for comparison with earlier results.
         bool legacy_periodic_cut;
+        /// Weights of the control columns refined from those of the base
+        /// patch instead of the corner weights applied to the ribbon's own
+        /// columns: the blend sum then does not depend on the knots of the
+        /// ribbons. See src/BaseRefinement.cpp.
+        bool base_refined_mu;
+        /// The base of a side by least-squares approximation (end points
+        /// kept) instead of by its end derivatives.
+        bool base_least_squares;
+        /// Displacement GBS: the base patch with its control points refined
+        /// in blended form, plus the displacements of the ribbons from their
+        /// refined bases. Uses the base-refined weights; ribbons with fewer
+        /// control columns than twice their layers are degree-elevated by
+        /// load_ribbons. See src/BaseRefinement.cpp.
+        bool displacement;
 
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
@@ -73,7 +87,10 @@ namespace libcdgbs {
           ribbon_init_placement(false),
           cross_degree(0),
           drawback(),
-          legacy_periodic_cut(false){
+          legacy_periodic_cut(false),
+          base_refined_mu(false),
+          base_least_squares(false),
+          displacement(false){
         };
 
         InputParams(double target_length_,
@@ -100,7 +117,10 @@ namespace libcdgbs {
           ribbon_init_placement(ribbon_init_placement_),
           cross_degree(cross_degree_),
           drawback(drawback_),
-          legacy_periodic_cut(false){
+          legacy_periodic_cut(false),
+          base_refined_mu(false),
+          base_least_squares(false),
+          displacement(false){
         };
     };
 
@@ -190,6 +210,37 @@ namespace libcdgbs {
     Eigen::Vector3d central_control_point = Eigen::Vector3d::Zero();
 
     bool legacy_periodic_cut = false; ///< see InputParams::legacy_periodic_cut
+
+    // ---- Base patch and refinement: see src/BaseRefinement.cpp ----
+
+    bool base_refined_mu = false;    ///< see InputParams::base_refined_mu
+    bool base_least_squares = false; ///< see InputParams::base_least_squares
+    bool displacement = false;       ///< see InputParams::displacement
+
+    /// The base of a side and its refinement to the ribbon.
+    struct SideBase {
+      bool valid = false;              ///< false: the side keeps the corner weights
+      size_t degree = 0;               ///< degree of the base along the side
+      Geometry::DoubleVector knots;    ///< its knots (clamped, over [0, 1])
+      Eigen::MatrixXd refine;          ///< R: ribbon columns x base columns
+      std::vector<Geometry::PointVector> points;  ///< base control points, [layer][base column]
+      std::vector<Geometry::PointVector> refined; ///< R * points, [layer][column]
+    };
+    /// [loop][side]; filled by compute_side_bases.
+    std::vector<std::vector<SideBase> > side_base;
+    /// Per vertex of the domain mesh: what the Displacement GBS patch adds
+    /// to the sum of the ribbon control points times their blend functions
+    /// (before normalization). Empty unless `displacement` is set.
+    std::vector<Geometry::Point3D> displacement_correction;
+
+    /// Computes the bases of all sides (side_base) from the ribbons as they
+    /// are; called by compute_blend_functions when an option needs them.
+    /// Returns whether every non-periodic side has one.
+    bool compute_side_bases();
+    /// The corner weight of column `col` of a base with `cols` columns.
+    double base_mu(const Mesh::VertexHandle& vtx, size_t loop, size_t side, size_t col, size_t cols) const;
+    /// The same ribbon with the degree in U raised by one.
+    static Ribbon elevate_ribbon_degree(const Ribbon& ribbon);
 
     bool debug_outputs = false;
 

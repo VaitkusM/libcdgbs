@@ -45,6 +45,15 @@ void printUsage(const char* prog) {
         << "  --legacycut | --nolegacycut\n"
         << "                          former traced-cut periodic s of the C1 inner\n"
         << "                          loops, for comparison only [nolegacycut]\n"
+        << "  --basemu | --cornermu   weights of the control columns refined from\n"
+        << "                          the base patch, or the corner weights on\n"
+        << "                          the ribbon's own columns [cornermu]\n"
+        << "  --lsqbase | --jetbase   base of a side by least squares, or by its\n"
+        << "                          end derivatives [jetbase]\n"
+        << "  --displacement | --nodisplacement\n"
+        << "                          Displacement GBS: the base patch refined in\n"
+        << "                          blended form plus the displacements of the\n"
+        << "                          ribbons [nodisplacement]\n"
         << "  -h, --help              print this message\n"
         << "\n"
         << "For compatibility, up to three bare numbers are also accepted and\n"
@@ -128,6 +137,9 @@ int main(int argc, char* argv[]) {
         {"--arclength", "--noarclength", &params.arclength_sampling},
         {"--mergeinnerc1", "--nomergeinnerc1", &params.merge_inner_c1},
         {"--legacycut", "--nolegacycut", &params.legacy_periodic_cut},
+        {"--basemu", "--cornermu", &params.base_refined_mu},
+        {"--lsqbase", "--jetbase", &params.base_least_squares},
+        {"--displacement", "--nodisplacement", &params.displacement},
     };
     struct Value {
         const char* name;
@@ -234,7 +246,10 @@ int main(int argc, char* argv[]) {
               << "  use h-widths   " << params.use_h_widths << "\n"
               << "  arclength      " << params.arclength_sampling << "\n"
               << "  merge inner c1 " << params.merge_inner_c1 << "\n"
-              << "  legacy cut     " << params.legacy_periodic_cut << std::endl;
+              << "  legacy cut     " << params.legacy_periodic_cut << "\n"
+              << "  base mu        " << params.base_refined_mu << "\n"
+              << "  lsq base       " << params.base_least_squares << "\n"
+              << "  displacement   " << params.displacement << std::endl;
 
     libcdgbs::Example example;
     return example.say_hello(filename, params, uniform_drawback) ? 0 : 1;

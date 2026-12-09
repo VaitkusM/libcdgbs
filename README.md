@@ -114,6 +114,38 @@ parameter and are also computed for merged (multi-segment) neighbours;
 segment. The regression tests for this and for the cross-degree and
 drawback parameters run with `ctest` in the build directory.
 
+### Corner weights, base patch and Displacement GBS
+
+The blend of a control column is weighted so that a ribbon does not
+contribute on its two neighbouring sides. By default these *corner weights*
+go to the ribbon's own columns: the first ones (as many as the previous
+side has layers) get α, the last ones β, the rest 1. On a side with several
+spans the middle columns then carry the full weight and the blend sum of
+the patch rises well above 1.
+
+`--basemu` (`InputParams::base_refined_mu`) takes the weights from the
+**base patch** instead. The base of a side with L layers has 2L control
+columns: one Bézier span of degree 2L−1 (cubic for two layers) with the
+ribbon's end points and end derivatives (`--lsqbase`: by least squares), or,
+for a ribbon of lower degree, the ribbon with knots removed until 2L
+columns are left. The corner weights are given to the columns of the base
+and refined to the ribbon's columns by the matrix of degree elevation and
+knot insertion. Every layer of a side then adds what its base would, so the
+blend sum no longer depends on the knots of the ribbons. A ribbon with
+fewer than 2L columns keeps the corner weights.
+
+`--displacement` (`InputParams::displacement`) evaluates the
+**Displacement GBS** patch: the base patch, whose weighted control points
+are refined (which leaves it unchanged), plus the displacements of the
+ribbons' control points from their refined bases, with the refined weights.
+It interpolates the ribbons like the GBS patch and has the weights of the
+base-refined option. Ribbons with fewer than 2L columns are degree-elevated
+first. Details: `src/BaseRefinement.cpp`; `ctest` runs
+`tests/base_refinement_test.cpp`.
+
+Neither option changes a patch of Bézier ribbons of degree 2L−1, and both
+are off by default.
+
 ### Hole loops
 
 An inner loop can be given in three ways:
@@ -248,10 +280,12 @@ surf.gbs_exterior_part(exterior);
 Geometry::PointVector points = libcdgbs::evaluateHybridPatch(*blends, cps.interior, exterior);
 ```
 
-`fitHybridInteriorToGuide` is the guide-surface fit for it. Note that the
-blend sum of the GBS exterior is the library's own: with its corner
-weights it exceeds 1 on sides with several spans, where the interior
-control points then enter with a negative weight.
+`fitHybridInteriorToGuide` is the guide-surface fit for it. Load the
+ribbons with `base_refined_mu` (or `displacement`) for it: the blend sum of
+the exterior is then that of the template's exterior functions, as the
+paper assumes. With the default corner weights it exceeds 1 on sides with
+several spans, where the interior control points would enter with a
+negative weight.
 
 Not there yet: an option of the test driver.
 
@@ -283,9 +317,9 @@ libcdgbs/
 - [ ] Patch types:
   - [x] Generalized Bézier (GB)
   - [x] Generalized B-spline (GBS)
-  - [ ] Displacement GBS
+  - [x] Displacement GBS
   - [ ] Corner GBS
-  - [ ] Hybrid GBS
+  - [x] Hybrid GBS
 - [ ] Multi-loop
   - [x] Bézier
   - [x] Clamped B-spline
@@ -299,7 +333,7 @@ libcdgbs/
   - [x] GBP
 - [ ] Interior control point
 - [ ] Ribbon control points
-- [ ] MAT-based interior control
+- [x] MAT-based interior control
 - [ ] Control vectors
 - [ ] Domain types:
   - [x] Curved
@@ -307,7 +341,7 @@ libcdgbs/
   - [ ] Regular
 - [ ] mu types
   - [x] Corner
-  - [ ] Degree elevated
+  - [x] Base-refined (degree elevation and knot insertion)
   - [ ] Middle-1
 
 ---

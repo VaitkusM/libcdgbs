@@ -33,6 +33,9 @@ bool SurfGBS::gbs_exterior_part(TemplateExteriorPart& exterior) const
         }
       }
     }
+    if (displacement && displacement_correction.size() == nv) {
+      exterior.points[v] += displacement_correction[v];
+    }
   }
   return true;
 }

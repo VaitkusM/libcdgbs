@@ -191,6 +191,23 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::merge_inner_c1 = params.merge_inner_c1;
   SurfGBS::ribbon_init_placement = params.ribbon_init_placement;
   SurfGBS::legacy_periodic_cut = params.legacy_periodic_cut;
+  SurfGBS::base_refined_mu = params.base_refined_mu;
+  SurfGBS::base_least_squares = params.base_least_squares;
+  SurfGBS::displacement = params.displacement;
+
+  // Displacement GBS starts from a base with twice as many control columns
+  // as the ribbon has layers; a ribbon with fewer is degree-elevated.
+  if (displacement) {
+    for (size_t loop = 0; loop < ribbons.size(); ++loop) {
+      if (periodic_ribbon[loop]) { continue; }
+      for (auto& rib : ribbons[loop]) {
+        const size_t layers = rib.numControlPoints()[1];
+        for (size_t guard = 0; guard < 16 && rib.numControlPoints()[0] < 2 * layers; ++guard) {
+          rib = elevate_ribbon_degree(rib);
+        }
+      }
+    }
+  }
 
   num_segments.clear();
   num_segments.resize(ribbons.size());
@@ -961,6 +978,19 @@ bool SurfGBS::compute_local_parameters()
 
 bool SurfGBS::compute_blend_functions()
 {
+  // Base-refined weights and Displacement GBS: see BaseRefinement.cpp.
+  const bool use_bases = base_refined_mu || displacement;
+  if (use_bases) {
+    compute_side_bases();
+  }
+  else {
+    side_base.clear();
+  }
+  displacement_correction.clear();
+  if (displacement) {
+    displacement_correction.assign(meshDomain.n_vertices(), Geometry::Point3D(0.0, 0.0, 0.0));
+  }
+
   blend_functions.clear();
   blend_functions.resize(meshDomain.n_vertices());
   for (const auto v : meshDomain.vertices()) {
@@ -1004,11 +1034,43 @@ bool SurfGBS::compute_blend_functions()
         Bh.resize(std::max(Bh.size(), num_rows[loop][side]), 0.0);
         
         if(!is_periodic){
+          // The weights of the base columns here, if the side is refined
+          // from its base.
+          const SideBase* base = nullptr;
+          std::vector<double> base_weights;
+          if (use_bases && !closed_ribbon && side_base[loop][side].valid) {
+            base = &side_base[loop][side];
+            const size_t base_cols = size_t(base->refine.cols());
+            base_weights.resize(base_cols);
+            for (size_t b = 0; b < base_cols; ++b) {
+              base_weights[b] = base_mu(v, loop, side, b, base_cols);
+            }
+          }
           for (size_t row = 0; row < num_rows[loop][side]; ++row) {
             for (size_t col = 0; col <= deg_s; ++col) {
               const size_t ri = row;
               const size_t ci = col + span_u - deg_s;
-              const double mu = closed_ribbon ? 1.0 : get_mu(v, loop, side, ri, ci);
+              double mu = 1.0;
+              if (base) {
+                // Refined from the base: (R mu^base)_ci.
+                mu = 0.0;
+                for (size_t b = 0; b < base_weights.size(); ++b) {
+                  mu += base->refine(Eigen::Index(ci), Eigen::Index(b)) * base_weights[b];
+                }
+                if (displacement) {
+                  // (R (mu^base C^base))_ci - (R mu^base)_ci (R C^base)_ci.
+                  Geometry::Point3D blended(0.0, 0.0, 0.0);
+                  for (size_t b = 0; b < base_weights.size(); ++b) {
+                    blended += base->points[ri][b] *
+                               (base->refine(Eigen::Index(ci), Eigen::Index(b)) * base_weights[b]);
+                  }
+                  displacement_correction[v.idx()] +=
+                    (blended - base->refined[ri][ci] * mu) * (Bs[col] * Bh[row]);
+                }
+              }
+              else if (!closed_ribbon) {
+                mu = get_mu(v, loop, side, ri, ci);
+              }
               Bf[loop][side][ri][ci] =
                 mu * Bs[col] * Bh[row];
             }
@@ -1069,6 +1131,11 @@ bool SurfGBS::evaluate_mesh_gbs(Mesh& mesh, bool reset)
           }
         }
       }
+    }
+    if (displacement && displacement_correction.size() == mesh.n_vertices()) {
+      // Displacement GBS: see BaseRefinement.cpp.
+      const auto& correction = displacement_correction[v.idx()];
+      pt += OpenMesh::Vec3d(correction[0], correction[1], correction[2]);
     }
     if (!(sum > 0.0)) {
       // The surface is not defined here; the vertex is left where it is.
