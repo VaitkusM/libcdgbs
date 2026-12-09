@@ -273,9 +273,10 @@ namespace libcdgbs {
     // ---- Medial-axis templates: see MedialTemplate.hpp ----
 
     /// Fills the input of the medial-template code from the domain mesh,
-    /// the domain boundary curves and the harmonic (s, h) parameters (h as
-    /// computed, before any deformation); to be called after
-    /// compute_local_parameters. The sides of all loops are numbered one
+    /// the domain boundary curves and the (s, h) parameters; h is the one
+    /// the GBS blends of the side use, i.e. the deformed h on a deformed
+    /// side (see compute_deformed_parameters), without the drawback. To be
+    /// called after compute_local_parameters. The sides of all loops are numbered one
     /// after the other (TemplateDomain::loops); a periodic loop (a closed
     /// ribbon or a C1 loop of Bezier ribbons) is one side. @p surface, if
     /// given, is the evaluated surface over the domain mesh (same
@@ -290,13 +291,10 @@ namespace libcdgbs {
     /// is evaluated at (cross_derivative_scale times the ribbon's own). For
     /// a C1 loop of Bezier ribbons both are those of the periodic spline
     /// the loop is blended as.
-    /// NOTE: template_domain gives the h as computed, and the template
-    /// patch takes this as its cross derivative with respect to that h. On
-    /// a side whose h the GBS blends deform (side_deformed: more control
-    /// columns than degree + 1, with deform_value != 0.5) the GBS surface
-    /// itself has a smaller cross derivative with respect to the same h, by
-    /// the slope of the deformation (down to deform_value + 0.5 at
-    /// mid-side). The directions agree, so the tangent planes do.
+    /// template_domain gives the same h (the deformed one on deformed
+    /// sides), so a template patch fitted to this data has the cross
+    /// derivatives of the GBS surface. (The drawback of a side is not part
+    /// of the template domain's h.)
     /// The functions refer to this object, which must outlive them and keep
     /// its ribbons.
     TemplateBoundary template_boundary() const;

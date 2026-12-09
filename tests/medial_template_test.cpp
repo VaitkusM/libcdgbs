@@ -2188,6 +2188,91 @@ void testControlPoints() {
         }
     }
 
+    // A side with several spans: the library deforms its h for the GBS
+    // blends, and the template domain carries that same h, so that the
+    // boundary data are the cross derivatives of the library's GBS surface
+    // with respect to the template's h.
+    {
+        // The bottom side as a cubic B-spline with three spans, lifted in
+        // the cross direction so that the cross derivative is not planar.
+        Geometry::PointVector cpts;
+        const double greville[6] = {0.0, 1.0 / 9.0, 1.0 / 3.0, 2.0 / 3.0, 8.0 / 9.0, 1.0};
+        for (double g : greville) {
+            cpts.push_back({10.0 * g, 0.0, 0.0});
+            cpts.push_back({10.0 * g, 0.3, 0.4 * std::sin(3.0 * g)});
+        }
+        const SurfGBS::Ribbon spans(
+            3, 1, Geometry::DoubleVector{0, 0, 0, 0, 1.0 / 3.0, 2.0 / 3.0, 1, 1, 1, 1},
+            Geometry::DoubleVector{0, 0, 1, 1}, cpts);
+        SurfGBS surf;
+        SurfGBS::InputParams params;
+        params.target_length = 0.25;
+        libcdgbs::Mesh mesh;
+        const bool loaded =
+            surf.load_ribbons({{spans, straightRibbon(10, 0, 10, 10), straightRibbon(10, 10, 0, 10),
+                                straightRibbon(0, 10, 0, 0)}}, params) &&
+            surf.compute_domain_boundary() && surf.compute_domain_mesh() &&
+            surf.compute_local_parameters() && surf.compute_blend_functions() &&
+            surf.evaluate_mesh(mesh);
+        check(loaded, "deformed side: prepare");
+        TemplateDomain domain;
+        if (loaded && surf.template_domain(domain, &mesh)) {
+            check(surf.side_deformed[0][0] && !surf.side_deformed[0][1],
+                  "deformed side: the library deforms the side with several spans");
+            double same = 0.0, changed = 0.0;
+            for (size_t p = 0; p < domain.points.size(); ++p) {
+                same = std::max(same, std::abs(domain.h[0][p] - surf.h_coords_deformed[p][0][0]) +
+                                          std::abs(domain.h[1][p] - surf.h_coords[p][0][1]));
+                changed = std::max(changed, std::abs(domain.h[0][p] - surf.h_coords[p][0][0]));
+            }
+            checkBelow(same, 0.0, "deformed side: the template domain has the deformed h");
+            check(changed > 0.05, "deformed side: which differs from the h as computed");
+            // The h that the library's blends of the side were evaluated at,
+            // recovered from the blends themselves: rows 0 and 1 of a column
+            // are mu N_j B^3_0(h) and mu N_j B^3_1(h), so their ratio is
+            // 3 h / (1 - h) whatever mu and N_j are. It is the h of the
+            // template domain, and not the h as computed.
+            double used_h = 0.0, raw_h = 0.0;
+            size_t compared = 0;
+            for (size_t p = 0; p < domain.points.size(); ++p) {
+                const auto& rows = surf.blend_functions[p][0][0];
+                for (size_t col = 0; col < rows[0].size(); ++col) {
+                    if (rows[0][col] < 1e-6) {
+                        continue;
+                    }
+                    const double ratio = rows[1][col] / rows[0][col];
+                    const double h = ratio / (3.0 + ratio);
+                    used_h = std::max(used_h, std::abs(h - domain.h[0][p]));
+                    raw_h = std::max(raw_h, std::abs(h - surf.h_coords[p][0][0]));
+                    ++compared;
+                }
+            }
+            check(compared > 100, "deformed side: blend values to compare");
+            checkBelow(used_h, 1e-9, "deformed side: the h of the library's blends");
+            check(raw_h > 0.05, "deformed side: which is not the h as computed");
+            const libcdgbs::TemplateBoundary boundary = surf.template_boundary();
+            // The template patch on that domain.
+            Pipeline pl;
+            buildPipeline(pl, surf, 4, true, "deformed side");
+            libcdgbs::TemplateControlPoints cps;
+            std::string error;
+            if (pl.ok) {
+                check(libcdgbs::fitTemplateExterior(pl.layers, pl.blends, boundary, cps, nullptr,
+                                                    &error) &&
+                          libcdgbs::placeTemplateInterior(pl.tpl, pl.layers, pl.blends, pl.domain,
+                                                          libcdgbs::TemplateInteriorOptions(), cps,
+                                                          &error),
+                      "deformed side: template patch: " + error);
+                const auto patch = libcdgbs::evaluateTemplatePatch(pl.layers, pl.blends, cps);
+                check(patch.size() == pl.domain.points.size(),
+                      "deformed side: template patch evaluated");
+            }
+        }
+        else {
+            check(false, "deformed side: domain");
+        }
+    }
+
     // What is refused.
     {
         SurfGBS surf;

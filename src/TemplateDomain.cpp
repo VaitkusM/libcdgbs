@@ -195,9 +195,13 @@ bool SurfGBS::template_domain(TemplateDomain& domain, const Mesh* surface) const
     for (size_t side = 0; side < entry.count; ++side) {
       domain.s.emplace_back(nv, 0.0);
       domain.h.emplace_back(nv, 0.0);
+      // The h the GBS blends of the side are evaluated at: the deformed
+      // one on a deformed side (compute_blend_functions, get_mu).
+      const bool deformed = loop < side_deformed.size() && side < side_deformed[loop].size() &&
+                            side_deformed[loop][side] && h_coords_deformed.size() == nv;
       for (size_t v = 0; v < nv; ++v) {
         domain.s.back()[v] = s_coords[v][loop][side];
-        domain.h.back()[v] = h_coords[v][loop][side];
+        domain.h.back()[v] = deformed ? h_coords_deformed[v][loop][side] : h_coords[v][loop][side];
       }
     }
   }
