@@ -13,26 +13,29 @@ bool SurfGBS::template_domain(TemplateDomain& domain, const Mesh* surface) const
 {
   domain = TemplateDomain();
 
-  // Loops other than the perimeter (holes) are not handled by the template
-  // code yet.
-  if (num_loops != 1 || num_sides.size() != 1) {
-    return false;
-  }
   const size_t nv = meshDomain.n_vertices();
-  const size_t sides = num_sides[0];
-  if (nv == 0 || sides == 0 || s_coords.size() != nv || h_coords.size() != nv) {
-    return false;
-  }
-  if (domain_boundary_curves.size() != 1 || domain_boundary_curves[0].size() != sides) {
+  if (num_loops == 0 || num_sides.size() != num_loops || nv == 0 ||
+      s_coords.size() != nv || h_coords.size() != nv ||
+      domain_boundary_curves.size() != num_loops) {
     return false;
   }
   if (surface && surface->n_vertices() != nv) {
     return false;
   }
-  for (size_t v = 0; v < nv; ++v) {
-    if (s_coords[v].size() != 1 || s_coords[v][0].size() != sides ||
-        h_coords[v].size() != 1 || h_coords[v][0].size() != sides) {
+  for (size_t loop = 0; loop < num_loops; ++loop) {
+    if (num_sides[loop] == 0 || domain_boundary_curves[loop].size() != num_sides[loop]) {
       return false;
+    }
+  }
+  for (size_t v = 0; v < nv; ++v) {
+    if (s_coords[v].size() != num_loops || h_coords[v].size() != num_loops) {
+      return false;
+    }
+    for (size_t loop = 0; loop < num_loops; ++loop) {
+      if (s_coords[v][loop].size() != num_sides[loop] ||
+          h_coords[v][loop].size() != num_sides[loop]) {
+        return false;
+      }
     }
   }
 
@@ -67,21 +70,55 @@ bool SurfGBS::template_domain(TemplateDomain& domain, const Mesh* surface) const
     domain.tris.push_back(tri);
   }
 
-  domain.boundary.resize(sides);
-  for (size_t i = 0; i < sides; ++i) {
-    domain.boundary[i].reserve(domain_boundary_curves[0][i].size());
-    for (const auto& q : domain_boundary_curves[0][i]) {
-      domain.boundary[i].push_back(Geometry::Point2D(q[0], q[1]));
+  // The sides of all loops, one after the other. A periodic loop (a closed
+  // ribbon, or the Bezier ribbons of a C1 loop, which share one (s, h)
+  // pair) is ONE side: its polylines are joined into a closed one and its
+  // parameters are those stored for its first ribbon.
+  for (size_t loop = 0; loop < num_loops; ++loop) {
+    const bool closed = loop < periodic.size() && periodic[loop];
+    TemplateDomain::Loop entry;
+    entry.first = domain.boundary.size();
+    entry.count = closed ? 1 : num_sides[loop];
+    entry.periodic = closed;
+    domain.loops.push_back(entry);
+
+    if (closed) {
+      domain.boundary.emplace_back();
+      auto& poly = domain.boundary.back();
+      for (size_t side = 0; side < num_sides[loop]; ++side) {
+        const auto& curve = domain_boundary_curves[loop][side];
+        // The first sample of a ribbon repeats the last of the one before.
+        for (size_t k = (side == 0 ? 0 : 1); k < curve.size(); ++k) {
+          poly.push_back(Geometry::Point2D(curve[k][0], curve[k][1]));
+        }
+      }
+      if (!poly.empty() && (poly.back() - poly.front()).norm() > 0.0) {
+        poly.push_back(poly.front());
+      }
+    }
+    else {
+      for (size_t side = 0; side < num_sides[loop]; ++side) {
+        domain.boundary.emplace_back();
+        auto& poly = domain.boundary.back();
+        poly.reserve(domain_boundary_curves[loop][side].size());
+        for (const auto& q : domain_boundary_curves[loop][side]) {
+          poly.push_back(Geometry::Point2D(q[0], q[1]));
+        }
+      }
+    }
+
+    for (size_t side = 0; side < entry.count; ++side) {
+      domain.s.emplace_back(nv, 0.0);
+      domain.h.emplace_back(nv, 0.0);
+      for (size_t v = 0; v < nv; ++v) {
+        domain.s.back()[v] = s_coords[v][loop][side];
+        domain.h.back()[v] = h_coords[v][loop][side];
+      }
     }
   }
-
-  domain.s.assign(sides, std::vector<double>(nv, 0.0));
-  domain.h = domain.s;
-  for (size_t v = 0; v < nv; ++v) {
-    for (size_t i = 0; i < sides; ++i) {
-      domain.s[i][v] = s_coords[v][0][i];
-      domain.h[i][v] = h_coords[v][0][i];
-    }
+  // A domain without holes has the default loop table.
+  if (num_loops == 1 && !domain.loops[0].periodic) {
+    domain.loops.clear();
   }
   return true;
 }

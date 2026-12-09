@@ -274,12 +274,13 @@ namespace libcdgbs {
     /// Fills the input of the medial-template code from the domain mesh,
     /// the domain boundary curves and the harmonic (s, h) parameters (h as
     /// computed, before any deformation); to be called after
-    /// compute_local_parameters. Sides are numbered as in the perimeter
-    /// loop. @p surface, if given, is the evaluated surface over the domain
-    /// mesh (same vertices) and gives the lifted positions; otherwise they
-    /// are the domain points with z = 0. Returns false (and an empty
-    /// domain) if the data is missing or inconsistent, and for domains
-    /// with holes, which the template code does not handle yet.
+    /// compute_local_parameters. The sides of all loops are numbered one
+    /// after the other (TemplateDomain::loops); a periodic loop (a closed
+    /// ribbon or a C1 loop of Bezier ribbons) is one side. @p surface, if
+    /// given, is the evaluated surface over the domain mesh (same
+    /// vertices) and gives the lifted positions; otherwise they are the
+    /// domain points with z = 0. Returns false (and an empty domain) if
+    /// the data is missing or inconsistent.
     bool template_domain(TemplateDomain& domain, const Mesh* surface = nullptr) const;
 
     void projectCurves2Domain(

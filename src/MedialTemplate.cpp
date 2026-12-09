@@ -303,6 +303,73 @@ void pruneTreeVertices(MedialTree &tree) {
     tree.vertices = std::move(kept);
 }
 
+/// Inserts a vertex on tree edge ei at arc fraction t (equidistant from the
+/// edge's two sides); the part beyond it becomes a new edge at the end of
+/// the edge list.
+void subdivideTreeEdge(MedialTree &tree, size_t ei, double t) {
+    MedialTree::Edge &edge = tree.edges[ei];
+    MedialTree::Vertex mid;
+    mid.uv = polylineAt(edge.polyline, t);
+    mid.sides = {edge.sides[0], edge.sides[1]};
+    const size_t mid_id = tree.vertices.size();
+    tree.vertices.push_back(mid);
+    MedialTree::Edge second = edge;
+    std::vector<Point2D> p1, p2;
+    splitPolyline(edge.polyline, t, p1, p2);
+    edge.b = mid_id;
+    edge.polyline = std::move(p1);
+    edge.length = polylineLength(edge.polyline);
+    second.a = mid_id;
+    second.polyline = std::move(p2);
+    second.length = polylineLength(second.polyline);
+    second.width = edge.width;
+    tree.edges.push_back(std::move(second));
+}
+
+/// The loop structure of a domain, per side: the next and previous side
+/// around its loop, and whether the side is periodic (a closed loop of its
+/// own, without corners). Corner c is the one between side c and next[c];
+/// every non-periodic side has one.
+struct SideTable {
+    std::vector<size_t> next, prev;
+    std::vector<char> periodic;
+    size_t holes = 0;
+    bool valid = false;
+
+    explicit SideTable(const Domain &domain) {
+        const size_t n = domain.s.size();
+        next.resize(n);
+        prev.resize(n);
+        periodic.assign(n, 0);
+        if (domain.loops.empty()) {
+            for (size_t i = 0; i < n; ++i) {
+                next[i] = (i + 1) % n;
+                prev[i] = (i + n - 1) % n;
+            }
+            valid = true;
+            return;
+        }
+        size_t expected = 0;
+        for (const auto &lp : domain.loops) {
+            if (lp.first != expected || lp.count == 0 || lp.first + lp.count > n ||
+                (lp.periodic && lp.count != 1))
+                return;
+            for (size_t k = 0; k < lp.count; ++k) {
+                const size_t i = lp.first + k;
+                next[i] = lp.first + (k + 1) % lp.count;
+                prev[i] = lp.first + (k + lp.count - 1) % lp.count;
+                periodic[i] = lp.periodic ? 1 : 0;
+            }
+            expected += lp.count;
+        }
+        if (expected != n)
+            return;
+        holes = domain.loops.size() - 1;
+        valid = true;
+    }
+    bool hasCorner(size_t side) const { return !periodic[side]; }
+};
+
 struct MeshTopo {
     std::vector<Triangle> tris;
     /// sorted mesh edge -> adjacent triangles (1 = boundary edge)
@@ -358,6 +425,15 @@ std::optional<MedialTree> extractMedialTree(const TemplateDomain &domain, bool e
         return fail("template needs at least 3 sides");
     if (domain.h.size() != n || domain.boundary.size() != n || nv == 0)
         return fail("domain is missing (s, h) fields or boundary polylines");
+    const SideTable st(domain);
+    if (!st.valid)
+        return fail("the loops of the domain do not match its sides");
+    // Euclidean distances are not suited to holes: at the reflex corner of
+    // a hole the distances to its two sides coincide on a whole sector, and
+    // on a curved hole the closest boundary point of the tessellation jumps
+    // from vertex to vertex.
+    if (st.holes > 0 && euclidean)
+        return fail("the Euclidean variant is not available for domains with holes");
 
     const auto d = distanceFields(domain, euclidean);
     const MeshTopo topo(domain.tris);
@@ -610,13 +686,17 @@ std::optional<MedialTree> extractMedialTree(const TemplateDomain &domain, bool e
                          adj[c.from].size(), node_pos[c.to][0], node_pos[c.to][1],
                          adj[c.to].size(), c.polyline.size());
 
-    // Corner leaves. Corner c sits between side c and side c+1; position
-    // from the boundary polylines.
-    std::vector<size_t> corner_vertex(n);
+    // Corner leaves. Corner c sits between side c and the next side of its
+    // loop; position from the boundary polylines. Periodic sides have no
+    // corner.
+    const size_t no_corner = std::numeric_limits<size_t>::max();
+    std::vector<size_t> corner_vertex(n, no_corner);
     for (size_t c = 0; c < n; ++c) {
+        if (!st.hasCorner(c))
+            continue;
         MedialTree::Vertex vert;
         vert.uv = domain.boundary[c].empty() ? Point2D(0, 0) : domain.boundary[c].back();
-        vert.sides = {c, (c + 1) % n};
+        vert.sides = {c, st.next[c]};
         std::sort(vert.sides.begin(), vert.sides.end());
         vert.is_corner = true;
         vert.corner = c;
@@ -689,13 +769,27 @@ std::optional<MedialTree> extractMedialTree(const TemplateDomain &domain, bool e
         edge.a = junctionVertex(chain.from);
         edge.polyline = std::move(chain.polyline);
         if (adj[chain.to].size() == 1) {
+            // The corner between the chain's two sides (a loop of two
+            // sides has two such corners: the nearer one).
             const size_t pi = chain.pair[0], pj = chain.pair[1];
-            const bool adjacent =
-                pj == (pi + 1) % n || pi == (pj + 1) % n || (pi == 0 && pj == n - 1);
-            if (!adjacent)
+            size_t c = no_corner;
+            double corner_dist = std::numeric_limits<double>::max();
+            for (const auto &cand : {std::pair<size_t, size_t>(pi, pj),
+                                     std::pair<size_t, size_t>(pj, pi)}) {
+                if (cand.first == cand.second || !st.hasCorner(cand.first) ||
+                    st.next[cand.first] != cand.second)
+                    continue;
+                const double dist =
+                    (edge.polyline.back() - tree.vertices[corner_vertex[cand.first]].uv)
+                        .norm();
+                if (dist < corner_dist) {
+                    corner_dist = dist;
+                    c = cand.first;
+                }
+            }
+            if (c == no_corner)
                 return fail("bisector of non-adjacent sides reaches the boundary "
                             "(unsupported domain topology)");
-            const size_t c = (pj == pi + 1) ? pi : pj; // corner between c, c+1
             const Point2D corner_uv = tree.vertices[corner_vertex[c]].uv;
             if ((edge.polyline.back() - corner_uv).norm() > 2.0 * mean_edge)
                 return fail("a bisector terminates on the boundary away from its "
@@ -725,21 +819,80 @@ std::optional<MedialTree> extractMedialTree(const TemplateDomain &domain, bool e
             if (edge.spur || edge.length > eps || edge.a == edge.b)
                 continue;
             collapseTreeEdge(tree, e, /*straighten=*/false);
-            // Self-loops left by the merge (parallel mesh-scale chains).
+            // Self-loops left by the merge (parallel mesh-scale chains). In
+            // a domain with holes a long self-loop is a cycle around a
+            // hole and is kept (and refused below).
             for (size_t k = tree.edges.size(); k-- > 0;)
-                if (!tree.edges[k].spur && tree.edges[k].a == tree.edges[k].b)
+                if (!tree.edges[k].spur && tree.edges[k].a == tree.edges[k].b &&
+                    (st.holes == 0 || tree.edges[k].length <= eps))
                     tree.edges.erase(tree.edges.begin() + long(k));
             merged = true;
             break;
         }
     }
 
+    // Mesh-scale self-loops are noise as well (the cycle around a hole is
+    // far longer). Without holes they are left as they are, as before: the
+    // validation below then rejects the structure.
+    if (st.holes > 0)
+        for (size_t k = tree.edges.size(); k-- > 0;)
+            if (!tree.edges[k].spur && tree.edges[k].a == tree.edges[k].b &&
+                tree.edges[k].length <= eps)
+                tree.edges.erase(tree.edges.begin() + long(k));
+
+    // The template built on the structure identifies an edge with its two
+    // end vertices, so the structure must be a simple graph. The cycle
+    // around a hole between two sides A and B consists of two parallel
+    // edges, (hole, A) and (hole, B): both are subdivided in the middle.
+    // A self-loop, or parallel edges of the same pair of sides, would make
+    // a side meet a branch vertex in two separate sectors, which the
+    // template (one foot per vertex and side) cannot represent.
+    if (st.holes > 0) {
+        for (bool again = true; again;) {
+            again = false;
+            for (size_t e = 0; e < tree.edges.size() && !again; ++e) {
+                if (tree.edges[e].spur)
+                    continue;
+                if (tree.edges[e].a == tree.edges[e].b)
+                    return fail("the cycle around a hole passes through a single branch "
+                                "point (hole too small for the mesh?)");
+                for (size_t f = e + 1; f < tree.edges.size(); ++f) {
+                    if (tree.edges[f].spur)
+                        continue;
+                    const bool parallel = (tree.edges[f].a == tree.edges[e].a &&
+                                           tree.edges[f].b == tree.edges[e].b) ||
+                                          (tree.edges[f].a == tree.edges[e].b &&
+                                           tree.edges[f].b == tree.edges[e].a);
+                    if (!parallel)
+                        continue;
+                    if (tree.edges[f].sides == tree.edges[e].sides)
+                        return fail("two bisectors of the same sides join the same branch "
+                                    "points (hole too small for the mesh?)");
+                    subdivideTreeEdge(tree, e, 0.5);
+                    subdivideTreeEdge(tree, f, 0.5);
+                    again = true;
+                    break;
+                }
+            }
+        }
+    }
+
     pruneTreeVertices(tree);
 
-    // Validate: a connected tree, every corner reached by exactly one spur,
-    // every side represented.
-    if (tree.edges.size() + 1 != tree.vertices.size())
-        return fail("medial structure is not a tree (side region splits across a neck?)");
+    // Validate: a connected graph with one independent cycle per hole (a
+    // tree for a domain without holes), every corner reached by exactly
+    // one spur, every side represented.
+    if (std::getenv("CDGBS_MEDIAL_DEBUG")) {
+        std::fprintf(stderr, "[medial] graph: %zu vertices, %zu edges, %zu holes\n",
+                     tree.vertices.size(), tree.edges.size(), st.holes);
+        for (const auto &e : tree.edges)
+            std::fprintf(stderr, "[medial]   edge %zu-%zu pair(%zu,%zu) spur=%d len=%.4f\n",
+                         e.a, e.b, e.sides[0], e.sides[1], int(e.spur), e.length);
+    }
+    if (tree.edges.size() + 1 != tree.vertices.size() + st.holes)
+        return fail(st.holes == 0
+                        ? "medial structure is not a tree (side region splits across a neck?)"
+                        : "medial structure does not have one cycle per hole");
     std::vector<int> degree(tree.vertices.size(), 0);
     std::vector<std::vector<size_t>> incident(tree.vertices.size());
     for (size_t e = 0; e < tree.edges.size(); ++e) {
@@ -776,7 +929,10 @@ std::optional<MedialTree> extractMedialTree(const TemplateDomain &domain, bool e
                 side_covered[s] = 1;
         }
     }
-    if (corners_seen != n)
+    size_t corner_count = 0;
+    for (size_t c = 0; c < n; ++c)
+        corner_count += st.hasCorner(c) ? 1 : 0;
+    if (corners_seen != corner_count)
         return fail("not every corner is reached by its bisector spur");
     for (size_t s = 0; s < n; ++s)
         if (!side_covered[s])
@@ -785,28 +941,39 @@ std::optional<MedialTree> extractMedialTree(const TemplateDomain &domain, bool e
 }
 
 void simplifyMedialTree(MedialTree &tree, const MedialTemplateOptions &options) {
+    // In a tree the edges at a collapsed edge become straight segments.
+    // With cycles (holes) a straight chord could cut through the hole its
+    // edge goes around, so there the traced shapes are kept and only their
+    // ends are moved.
+    const bool has_cycles = tree.edges.size() + 1 > tree.vertices.size();
     const auto collapseEdge = [&](size_t ei) {
-        collapseTreeEdge(tree, ei, /*straighten=*/true);
+        collapseTreeEdge(tree, ei, /*straighten=*/!has_cycles);
     };
 
-    const auto subdivideEdge = [&](size_t ei, double t) {
-        MedialTree::Edge &edge = tree.edges[ei];
-        MedialTree::Vertex mid;
-        mid.uv = polylineAt(edge.polyline, t);
-        mid.sides = {edge.sides[0], edge.sides[1]};
-        const size_t mid_id = tree.vertices.size();
-        tree.vertices.push_back(mid);
-        MedialTree::Edge second = edge;
-        std::vector<Point2D> p1, p2;
-        splitPolyline(edge.polyline, t, p1, p2);
-        edge.b = mid_id;
-        edge.polyline = std::move(p1);
-        edge.length = polylineLength(edge.polyline);
-        second.a = mid_id;
-        second.polyline = std::move(p2);
-        second.length = polylineLength(second.polyline);
-        second.width = edge.width;
-        tree.edges.push_back(std::move(second));
+    const auto subdivideEdge = [&](size_t ei, double t) { subdivideTreeEdge(tree, ei, t); };
+
+    // Collapsing an edge of a cycle of three edges (or one of two parallel
+    // edges) would leave a double edge or a self-loop, which the template
+    // cannot represent: such edges are not collapsed. Cycles exist only
+    // around holes, so in a tree every edge is collapsible.
+    const auto collapsible = [&](size_t ei) {
+        const size_t a = tree.edges[ei].a, b = tree.edges[ei].b;
+        std::set<size_t> around_a, around_b;
+        for (size_t e = 0; e < tree.edges.size(); ++e) {
+            if (e == ei || tree.edges[e].spur)
+                continue;
+            const size_t p = tree.edges[e].a, q = tree.edges[e].b;
+            if ((p == a && q == b) || (p == b && q == a))
+                return false; // parallel edge
+            if (p == a || q == a)
+                around_a.insert(p == a ? q : p);
+            if (p == b || q == b)
+                around_b.insert(p == b ? q : p);
+        }
+        for (size_t v : around_a)
+            if (around_b.count(v))
+                return false; // triangle
+        return true;
     };
 
     if (options.auto_simplify) {
@@ -820,7 +987,7 @@ void simplifyMedialTree(MedialTree &tree, const MedialTemplateOptions &options) 
                 if (edge.spur || edge.a == edge.b)
                     continue;
                 if (edge.length < options.collapse_factor * std::max(edge.width, 1e-12) &&
-                    edge.length < best_len) {
+                    edge.length < best_len && collapsible(e)) {
                     best = e;
                     best_len = edge.length;
                 }
@@ -871,9 +1038,16 @@ void simplifyMedialTree(MedialTree &tree, const MedialTemplateOptions &options) 
             continue;
         }
         const size_t e = matches[size_t(edit.index)];
-        if (edit.op == MedialTemplateOptions::Edit::Op::Collapse)
-            collapseEdge(e);
-        else
+        if (edit.op == MedialTemplateOptions::Edit::Op::Collapse) {
+            if (collapsible(e))
+                collapseEdge(e);
+            else if (options.log)
+                options.log("template edit skipped: collapsing the skeleton edge for sides (" +
+                            std::to_string(edit.sides[0]) + ", " +
+                            std::to_string(edit.sides[1]) + ") index " +
+                            std::to_string(edit.index) +
+                            " would leave a double edge around a hole");
+        } else
             subdivideEdge(e, std::clamp(edit.t, 0.05, 0.95));
     }
     pruneTreeVertices(tree);
@@ -888,6 +1062,14 @@ struct SideChain {
     std::vector<double> arc;     ///< cumulative arc length per point
     std::vector<double> s;       ///< the side's s parameter per point
     double total = 0;
+    /// A closed chain once around a periodic loop: the last point repeats
+    /// the first, and s is unwrapped along it (monotone, changing by 1 in
+    /// total, in either direction). Arc positions are taken mod total.
+    bool periodic = false;
+    /// The sides of the chain's loop follow each other AGAINST the chain's
+    /// direction: the chain starts at the side's end corner and its s
+    /// descends.
+    bool reversed = false;
 
     Point2D at(double a, double *s_out = nullptr) const {
         for (size_t k = 0; k + 1 < points.size(); ++k) {
@@ -903,6 +1085,19 @@ struct SideChain {
         return points.back();
     }
     double arcForS(double s_star) const {
+        if (periodic) {
+            // Lift s* (given mod 1) into the chain's unwrapped range.
+            const double lo = std::min(s.front(), s.back());
+            s_star += std::ceil(lo - s_star);
+            for (size_t k = 0; k + 1 < points.size(); ++k) {
+                const double a = std::min(s[k], s[k + 1]), b = std::max(s[k], s[k + 1]);
+                if (s_star >= a && s_star <= b && b > a) {
+                    const double t = (s_star - s[k]) / (s[k + 1] - s[k]);
+                    return arc[k] + (arc[k + 1] - arc[k]) * std::clamp(t, 0.0, 1.0);
+                }
+            }
+            return 0.0;
+        }
         for (size_t k = 0; k + 1 < points.size(); ++k) {
             const bool crosses = (s[k] - s_star) * (s[k + 1] - s_star) <= 0.0 &&
                                  s[k] != s[k + 1];
@@ -911,7 +1106,9 @@ struct SideChain {
                 return arc[k] + (arc[k + 1] - arc[k]) * std::clamp(t, 0.0, 1.0);
             }
         }
-        return s_star <= s.front() ? 0.0 : total;
+        // Outside the chain's range: the nearer end (s runs either way).
+        const bool before = s.back() >= s.front() ? s_star <= s.front() : s_star >= s.front();
+        return before ? 0.0 : total;
     }
     double arcForClosest(const Point2D &p, Point2D *closest = nullptr) const {
         double best = std::numeric_limits<double>::max(), best_arc = 0;
@@ -938,101 +1135,232 @@ struct SideChain {
         out.push_back(at(a1));
         return out;
     }
+    /// The run from arc a0 forward to a1 on a periodic chain, passing
+    /// through the chain's end when a1 <= a0.
+    std::vector<Point2D> sliceAround(double a0, double a1) const {
+        if (a1 > a0)
+            return slice(a0, a1);
+        std::vector<Point2D> out = slice(a0, total);
+        if (a1 <= 1e-12)
+            return out; // ends at the chain's end, which is its start
+        const std::vector<Point2D> rest = slice(0.0, a1);
+        out.insert(out.end(), rest.begin() + 1, rest.end()); // skip the repeated point
+        return out;
+    }
 };
 
-/// Builds per-side boundary chains from the mesh boundary loop, split at
+/// Builds per-side boundary chains from the mesh boundary loops, split at
 /// the domain corners (nearest boundary vertex to each corner position).
-bool buildSideChains(const Domain &domain, const MeshTopo &topo,
+/// Every chain runs with the domain on its left: counter-clockwise on the
+/// perimeter, clockwise on a hole.
+bool buildSideChains(const Domain &domain, const MeshTopo &topo, const SideTable &st,
                      std::vector<SideChain> &chains, std::string *error) {
     const size_t n = domain.s.size();
-    // Boundary loop from boundary mesh edges.
+    const auto fail = [&](const std::string &why) {
+        if (error)
+            *error = why;
+        return false;
+    };
+    // Boundary loops from boundary mesh edges.
     std::map<size_t, std::vector<size_t>> next; // boundary adjacency
     for (const auto &[e, tt] : topo.edge_tris)
         if (tt[1] < 0) {
             next[e.first].push_back(e.second);
             next[e.second].push_back(e.first);
         }
-    if (next.empty()) {
-        if (error)
-            *error = "domain mesh has no boundary";
-        return false;
-    }
-    std::vector<size_t> loop;
-    const size_t start = next.begin()->first;
-    size_t prev = start, cur = next[start][0];
-    loop.push_back(start);
-    while (cur != start && loop.size() <= next.size()) {
-        loop.push_back(cur);
-        const auto &nb = next[cur];
-        if (nb.size() != 2) {
-            if (error)
-                *error = "non-manifold domain boundary";
-            return false;
-        }
-        const size_t nxt = nb[0] == prev ? nb[1] : nb[0];
-        prev = cur;
-        cur = nxt;
-    }
-    if (loop.size() < 3 || cur != start) {
-        if (error)
-            *error = "domain boundary is not a single loop";
-        return false;
-    }
-    // CCW orientation.
-    double area = 0;
-    for (size_t k = 0; k < loop.size(); ++k) {
-        const Point2D &a = domain.points[loop[k]];
-        const Point2D &b = domain.points[loop[(k + 1) % loop.size()]];
-        area += a[0] * b[1] - b[0] * a[1];
-    }
-    if (area < 0)
-        std::reverse(loop.begin(), loop.end());
-
-    // Corner loop indices (nearest boundary vertex to each corner position).
-    std::vector<size_t> corner_at(n, 0);
-    for (size_t c = 0; c < n; ++c) {
-        const Point2D corner = domain.boundary[c].back();
-        double best = std::numeric_limits<double>::max();
-        for (size_t k = 0; k < loop.size(); ++k) {
-            const double dist = (domain.points[loop[k]] - corner).norm();
-            if (dist < best) {
-                best = dist;
-                corner_at[c] = k;
-            }
-        }
-    }
-    // Side i runs corner (i + n - 1) % n -> corner i along the CCW loop.
-    chains.assign(n, {});
-    for (size_t i = 0; i < n; ++i) {
-        const size_t from = corner_at[(i + n - 1) % n], to = corner_at[i];
-        SideChain &chain = chains[i];
-        for (size_t k = from;; k = (k + 1) % loop.size()) {
-            const size_t v = loop[k];
-            chain.points.push_back(domain.points[v]);
-            chain.s.push_back(std::clamp(domain.s[i][v], 0.0, 1.0));
-            if (k == to)
-                break;
-            if (chain.points.size() > loop.size() + 1) {
-                if (error)
-                    *error = "boundary corner ordering is inconsistent";
+    if (next.empty())
+        return fail("domain mesh has no boundary");
+    // Walks the boundary loop through `start`.
+    const auto walkLoop = [&](size_t start, std::vector<size_t> &loop,
+                              std::string &why) {
+        loop.clear();
+        size_t prev = start, cur = next[start][0];
+        loop.push_back(start);
+        while (cur != start && loop.size() <= next.size()) {
+            loop.push_back(cur);
+            const auto &nb = next[cur];
+            if (nb.size() != 2) {
+                why = "non-manifold domain boundary";
                 return false;
             }
+            const size_t nxt = nb[0] == prev ? nb[1] : nb[0];
+            prev = cur;
+            cur = nxt;
         }
-        if (chain.points.size() < 2) {
-            if (error)
-                *error = "side " + std::to_string(i) + " has no boundary vertices";
+        if (loop.size() < 3 || cur != start) {
+            why = "domain boundary is not a single loop";
             return false;
         }
-        chain.arc.resize(chain.points.size(), 0.0);
-        for (size_t k = 1; k < chain.points.size(); ++k)
-            chain.arc[k] =
-                chain.arc[k - 1] + (chain.points[k] - chain.points[k - 1]).norm();
-        chain.total = chain.arc.back();
-        // The side's s must ascend along the CCW run; flip means the s
-        // convention runs the other way — normalize by reversing values.
-        if (chain.s.front() > chain.s.back())
-            for (double &sv : chain.s)
-                sv = 1.0 - sv;
+        return true;
+    };
+    const auto signedArea = [&](const std::vector<size_t> &loop) {
+        double area = 0;
+        for (size_t k = 0; k < loop.size(); ++k) {
+            const Point2D &a = domain.points[loop[k]];
+            const Point2D &b = domain.points[loop[(k + 1) % loop.size()]];
+            area += a[0] * b[1] - b[0] * a[1];
+        }
+        return area;
+    };
+
+    // One mesh loop per domain loop. Without holes: the loop through the
+    // first boundary vertex. With holes: all of them, each assigned to the
+    // domain loop whose first side starts nearest to it.
+    const size_t num_loops = st.holes + 1;
+    std::vector<std::vector<size_t>> loops(num_loops);
+    std::string why;
+    if (st.holes == 0) {
+        if (!walkLoop(next.begin()->first, loops[0], why))
+            return fail(why);
+    } else {
+        std::vector<std::vector<size_t>> found;
+        std::set<size_t> visited;
+        for (const auto &entry : next) {
+            if (visited.count(entry.first))
+                continue;
+            std::vector<size_t> loop;
+            if (!walkLoop(entry.first, loop, why))
+                return fail(why == "domain boundary is not a single loop"
+                                ? "a domain boundary loop is not closed"
+                                : why);
+            visited.insert(loop.begin(), loop.end());
+            found.push_back(std::move(loop));
+        }
+        if (found.size() != num_loops)
+            return fail("the domain mesh has " + std::to_string(found.size()) +
+                        " boundary loops, the domain " + std::to_string(num_loops));
+        std::vector<char> taken(found.size(), 0);
+        for (size_t l = 0; l < num_loops; ++l) {
+            const auto &poly = domain.boundary[domain.loops[l].first];
+            if (poly.empty())
+                return fail("a side has no boundary polyline");
+            double best = std::numeric_limits<double>::max();
+            size_t pick = 0;
+            for (size_t f = 0; f < found.size(); ++f)
+                for (size_t v : found[f]) {
+                    const double dist = (domain.points[v] - poly.front()).norm();
+                    if (dist < best) {
+                        best = dist;
+                        pick = f;
+                    }
+                }
+            if (taken[pick])
+                return fail("two domain loops lie on the same boundary of the mesh");
+            taken[pick] = 1;
+            loops[l] = found[pick];
+        }
+    }
+
+    chains.assign(n, {});
+    for (size_t l = 0; l < num_loops; ++l) {
+        std::vector<size_t> &loop = loops[l];
+        // Domain on the left: CCW perimeter, CW holes.
+        const double area = signedArea(loop);
+        if (l == 0 ? area < 0 : area > 0)
+            std::reverse(loop.begin(), loop.end());
+        const size_t first = domain.loops.empty() ? 0 : domain.loops[l].first;
+        const size_t count = domain.loops.empty() ? n : domain.loops[l].count;
+
+        if (st.periodic[first]) {
+            // One closed chain from the loop's first vertex, s unwrapped.
+            SideChain &chain = chains[first];
+            chain.periodic = true;
+            const auto &sf = domain.s[first];
+            double unwrapped = sf[loop[0]];
+            for (size_t k = 0; k <= loop.size(); ++k) {
+                const size_t v = loop[k % loop.size()];
+                if (k > 0) {
+                    double step = sf[v] - sf[loop[k - 1]];
+                    step -= std::round(step);
+                    unwrapped += step;
+                }
+                chain.points.push_back(domain.points[v]);
+                chain.s.push_back(unwrapped);
+            }
+            chain.arc.resize(chain.points.size(), 0.0);
+            for (size_t k = 1; k < chain.points.size(); ++k)
+                chain.arc[k] =
+                    chain.arc[k - 1] + (chain.points[k] - chain.points[k - 1]).norm();
+            chain.total = chain.arc.back();
+            if (std::abs(std::abs(chain.s.back() - chain.s.front()) - 1.0) > 1e-6)
+                return fail("the s of periodic side " + std::to_string(first) +
+                            " does not change by 1 around its loop");
+            for (size_t k = 0; k + 1 < chain.s.size(); ++k)
+                if ((chain.s[k + 1] - chain.s[k]) * (chain.s.back() - chain.s.front()) < 0)
+                    return fail("the s of periodic side " + std::to_string(first) +
+                                " is not monotone along its loop");
+            continue;
+        }
+
+        // Corner loop indices (nearest boundary vertex to each corner position).
+        std::vector<size_t> corner_at(n, 0);
+        for (size_t c = first; c < first + count; ++c) {
+            const Point2D corner = domain.boundary[c].back();
+            double best = std::numeric_limits<double>::max();
+            for (size_t k = 0; k < loop.size(); ++k) {
+                const double dist = (domain.points[loop[k]] - corner).norm();
+                if (dist < best) {
+                    best = dist;
+                    corner_at[c] = k;
+                }
+            }
+        }
+        // The sides follow each other either in the direction of the loop
+        // or against it: with three or more corners, these make exactly one
+        // turn one way.
+        bool reversed = false;
+        if (count >= 3) {
+            size_t turn = 0, back = 0;
+            for (size_t c = first; c < first + count; ++c) {
+                turn += (corner_at[st.next[c]] + loop.size() - corner_at[c]) % loop.size();
+                back += (corner_at[c] + loop.size() - corner_at[st.next[c]]) % loop.size();
+            }
+            if (turn != loop.size() && back == loop.size())
+                reversed = true;
+        } else if (count == 2) {
+            // Two corners split the loop into two arcs; side `first` is
+            // the one its boundary polyline lies on (compared at the
+            // polyline's middle point).
+            const auto &poly = domain.boundary[first];
+            const Point2D mid = poly[poly.size() / 2];
+            const size_t from = corner_at[st.prev[first]], to = corner_at[first];
+            double on_forward = std::numeric_limits<double>::max(), on_other = on_forward;
+            for (size_t k = from;; k = (k + 1) % loop.size()) {
+                on_forward = std::min(on_forward, (domain.points[loop[k]] - mid).norm());
+                if (k == to)
+                    break;
+            }
+            for (size_t k = to;; k = (k + 1) % loop.size()) {
+                on_other = std::min(on_other, (domain.points[loop[k]] - mid).norm());
+                if (k == from)
+                    break;
+            }
+            reversed = on_other < on_forward;
+        }
+        // Side i runs corner prev(i) -> corner i (reversed: the other way
+        // round) along the loop.
+        for (size_t i = first; i < first + count; ++i) {
+            const size_t from = corner_at[reversed ? i : st.prev[i]],
+                         to = corner_at[reversed ? st.prev[i] : i];
+            SideChain &chain = chains[i];
+            chain.reversed = reversed;
+            for (size_t k = from;; k = (k + 1) % loop.size()) {
+                const size_t v = loop[k];
+                chain.points.push_back(domain.points[v]);
+                chain.s.push_back(std::clamp(domain.s[i][v], 0.0, 1.0));
+                if (k == to)
+                    break;
+                if (chain.points.size() > loop.size() + 1)
+                    return fail("boundary corner ordering is inconsistent");
+            }
+            if (chain.points.size() < 2)
+                return fail("side " + std::to_string(i) + " has no boundary vertices");
+            chain.arc.resize(chain.points.size(), 0.0);
+            for (size_t k = 1; k < chain.points.size(); ++k)
+                chain.arc[k] =
+                    chain.arc[k - 1] + (chain.points[k] - chain.points[k - 1]).norm();
+            chain.total = chain.arc.back();
+        }
     }
     return true;
 }
@@ -1040,8 +1368,8 @@ bool buildSideChains(const Domain &domain, const MeshTopo &topo,
 /// Traces the iso-contour s_i = s* from the boundary (foot) inward to the
 /// branch vertex's triangle; falls back to a straight segment.
 std::vector<Point2D> traceFoot(const Domain &domain, const MeshTopo &topo,
-                               const DomainLocator &locator, size_t side, double s_star,
-                               const Point2D &foot, const Point2D &target) {
+                               const DomainLocator &locator, size_t side, bool periodic,
+                               double s_star, const Point2D &foot, const Point2D &target) {
     const auto &sf = domain.s[side];
     const auto &tris = topo.tris;
     size_t target_tri;
@@ -1052,14 +1380,26 @@ std::vector<Point2D> traceFoot(const Domain &domain, const MeshTopo &topo,
     // Find the boundary mesh edge whose s straddles s*, belonging to a
     // boundary triangle near the foot.
     const auto value = [&](size_t v) { return std::clamp(sf[v], 0.0, 1.0); };
+    // s - s* at a vertex. For a periodic s: the difference mod 1 nearest
+    // to zero, which also changes sign (by a jump of 1) half a period
+    // away; `jump` tells that spurious sign change from the contour.
+    const auto offset = [&](size_t v) {
+        if (!periodic)
+            return value(v) - s_star;
+        const double diff = sf[v] - s_star;
+        return diff - std::round(diff);
+    };
+    const auto jump = [&](double fa, double fb) {
+        return periodic && std::abs(fa - fb) >= 0.5;
+    };
     std::pair<size_t, size_t> cur_edge{0, 0};
     int cur_tri = -1;
     double best = std::numeric_limits<double>::max();
     for (const auto &[e, tt] : topo.edge_tris) {
         if (tt[1] >= 0)
             continue;
-        const double fa = value(e.first) - s_star, fb = value(e.second) - s_star;
-        if (fa * fb > 0)
+        const double fa = offset(e.first), fb = offset(e.second);
+        if (fa * fb > 0 || jump(fa, fb))
             continue;
         Point2D q;
         const double dist =
@@ -1076,8 +1416,7 @@ std::vector<Point2D> traceFoot(const Domain &domain, const MeshTopo &topo,
     std::vector<Point2D> poly{foot};
     for (size_t guard = 0; guard <= tris.size(); ++guard) {
         // Crossing point on the current edge.
-        const double fa = value(cur_edge.first) - s_star,
-                     fb = value(cur_edge.second) - s_star;
+        const double fa = offset(cur_edge.first), fb = offset(cur_edge.second);
         const double t = std::abs(fa - fb) > 1e-15 ? std::clamp(fa / (fa - fb), 0.0, 1.0)
                                                    : 0.5;
         poly.push_back(domain.points[cur_edge.first] +
@@ -1093,8 +1432,8 @@ std::vector<Point2D> traceFoot(const Domain &domain, const MeshTopo &topo,
             const auto k = std::minmax(u, w);
             if (std::pair<size_t, size_t>(k.first, k.second) == cur_edge)
                 continue;
-            const double fu = value(u) - s_star, fw = value(w) - s_star;
-            if (fu * fw > 0 || fu == fw)
+            const double fu = offset(u), fw = offset(w);
+            if (fu * fw > 0 || fu == fw || jump(fu, fw))
                 continue;
             const int nb = topo.neighbor(size_t(cur_tri), {k.first, k.second});
             cur_edge = {k.first, k.second};
@@ -1118,6 +1457,7 @@ MedialTemplate elevateTemplate(const MedialTemplate &tpl) {
     MedialTemplate out;
     out.depth = tpl.depth + 1;
     out.sides = tpl.sides;
+    out.holes = tpl.holes;
 
     // Edge lookup and incidence.
     std::map<std::pair<size_t, size_t>, size_t> edge_of;
@@ -1335,10 +1675,16 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
     MedialTree tree = std::move(*tree_opt);
     simplifyMedialTree(tree, options);
 
+    const SideTable st(domain); // valid: extractMedialTree checked it
+    // The dual refinement places new vertices at face centroids and joins
+    // them by straight edges, which fall into the hole next to its (from
+    // the domain, convex) boundary.
+    if (st.holes > 0 && std::clamp(options.depth, 2, 10) > 2)
+        return fail("depths above 2 are not available for domains with holes");
     const MeshTopo topo(domain.tris);
     const DomainLocator locator(domain.points, topo.tris);
     std::vector<SideChain> chains;
-    if (!buildSideChains(domain, topo, chains, error))
+    if (!buildSideChains(domain, topo, st, chains, error))
         return std::nullopt;
 
     using VKind = MedialTemplate::Vertex::Kind;
@@ -1346,6 +1692,7 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
     MedialTemplate tpl;
     tpl.depth = 2;
     tpl.sides = n;
+    tpl.holes = st.holes;
 
     // Skeleton vertices and corner vertices.
     std::vector<int> skel_of(tree.vertices.size(), -1);
@@ -1374,6 +1721,23 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
             double s_star = 0;
             if (options.euclidean) {
                 arc = chains[side].arcForClosest(tree.vertices[v].uv, &foot);
+            } else if (st.periodic[side]) {
+                // Interpolate the periodic s within the vertex's triangle,
+                // unwrapped there (its values jump by 1 across the seam).
+                size_t tri = 0;
+                double bary[3];
+                if (!locator.locate(tree.vertices[v].uv, tri, bary))
+                    return fail("a skeleton vertex lies outside the domain mesh");
+                const double s0 = domain.s[side][topo.tris[tri][0]];
+                s_star = 0;
+                for (int k = 0; k < 3; ++k) {
+                    double diff = domain.s[side][topo.tris[tri][k]] - s0;
+                    diff -= std::round(diff);
+                    s_star += bary[k] * (s0 + diff);
+                }
+                s_star -= std::floor(s_star);
+                arc = chains[side].arcForS(s_star);
+                foot = chains[side].at(arc);
             } else {
                 std::vector<double> s_field(domain.points.size());
                 for (size_t k = 0; k < domain.points.size(); ++k)
@@ -1382,7 +1746,11 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
                 arc = chains[side].arcForS(s_star);
                 foot = chains[side].at(arc);
             }
-            if (arc < 1e-9 * chains[side].total || arc > (1 - 1e-9) * chains[side].total)
+            if (st.periodic[side]) {
+                if (arc >= chains[side].total)
+                    arc -= chains[side].total; // the chain's end is its start
+            } else if (arc < 1e-9 * chains[side].total ||
+                       arc > (1 - 1e-9) * chains[side].total)
                 return fail("a skeleton foot lands on a domain corner (degenerate "
                             "configuration)");
             MedialTemplate::Vertex vert;
@@ -1400,8 +1768,8 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
             edge.polyline =
                 options.euclidean
                     ? std::vector<Point2D>{foot, tree.vertices[v].uv}
-                    : traceFoot(domain, topo, locator, side, s_star, foot,
-                                tree.vertices[v].uv);
+                    : traceFoot(domain, topo, locator, side, st.periodic[side] != 0,
+                                s_star, foot, tree.vertices[v].uv);
             foot_edge_of[{v, side}] = tpl.edges.size();
             tpl.edges.push_back(std::move(edge));
         }
@@ -1416,11 +1784,36 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
             if (feet[k + 1].first - feet[k].first <
                 1e-9 * std::max(chains[side].total, 1e-12))
                 return fail("two skeleton feet coincide on side " + std::to_string(side));
+        if (st.periodic[side]) {
+            // No corners: one edge from every foot to the next one around
+            // the loop, the last one closing it through the chain's end.
+            if (feet.size() < 3)
+                return fail("periodic side " + std::to_string(side) +
+                            " has fewer than three skeleton feet");
+            if (feet.front().first + chains[side].total - feet.back().first <
+                1e-9 * std::max(chains[side].total, 1e-12))
+                return fail("two skeleton feet coincide on side " + std::to_string(side));
+            for (size_t k = 0; k < feet.size(); ++k) {
+                const auto &from = feet[k];
+                const auto &to = feet[(k + 1) % feet.size()];
+                MedialTemplate::Edge edge;
+                edge.a = from.second;
+                edge.b = to.second;
+                edge.kind = EKind::Boundary;
+                edge.boundary_side = int(side);
+                edge.polyline = chains[side].sliceAround(from.first, to.first);
+                tpl.edges.push_back(std::move(edge));
+            }
+            continue;
+        }
+        // The chain runs from the side's start corner to its end corner,
+        // or the other way round on a reversed loop.
+        const bool rev = chains[side].reversed;
         std::vector<std::pair<double, size_t>> stops;
-        stops.push_back({0.0, corner_of[(side + n - 1) % n]});
+        stops.push_back({0.0, corner_of[rev ? side : st.prev[side]]});
         for (const auto &f : feet)
             stops.push_back(f);
-        stops.push_back({chains[side].total, corner_of[side]});
+        stops.push_back({chains[side].total, corner_of[rev ? st.prev[side] : side]});
         for (size_t k = 0; k + 1 < stops.size(); ++k) {
             MedialTemplate::Edge edge;
             edge.a = stops[k].second;
@@ -1469,14 +1862,17 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
         if (te.spur) {
             const size_t branch = tree.vertices[te.a].is_corner ? te.b : te.a;
             const size_t corner = tree.vertices[te.a].is_corner ? te.a : te.b;
-            const size_t c = tree.vertices[corner].corner; // between side c and c+1
+            const size_t c = tree.vertices[corner].corner; // between side c and its next
+            const size_t cn = st.next[c];
             const auto fp = foot_of.find({branch, c});
-            const auto fn = foot_of.find({branch, (c + 1) % n});
+            const auto fn = foot_of.find({branch, cn});
             if (fp == foot_of.end() || fn == foot_of.end())
                 return fail("corner spur's branch vertex lacks a foot");
             MedialTemplate::Face face;
             face.verts = {fp->second, corner_of[c], fn->second, size_t(skel_of[branch])};
-            face.region = {std::min(c, (c + 1) % n), std::max(c, (c + 1) % n)};
+            if (chains[c].reversed) // keep the face counter-clockwise
+                std::swap(face.verts[0], face.verts[2]);
+            face.region = {std::min(c, cn), std::max(c, cn)};
             tpl.faces.push_back(std::move(face));
         } else {
             for (size_t side : {te.sides[0], te.sides[1]}) {
@@ -1492,7 +1888,26 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
                     if (id == fb->second)
                         arc_b = arc;
                 }
-                const bool a_first = arc_a < arc_b;
+                bool a_first = arc_a < arc_b;
+                if (st.periodic[side]) {
+                    // Around a closed side "first" means: b is the foot
+                    // that follows a (the feet are sorted by arc).
+                    const auto &feet = side_feet[side];
+                    size_t ia = feet.size(), ib = feet.size();
+                    for (size_t k = 0; k < feet.size(); ++k) {
+                        if (feet[k].second == fa->second)
+                            ia = k;
+                        if (feet[k].second == fb->second)
+                            ib = k;
+                    }
+                    if (ib == (ia + 1) % feet.size())
+                        a_first = true;
+                    else if (ia == (ib + 1) % feet.size())
+                        a_first = false;
+                    else
+                        return fail("a skeleton edge joins feet that are not neighbours "
+                                    "on periodic side " + std::to_string(side));
+                }
                 const size_t vP = a_first ? te.a : te.b, vQ = a_first ? te.b : te.a;
                 MedialTemplate::Face face;
                 face.verts = {foot_of.at({vP, side}), foot_of.at({vQ, side}),
@@ -1523,8 +1938,40 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
         }
         const long euler = long(tpl.vertices.size()) - long(tpl.edges.size()) +
                            long(tpl.faces.size());
-        if (euler != 1)
+        if (euler != 1 - long(st.holes))
             return fail("template violates Euler's formula");
+    }
+
+    // With holes: no edge may leave the domain (a straight fallback foot or
+    // a moved skeleton edge could cut through a hole). A point is outside
+    // if the nearest point of the tessellation is not the point itself.
+    if (st.holes > 0) {
+        double mean_edge = 0;
+        for (const auto &[e, tt] : topo.edge_tris)
+            mean_edge += (domain.points[e.first] - domain.points[e.second]).norm();
+        mean_edge /= double(std::max<size_t>(topo.edge_tris.size(), 1));
+        const auto outside = [&](const Point2D &p) {
+            size_t tri = 0;
+            double b[3];
+            if (!locator.locate(p, tri, b))
+                return true;
+            const Point2D q = domain.points[topo.tris[tri][0]] * b[0] +
+                              domain.points[topo.tris[tri][1]] * b[1] +
+                              domain.points[topo.tris[tri][2]] * b[2];
+            return (q - p).norm() > 0.25 * mean_edge;
+        };
+        for (const auto &edge : tpl.edges) {
+            if (edge.kind == EKind::Boundary)
+                continue;
+            for (size_t k = 0; k + 1 < edge.polyline.size(); ++k) {
+                const Point2D &a = edge.polyline[k], &b = edge.polyline[k + 1];
+                const size_t steps = std::max<size_t>(
+                    1, static_cast<size_t>(std::ceil((b - a).norm() / mean_edge)));
+                for (size_t m = 0; m <= steps; ++m)
+                    if (outside(a + (b - a) * (double(m) / double(steps))))
+                        return fail("a template edge leaves the domain (through a hole)");
+            }
+        }
     }
 
     // Elevate to the requested depth, then lift everything to the surface.

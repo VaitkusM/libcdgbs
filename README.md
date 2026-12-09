@@ -146,7 +146,7 @@ the two directions of a loop (including `examples/threeloops.mlp`).
 its medial axis, the first step towards an interior control structure. It
 is work in progress: the template is topological (vertices, edges and
 faces over the domain, lifted to the surface), without blending functions
-or control points yet, and domains with holes are not handled yet.
+or control points yet.
 
 The parametric medial axis is the set of domain points where the two
 smallest distance parameters `h` of the sides are equal. It is extracted
@@ -168,10 +168,19 @@ std::string error;
 auto tpl = libcdgbs::buildMedialTemplate(domain, options, &error);
 ```
 
+Domains with holes are supported for the parametric template of depth 2:
+the medial axis then has one cycle around every hole. A hole with corners
+is treated like the perimeter. A periodic hole (one closed ribbon, or a C1
+loop of Bézier ribbons) is one side without corners: its side quads form a
+closed ring, separated by the feet of the skeleton vertices around it.
+Higher depths and the Euclidean variant are refused on domains with holes
+(the dual refinement is not aware of the holes), and so is a hole that is
+too small for the domain mesh to resolve its surroundings.
+
 The code reads only a `TemplateDomain` (points, triangles, boundary
-polylines and the per-side `s` and `h` at the vertices), so it can be used
-without `SurfGBS`. `ctest` runs the regression test
-(`tests/medial_template_test.cpp`).
+polylines, the per-side `s` and `h` at the vertices, and the table of
+loops), so it can be used without `SurfGBS`. `ctest` runs the regression
+test (`tests/medial_template_test.cpp`).
 
 ---
 

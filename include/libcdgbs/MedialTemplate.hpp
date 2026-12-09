@@ -19,6 +19,23 @@
 /// skeleton thickens into a strip of polygons); at even depths the skeleton
 /// topology reappears as an edge path.
 ///
+/// DOMAINS WITH HOLES. The sides of all boundary loops are numbered one
+/// after the other (TemplateDomain::loops). A hole is either a loop of
+/// sides with corners, treated like the perimeter, or ONE closed side
+/// without corners whose s is periodic. The medial axis then has one cycle
+/// around every hole. Along a periodic side there are no corner quads: its
+/// side quads form a closed ring, separated by the feet of the skeleton
+/// vertices on the cycle around it (at least three).
+/// For domains with holes only the PARAMETRIC template of DEPTH 2 is
+/// built; the following are refused with an error:
+///  - higher depths: the dual refinement places vertices at face centroids
+///    and joins them by straight edges, which fall into a hole;
+///  - the Euclidean variant;
+///  - a hole whose region is enclosed by the region of a single side, or
+///    whose cycle passes through a single branch vertex (typically a hole
+///    that is small for the mesh): there is no such structure then;
+///  - a template with an edge that leaves the domain through a hole.
+///
 /// Everything here reads a TemplateDomain: a triangulated planar domain
 /// with the per-side local parameters at its vertices. It is independent
 /// of SurfGBS, which fills one with SurfGBS::template_domain().
@@ -59,7 +76,27 @@ struct TemplateDomain {
     /// side and grows into the domain. [side][vertex].
     std::vector<std::vector<double>> s, h;
 
+    /// One boundary loop: `count` consecutive sides starting at `first`.
+    /// The sides of a loop follow each other around it, each joined to the
+    /// next (and the last to the first) at a corner, in either direction
+    /// of travel (which is found from the corners; for a loop of two
+    /// sides, from the sides' boundary polylines).
+    /// A PERIODIC loop is one closed side without corners (count = 1): its
+    /// boundary polyline is closed (last point = first point) and its s is
+    /// periodic, given mod 1 in [0, 1) and changing by exactly 1 once
+    /// around the loop (in either direction).
+    struct Loop {
+        size_t first = 0;
+        size_t count = 0;
+        bool periodic = false;
+    };
+    /// The loops, perimeter first, then the holes; together they hold
+    /// every side exactly once, in order. EMPTY means one loop of all the
+    /// sides, with corners (a domain without holes).
+    std::vector<Loop> loops;
+
     size_t sides() const { return s.size(); }
+    size_t holes() const { return loops.empty() ? 0 : loops.size() - 1; }
 };
 
 /// Bucketed point location on the shared domain triangulation, with
@@ -196,15 +233,18 @@ private:
     std::vector<std::vector<size_t>> cells_;
 };
 
-/// The medial-axis tree of a curved domain: branch vertices (equidistant
-/// from >= 3 sides, or 2 for subdivision-inserted ones), corner leaves, and
-/// the traced bisector chains between them (including the corner spurs).
+/// The medial axis of a curved domain as a graph: branch vertices
+/// (equidistant from >= 3 sides, or 2 for subdivision-inserted ones),
+/// corner leaves, and the traced bisector chains between them (including
+/// the corner spurs). A tree for a domain without holes (hence the name);
+/// with holes, a connected simple graph with one independent cycle per
+/// hole.
 struct MedialTree {
     struct Vertex {
         Geometry::Point2D uv;
         std::vector<size_t> sides; ///< equidistant side set, sorted
         bool is_corner = false;    ///< tree leaf at a domain corner
-        size_t corner = 0;         ///< corner index (side i to i+1) when leaf
+        size_t corner = 0;         ///< corner index (side i to the next of its loop) when leaf
     };
     struct Edge {
         size_t a = 0, b = 0;           ///< vertex indices (spurs: b = corner)
@@ -276,6 +316,8 @@ struct MedialTemplate {
     std::vector<Face> faces;
     int depth = 2;
     size_t sides = 0;
+    /// Number of holes of the domain: V - E + F = 1 - holes.
+    size_t holes = 0;
 };
 
 /// Exact dominance cells of per-side affine (P1) fields on ONE triangle:
@@ -290,26 +332,38 @@ medialCellsOnTriangle(const std::array<Geometry::Point2D, 3> &tri,
 /// Extracts the medial-axis tree from the domain tessellation: on every
 /// triangle the P1 fields are affine, so the dominance cells are computed
 /// EXACTLY by half-plane clipping; the bisector cell edges are stitched
-/// into chains and assembled into the tree. Returns nullopt with a reason
-/// for unsupported topologies (e.g. a side's region splitting across a
-/// narrow neck, or bisector loops).
+/// into chains and assembled into the tree (with holes: the graph).
+/// A cycle around a hole that consists of two parallel edges is subdivided,
+/// so that the result is a simple graph. Returns nullopt with a reason for
+/// unsupported topologies (e.g. a side's region splitting across a narrow
+/// neck, a bisector loop without a branch point, or the Euclidean variant
+/// on a domain with holes).
 std::optional<MedialTree> extractMedialTree(const TemplateDomain &domain, bool euclidean,
                                             std::string *error);
 
 /// Width-relative automatic simplification (collapse interior edges shorter
 /// than collapse_factor x width, subdivide ones longer than
 /// subdivide_factor x width) followed by the manual edits. Corner spurs are
-/// never touched. Unmatched manual keys are skipped and reported via log.
+/// never touched, and neither is an edge whose collapse would turn the
+/// cycle around a hole into a double edge. Manual edits that match no edge
+/// (or such an edge) are skipped and reported via log. The edges at a
+/// collapsed edge become straight segments in a tree; in a structure with
+/// cycles they keep their traced shape (a chord could cut through the
+/// hole).
 void simplifyMedialTree(MedialTree &tree, const MedialTemplateOptions &options);
 
 /// The full pipeline: extract, simplify, build the depth-2 template, then
 /// elevate to options.depth. Requires a curved domain with filled per-side
-/// (s, h) fields and boundary polylines, and at least 3 sides.
+/// (s, h) fields and boundary polylines, and at least 3 sides (over all
+/// loops).
 std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
                                                   const MedialTemplateOptions &options,
                                                   std::string *error);
 
-/// One dual refinement step (depth + 1). Exposed for tests.
+/// One dual refinement step (depth + 1). Exposed for tests. Purely
+/// combinatorial with straight new edges: on a template of a domain with
+/// holes the result is a valid complex whose vertices and edges may lie
+/// inside a hole (which is why buildMedialTemplate refuses it there).
 MedialTemplate elevateTemplate(const MedialTemplate &tpl);
 
 /// The raw extracted medial axis (pre-simplification, corner spurs

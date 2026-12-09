@@ -9,7 +9,11 @@
 // vertices; the known structures of the regular polygons (the square is
 // the Bezier control net topology at every depth); the dual refinement;
 // the per-side discrete distances; manual edits; an irregular pentagon
-// with both metrics; the rejected inputs; and the lift onto the surface.
+// with both metrics; the rejected inputs; the lift onto the surface; and
+// domains with holes at depth 2 (closed ribbons in both directions, C1
+// Bezier loops, holes with corners, two holes), including the rules that
+// keep the cycle around a hole simple and around the hole, and what is
+// refused there (higher depths, the Euclidean variant).
 
 #include "libcdgbs/MedialTemplate.hpp"
 #include "libcdgbs/SurfGBS.hpp"
@@ -18,6 +22,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <map>
 #include <string>
@@ -38,6 +44,13 @@ void check(bool ok, const std::string& what) {
     if (!ok) {
         ++failures;
         std::cerr << "FAILED: " << what << std::endl;
+    }
+}
+
+void checkBelow(double value, double bound, const std::string& what) {
+    if (!(value <= bound)) {
+        ++failures;
+        std::cerr << "FAILED: " << what << ": " << value << " > " << bound << std::endl;
     }
 }
 
@@ -102,10 +115,12 @@ std::map<size_t, int> ngonCounts(const MedialTemplate& tpl) {
     return ngons;
 }
 
-// The template is a cell complex of a disc: every edge of the edge list is
-// a face side used once (boundary) or twice (interior), every face side is
-// in the edge list, V - E + F = 1, and the domain corners are vertices.
-void checkComplex(const MedialTemplate& tpl, const std::string& label) {
+// The template is a cell complex of the domain: every edge of the edge list
+// is a face side used once (boundary) or twice (interior), every face side
+// is in the edge list, V - E + F = 1 - holes, and the domain corners are
+// vertices.
+void checkComplex(const MedialTemplate& tpl, const std::string& label,
+                  size_t expected_corners = size_t(-1)) {
     check(!tpl.faces.empty(), label + ": has faces");
     std::map<std::pair<size_t, size_t>, int> use;
     bool faces_ok = true;
@@ -131,16 +146,20 @@ void checkComplex(const MedialTemplate& tpl, const std::string& label) {
     }
     check(edges_ok, label + ": every edge is a face side, used once or twice");
     check(use.size() == tpl.edges.size(), label + ": every face side is an edge");
-    check(long(tpl.vertices.size()) - long(tpl.edges.size()) + long(tpl.faces.size()) == 1,
-          label + ": Euler characteristic of a disc");
+    check(long(tpl.vertices.size()) - long(tpl.edges.size()) + long(tpl.faces.size()) ==
+              1 - long(tpl.holes),
+          label + ": Euler characteristic");
     // Depth d has at least d boundary edges per side (more where several
     // skeleton edges send feet to the side).
-    check(boundary >= size_t(tpl.depth) * tpl.sides, label + ": boundary edge count");
+    if (tpl.holes == 0) {
+        check(boundary >= size_t(tpl.depth) * tpl.sides, label + ": boundary edge count");
+    }
     size_t corners = 0;
     for (const auto& v : tpl.vertices) {
         corners += v.kind == MedialTemplate::Vertex::Kind::Corner ? 1 : 0;
     }
-    check(corners == tpl.sides, label + ": one corner vertex per side");
+    check(corners == (expected_corners == size_t(-1) ? tpl.sides : expected_corners),
+          label + ": one corner vertex per cornered side");
 }
 
 // A field can own an interior cell of a triangle without being the minimum
@@ -381,6 +400,527 @@ void testIrregular() {
     }
 }
 
+// Non-uniform knots of a period with m spans.
+Geometry::DoubleVector testKnots(size_t m) {
+    Geometry::DoubleVector knots{3.0};
+    for (size_t j = 0; j < m; ++j) {
+        knots.push_back(knots.back() + 1.0 + 0.6 * std::sin(1.7 * double(j) + 0.4));
+    }
+    return knots;
+}
+
+// A closed cubic ribbon around (cx, cy): m control columns on a circle, the
+// second row further out (into the domain).
+SurfGBS::Ribbon circleRibbon(size_t m, double cx, double cy, double radius, bool clockwise) {
+    Geometry::PointVector cpts;
+    for (size_t j = 0; j < m; ++j) {
+        const double a = (clockwise ? -1.0 : 1.0) * 2.0 * kPi * double(j) / double(m);
+        const double c = std::cos(a), s = std::sin(a);
+        cpts.push_back({cx + radius * c, cy + radius * s, 0.0});
+        cpts.push_back({cx + (radius + 0.3) * c, cy + (radius + 0.3) * s, 0.0});
+    }
+    return SurfGBS::makePeriodicRibbon(3, testKnots(m), cpts, 2);
+}
+
+struct HoledDomain {
+    SurfGBS surf;
+    TemplateDomain domain;
+    bool ok = false;
+};
+
+// Loads the loops (`closed`: per loop, one closed ribbon; `c1`: the inner
+// loops of Bezier ribbons are C1 loops) and fills the template domain.
+void holedDomain(HoledDomain& out, const std::vector<std::vector<SurfGBS::Ribbon>>& loops,
+                 const std::vector<bool>& closed, bool c1 = false, double target_length = 0.35) {
+    SurfGBS::InputParams params;
+    params.target_length = target_length;
+    params.merge_inner_c1 = c1;
+    out.ok = out.surf.load_ribbons(loops, params, {}, nullptr, closed) &&
+             out.surf.compute_domain_boundary() && out.surf.compute_domain_mesh() &&
+             out.surf.compute_local_parameters() && out.surf.template_domain(out.domain);
+}
+
+double polylineLength(const std::vector<Geometry::Point2D>& poly) {
+    double len = 0.0;
+    for (size_t k = 0; k + 1 < poly.size(); ++k) {
+        len += (poly[k + 1] - poly[k]).norm();
+    }
+    return len;
+}
+
+// The s of a side at a point of the domain, interpolated within the point's
+// triangle; a periodic s is unwrapped there and returned mod 1.
+double sideParameter(const TemplateDomain& domain, const libcdgbs::DomainLocator& locator,
+                     size_t side, bool periodic, const Geometry::Point2D& p) {
+    size_t tri = 0;
+    double bary[3];
+    if (!locator.locate(p, tri, bary)) {
+        return -1.0;
+    }
+    const double s0 = domain.s[side][domain.tris[tri][0]];
+    double value = 0.0;
+    for (int k = 0; k < 3; ++k) {
+        double sk = domain.s[side][domain.tris[tri][k]];
+        if (periodic) {
+            sk = s0 + (sk - s0) - std::round(sk - s0);
+        }
+        else {
+            sk = std::min(1.0, std::max(0.0, sk));
+        }
+        value += bary[k] * sk;
+    }
+    return periodic ? value - std::floor(value) : value;
+}
+
+// The geometry of a depth-2 template: quads, counter-clockwise; every edge
+// polyline joins its two vertices; the boundary edges of a side add up to
+// the side; and (parametric templates only) every foot lies at the s of its
+// skeleton vertex, joined to it by a traced curve of constant s.
+void checkGeometry(const MedialTemplate& tpl, const TemplateDomain& domain, bool euclidean,
+                   const std::string& label) {
+    const libcdgbs::DomainLocator locator(domain.points, domain.tris);
+    double scale = 0.0;
+    for (const auto& p : domain.points) {
+        scale = std::max(scale, (p - domain.points[0]).norm());
+    }
+    bool quads = true, ccw = true;
+    for (const auto& face : tpl.faces) {
+        quads = quads && face.verts.size() == 4;
+        double area = 0.0;
+        for (size_t k = 0; k < face.verts.size(); ++k) {
+            const auto& a = tpl.vertices[face.verts[k]].uv;
+            const auto& b = tpl.vertices[face.verts[(k + 1) % face.verts.size()]].uv;
+            area += a[0] * b[1] - b[0] * a[1];
+        }
+        ccw = ccw && area > 0.0;
+    }
+    check(quads, label + ": depth-2 faces are quads");
+    check(ccw, label + ": faces are counter-clockwise");
+
+    bool ends = true;
+    std::vector<double> side_length(tpl.sides, 0.0);
+    std::vector<int> side_of_vertex(tpl.vertices.size(), -1);
+    for (const auto& e : tpl.edges) {
+        ends = ends && e.polyline.size() >= 2 &&
+               (e.polyline.front() - tpl.vertices[e.a].uv).norm() < 1e-6 * scale &&
+               (e.polyline.back() - tpl.vertices[e.b].uv).norm() < 1e-6 * scale;
+        if (e.kind == MedialTemplate::Edge::Kind::Boundary) {
+            side_length[size_t(e.boundary_side)] += polylineLength(e.polyline);
+            for (size_t v : {e.a, e.b}) {
+                if (tpl.vertices[v].kind == MedialTemplate::Vertex::Kind::Foot) {
+                    side_of_vertex[v] = e.boundary_side;
+                }
+            }
+        }
+    }
+    check(ends, label + ": edge polylines join their vertices");
+
+    // No edge leaves the domain: every sample of every polyline is its own
+    // nearest point of the tessellation (up to a tenth of a mesh edge).
+    double mesh_edge = 0.0;
+    for (const auto& tri : domain.tris) {
+        mesh_edge += (domain.points[tri[0]] - domain.points[tri[1]]).norm();
+    }
+    mesh_edge /= double(domain.tris.size());
+    double worst_outside = 0.0;
+    for (const auto& e : tpl.edges) {
+        for (size_t k = 0; k + 1 < e.polyline.size(); ++k) {
+            for (int m = 0; m <= 8; ++m) {
+                const Geometry::Point2D p =
+                    e.polyline[k] + (e.polyline[k + 1] - e.polyline[k]) * (double(m) / 8.0);
+                size_t tri = 0;
+                double b[3];
+                if (!locator.locate(p, tri, b)) {
+                    worst_outside = 1e30;
+                    continue;
+                }
+                const Geometry::Point2D q = domain.points[domain.tris[tri][0]] * b[0] +
+                                            domain.points[domain.tris[tri][1]] * b[1] +
+                                            domain.points[domain.tris[tri][2]] * b[2];
+                worst_outside = std::max(worst_outside, (q - p).norm());
+            }
+        }
+    }
+    checkBelow(worst_outside, 0.1 * mesh_edge, label + ": edges stay inside the domain");
+    for (size_t i = 0; i < tpl.sides; ++i) {
+        const double expected = polylineLength(domain.boundary[i]);
+        check(std::abs(side_length[i] - expected) < 0.02 * expected,
+              label + ": boundary edges cover side " + std::to_string(i));
+    }
+
+    if (euclidean) {
+        return;
+    }
+    double worst = 0.0, worst_along = 0.0;
+    size_t feet = 0, traced = 0;
+    for (const auto& e : tpl.edges) {
+        if (e.kind != MedialTemplate::Edge::Kind::Foot || side_of_vertex[e.a] < 0) {
+            continue;
+        }
+        const size_t side = size_t(side_of_vertex[e.a]);
+        bool periodic = false;
+        for (const auto& lp : domain.loops) {
+            periodic = periodic || (lp.periodic && lp.first == side);
+        }
+        const double s_foot = sideParameter(domain, locator, side, periodic, tpl.vertices[e.a].uv);
+        const double s_skel = sideParameter(domain, locator, side, periodic, tpl.vertices[e.b].uv);
+        double diff = s_foot - s_skel;
+        if (periodic) {
+            diff -= std::round(diff);
+        }
+        worst = std::max(worst, std::abs(diff));
+        ++feet;
+        // The foot edge follows the curve of constant s in between.
+        traced += e.polyline.size() > 2 ? 1 : 0;
+        for (size_t k = 1; k + 1 < e.polyline.size(); ++k) {
+            double along = sideParameter(domain, locator, side, periodic, e.polyline[k]) - s_skel;
+            if (periodic) {
+                along -= std::round(along);
+            }
+            worst_along = std::max(worst_along, std::abs(along));
+        }
+    }
+    check(feet > 0, label + ": has feet");
+    checkBelow(worst, 0.02, label + ": feet lie at the s of their skeleton vertices");
+    checkBelow(worst_along, 0.02, label + ": foot edges follow constant s");
+    // (A foot edge falls back to a straight segment when the tracing
+    // fails; on these domains none does.)
+    check(traced == feet, label + ": every foot edge is traced");
+}
+
+// Number of boundary edges of each side.
+std::vector<int> boundaryCounts(const MedialTemplate& tpl) {
+    std::vector<int> count(tpl.sides, 0);
+    for (const auto& e : tpl.edges) {
+        if (e.kind == MedialTemplate::Edge::Kind::Boundary) {
+            ++count[size_t(e.boundary_side)];
+        }
+    }
+    return count;
+}
+
+struct HoleCounts {
+    bool ok = false;
+    size_t vertices = 0, edges = 0, faces = 0;
+};
+
+// Builds the depth-2 template of a holed domain and checks it; returns its
+// counts. Higher depths and the Euclidean variant are refused on holed
+// domains.
+HoleCounts checkHoledTemplates(const HoledDomain& hd, size_t corners, const std::string& name) {
+    HoleCounts counts;
+    const TemplateDomain& domain = hd.domain;
+    std::vector<int> base_boundary;
+    {
+        MedialTemplateOptions refused;
+        refused.depth = 3;
+        std::string why;
+        check(!libcdgbs::buildMedialTemplate(domain, refused, &why) &&
+                  why.find("depths above 2") != std::string::npos,
+              name + ": depth 3 is refused");
+        refused.depth = 2;
+        refused.euclidean = true;
+        why.clear();
+        check(!libcdgbs::buildMedialTemplate(domain, refused, &why) &&
+                  why.find("Euclidean") != std::string::npos,
+              name + ": the Euclidean variant is refused");
+    }
+    const bool euclidean = false;
+    for (int depth = 2; depth <= 2; ++depth) {
+        const std::string label = name + " depth " + std::to_string(depth);
+        MedialTemplateOptions options;
+        options.depth = depth;
+        std::string error;
+        const auto tpl = libcdgbs::buildMedialTemplate(domain, options, &error);
+        if (!tpl) {
+            check(false, label + ": " + error);
+            return counts;
+        }
+        check(tpl->holes == domain.holes() && tpl->sides == domain.sides(),
+              label + ": holes and sides");
+        checkComplex(*tpl, label, corners);
+        const auto boundary = boundaryCounts(*tpl);
+        if (depth == 2) {
+            checkGeometry(*tpl, domain, euclidean, label);
+            counts.ok = true;
+            counts.vertices = tpl->vertices.size();
+            counts.edges = tpl->edges.size();
+            counts.faces = tpl->faces.size();
+            base_boundary = boundary;
+            // One corner quad per corner, two side quads per interior
+            // skeleton edge.
+            size_t corner_quads = 0, skeleton_edges = 0;
+            for (const auto& f : tpl->faces) {
+                corner_quads += f.region.size() == 2 ? 1 : 0;
+            }
+            for (const auto& e : tpl->edges) {
+                skeleton_edges += e.kind == MedialTemplate::Edge::Kind::Skeleton ? 1 : 0;
+            }
+            check(corner_quads == corners, label + ": one corner quad per corner");
+            check(tpl->faces.size() == corners + 2 * skeleton_edges,
+                  label + ": two side quads per skeleton edge");
+        }
+        // A periodic side has no corners: at least three boundary edges.
+        for (const auto& lp : domain.loops) {
+            if (lp.periodic) {
+                check(boundary[lp.first] >= 3,
+                      label + ": boundary edges of periodic side " + std::to_string(lp.first));
+            }
+        }
+    }
+    return counts;
+}
+
+// Domains with holes: closed (periodic) ribbons in both directions, C1
+// loops of Bezier ribbons, holes with corners, several holes.
+void testHoles() {
+    const std::vector<std::array<double, 2>> square{{0, 0}, {10, 0}, {10, 10}, {0, 10}};
+    const std::vector<std::array<double, 2>> rect{{0, 0}, {20, 0}, {20, 10}, {0, 10}};
+    const std::vector<std::array<double, 2>> penta{{0, 0}, {14, -1}, {19, 7}, {9, 14}, {-2, 8}};
+
+    // One closed ribbon, clockwise or counter-clockwise: the same structure.
+    HoleCounts by_direction[2];
+    for (int cw = 0; cw < 2; ++cw) {
+        HoledDomain hd;
+        holedDomain(hd, {polygonLoop(square), {circleRibbon(8, 5, 5, 2, cw == 1)}}, {false, true});
+        const std::string name = std::string("round hole ") + (cw ? "cw" : "ccw");
+        check(hd.ok, name + ": domain");
+        if (!hd.ok) {
+            continue;
+        }
+        check(hd.domain.loops.size() == 2 && hd.domain.loops[1].periodic &&
+                  hd.domain.loops[1].first == 4 && hd.domain.loops[1].count == 1 &&
+                  hd.domain.sides() == 5 && hd.domain.holes() == 1,
+              name + ": loop table");
+        check((hd.domain.boundary[4].front() - hd.domain.boundary[4].back()).norm() < 1e-12,
+              name + ": closed boundary polyline");
+        by_direction[cw] = checkHoledTemplates(hd, 4, name);
+    }
+    check(by_direction[0].ok && by_direction[1].ok &&
+              by_direction[0].vertices == by_direction[1].vertices &&
+              by_direction[0].edges == by_direction[1].edges &&
+              by_direction[0].faces == by_direction[1].faces,
+          "round hole: same structure for both directions");
+
+    // Off-centre and near a side.
+    {
+        HoledDomain hd;
+        holedDomain(hd, {polygonLoop(square), {circleRibbon(8, 3.5, 6, 1.5, true)}}, {false, true});
+        check(hd.ok, "off-centre hole: domain");
+        if (hd.ok) {
+            checkHoledTemplates(hd, 4, "off-centre hole");
+        }
+    }
+    {
+        HoledDomain hd;
+        holedDomain(hd, {polygonLoop(square), {circleRibbon(8, 5, 1.6, 0.8, true)}}, {false, true});
+        check(hd.ok, "hole near a side: domain");
+        if (hd.ok) {
+            checkHoledTemplates(hd, 4, "hole near a side");
+        }
+    }
+
+    // A rectangle and an irregular pentagon; two holes.
+    {
+        HoledDomain one, two, five;
+        holedDomain(one, {polygonLoop(rect), {circleRibbon(8, 8, 5.5, 2, true)}}, {false, true});
+        holedDomain(two, {polygonLoop(rect), {circleRibbon(8, 5, 5.2, 2, true)},
+                          {circleRibbon(8, 14, 4.6, 2.2, false)}}, {false, true, true});
+        holedDomain(five, {polygonLoop(penta), {circleRibbon(8, 8, 6, 2.5, true)}}, {false, true});
+        check(one.ok && two.ok && five.ok, "rectangle and pentagon with holes: domains");
+        if (one.ok) {
+            checkHoledTemplates(one, 4, "rectangle, one hole");
+        }
+        if (two.ok) {
+            check(two.domain.holes() == 2 && two.domain.sides() == 6, "two holes: loop table");
+            checkHoledTemplates(two, 4, "rectangle, two holes");
+        }
+        if (five.ok) {
+            checkHoledTemplates(five, 5, "pentagon, one hole");
+        }
+    }
+
+    // A C1 loop of four cubic Bezier arcs is one periodic side as well.
+    {
+        std::vector<SurfGBS::Ribbon> arcs;
+        const double k = 0.5522847498; // cubic circle-arc handle length
+        const double cx = 5.0, cy = 4.8, r = 1.8;
+        for (size_t q = 0; q < 4; ++q) {
+            const double a0 = 0.5 * kPi * double(q), a1 = a0 + 0.5 * kPi;
+            const double p0[2] = {std::cos(a0), std::sin(a0)}, p3[2] = {std::cos(a1), std::sin(a1)};
+            const double unit[4][2] = {{p0[0], p0[1]},
+                                       {p0[0] - k * p0[1], p0[1] + k * p0[0]},
+                                       {p3[0] + k * p3[1], p3[1] - k * p3[0]},
+                                       {p3[0], p3[1]}};
+            Geometry::PointVector cpts;
+            for (const auto& u : unit) {
+                cpts.push_back({cx + r * u[0], cy + r * u[1], 0.0});
+                cpts.push_back({cx + (r + 0.3) * u[0], cy + (r + 0.3) * u[1], 0.0});
+            }
+            arcs.emplace_back(3, 1, Geometry::DoubleVector{0, 0, 0, 0, 1, 1, 1, 1},
+                              Geometry::DoubleVector{0, 0, 1, 1}, cpts);
+        }
+        HoledDomain hd;
+        holedDomain(hd, {polygonLoop(square), arcs}, {false, false}, true);
+        check(hd.ok, "Bezier loop: domain");
+        if (hd.ok) {
+            check(hd.domain.loops.size() == 2 && hd.domain.loops[1].periodic &&
+                      hd.domain.sides() == 5,
+                  "Bezier loop: one periodic side");
+            checkHoledTemplates(hd, 4, "Bezier loop");
+        }
+    }
+
+    // A hole with corners, its sides given clockwise or counter-clockwise.
+    HoleCounts by_order[2];
+    for (int cw = 0; cw < 2; ++cw) {
+        const std::vector<std::array<double, 2>> hole =
+            cw ? std::vector<std::array<double, 2>>{{4, 6}, {6, 6}, {6, 4}, {4, 4}}
+               : std::vector<std::array<double, 2>>{{4, 4}, {6, 4}, {6, 6}, {4, 6}};
+        HoledDomain hd;
+        holedDomain(hd, {polygonLoop(square), polygonLoop(hole)}, {false, false});
+        const std::string name = std::string("square hole ") + (cw ? "cw" : "ccw");
+        check(hd.ok, name + ": domain");
+        if (!hd.ok) {
+            continue;
+        }
+        check(hd.domain.loops.size() == 2 && !hd.domain.loops[1].periodic &&
+                  hd.domain.loops[1].count == 4 && hd.domain.sides() == 8,
+              name + ": loop table");
+        by_order[cw] = checkHoledTemplates(hd, 8, name);
+    }
+    check(by_order[0].ok && by_order[1].ok && by_order[0].vertices == by_order[1].vertices &&
+              by_order[0].edges == by_order[1].edges && by_order[0].faces == by_order[1].faces,
+          "square hole: same structure for both orders");
+    {
+        HoledDomain hd;
+        holedDomain(hd, {polygonLoop(penta), polygonLoop({{6, 8}, {10, 8}, {10, 4}, {6, 4}})},
+                    {false, false});
+        check(hd.ok, "pentagon, square hole: domain");
+        if (hd.ok) {
+            checkHoledTemplates(hd, 9, "pentagon, square hole");
+        }
+    }
+
+    // A hole between the long sides of a slender rectangle is enclosed by
+    // two skeleton edges joining the same two branch vertices. They are
+    // subdivided, since the template identifies an edge with its vertices.
+    {
+        HoledDomain hd;
+        holedDomain(hd, {polygonLoop({{0, 0}, {30, 0}, {30, 8}, {0, 8}}),
+                         {circleRibbon(8, 15, 4, 1.5, true)}}, {false, true});
+        check(hd.ok, "slender rectangle: domain");
+        if (hd.ok) {
+            std::string error;
+            const auto tree = libcdgbs::extractMedialTree(hd.domain, false, &error);
+            check(tree.has_value(), "slender rectangle: " + error);
+            if (tree) {
+                // Two branch vertices {bottom, top, hole}, and one inserted
+                // vertex on each of the two edges around the hole.
+                size_t branch = 0, on_bottom = 0, on_top = 0;
+                for (const auto& v : tree->vertices) {
+                    branch += v.sides == std::vector<size_t>{0, 2, 4} ? 1 : 0;
+                    on_bottom += v.sides == std::vector<size_t>{0, 4} ? 1 : 0;
+                    on_top += v.sides == std::vector<size_t>{2, 4} ? 1 : 0;
+                }
+                check(branch == 2 && on_bottom == 1 && on_top == 1,
+                      "slender rectangle: parallel edges subdivided");
+                bool simple = true;
+                for (size_t e = 0; e < tree->edges.size(); ++e) {
+                    simple = simple && tree->edges[e].a != tree->edges[e].b;
+                    for (size_t f = e + 1; f < tree->edges.size(); ++f) {
+                        simple = simple &&
+                                 !(std::min(tree->edges[e].a, tree->edges[e].b) ==
+                                       std::min(tree->edges[f].a, tree->edges[f].b) &&
+                                   std::max(tree->edges[e].a, tree->edges[e].b) ==
+                                       std::max(tree->edges[f].a, tree->edges[f].b));
+                    }
+                }
+                check(simple, "slender rectangle: simple graph");
+            }
+            checkHoledTemplates(hd, 4, "slender rectangle");
+
+            // A manual collapse on the cycle keeps the template valid: the
+            // edges at the collapsed one keep their traced shape around the
+            // hole (straight chords would cut through it).
+            MedialTemplateOptions options;
+            options.auto_simplify = false;
+            MedialTemplateOptions::Edit edit;
+            edit.op = MedialTemplateOptions::Edit::Op::Collapse;
+            edit.sides = {0, 4}; // a part of the cycle, between the hole and the bottom
+            options.edits = {edit};
+            const auto collapsed = libcdgbs::buildMedialTemplate(hd.domain, options, &error);
+            check(collapsed.has_value(), "slender rectangle, collapsed: " + error);
+            if (collapsed) {
+                checkComplex(*collapsed, "slender rectangle, collapsed", 4);
+                checkGeometry(*collapsed, hd.domain, false, "slender rectangle, collapsed");
+            }
+        }
+    }
+}
+
+// Simplification on a structure with a cycle: an edge is not collapsed if
+// that would leave a double edge.
+void testCycleSimplification() {
+    using libcdgbs::MedialTree;
+    const auto cycle = [](size_t m) {
+        MedialTree tree;
+        for (size_t k = 0; k < m; ++k) {
+            const double a = 2.0 * kPi * double(k) / double(m);
+            MedialTree::Vertex v;
+            v.uv = Geometry::Point2D(std::cos(a), std::sin(a));
+            v.sides = {k, (k + 1) % m, m};
+            tree.vertices.push_back(v);
+        }
+        for (size_t k = 0; k < m; ++k) {
+            MedialTree::Edge e;
+            e.a = k;
+            e.b = (k + 1) % m;
+            e.sides = {k, m};
+            e.polyline = {tree.vertices[e.a].uv, tree.vertices[e.b].uv};
+            e.length = (e.polyline[1] - e.polyline[0]).norm();
+            e.width = 10.0; // every edge is far below the collapse threshold
+            tree.edges.push_back(e);
+        }
+        return tree;
+    };
+    MedialTemplateOptions options;
+    {
+        MedialTree tree = cycle(3);
+        libcdgbs::simplifyMedialTree(tree, options);
+        check(tree.vertices.size() == 3 && tree.edges.size() == 3,
+              "cycle simplification: a triangle is kept");
+    }
+    {
+        MedialTree tree = cycle(6);
+        libcdgbs::simplifyMedialTree(tree, options);
+        check(tree.vertices.size() == 3 && tree.edges.size() == 3,
+              "cycle simplification: a hexagon collapses to a triangle");
+    }
+    {
+        // A manual collapse of a triangle edge is skipped and reported.
+        MedialTree tree = cycle(3);
+        std::vector<std::string> messages;
+        options.auto_simplify = false;
+        options.log = [&messages](const std::string& m) { messages.push_back(m); };
+        MedialTemplateOptions::Edit edit;
+        edit.op = MedialTemplateOptions::Edit::Op::Collapse;
+        edit.sides = {0, 3};
+        options.edits = {edit};
+        libcdgbs::simplifyMedialTree(tree, options);
+        check(tree.edges.size() == 3 && messages.size() == 1,
+              "cycle simplification: manual collapse of a triangle edge is refused");
+    }
+    {
+        // Without a cycle every short edge is collapsed, as before.
+        MedialTree tree = cycle(4);
+        tree.edges.pop_back(); // a path of three edges
+        MedialTemplateOptions plain;
+        libcdgbs::simplifyMedialTree(tree, plain);
+        check(tree.edges.empty(), "cycle simplification: a path collapses to a point");
+    }
+}
+
 // Inputs that are refused.
 void testRejections() {
     // Fewer than three sides, or missing fields.
@@ -418,15 +958,48 @@ void testRejections() {
     other.add_vertex(libcdgbs::Mesh::Point(0, 0, 0));
     check(!surf.template_domain(none, &other), "rejections: surface with other vertices");
 
-    // Domains with holes are not handled yet.
-    SurfGBS holed;
-    const std::vector<std::array<double, 2>> outer{{0, 0}, {10, 0}, {10, 10}, {0, 10}};
-    const std::vector<std::array<double, 2>> inner{{4, 6}, {6, 6}, {6, 4}, {4, 4}};
-    if (prepare(holed, {polygonLoop(outer), polygonLoop(inner)}, 0.5)) {
-        check(!holed.template_domain(none) && none.points.empty(), "rejections: hole");
-    }
-    else {
-        check(false, "rejections: holed domain");
+    // A loop table that does not match the sides.
+    const std::string table_error = "the loops of the domain do not match its sides";
+    TemplateDomain mismatched = domain;
+    mismatched.loops = {{0, 3, false}, {3, 1, true}}; // five sides, four listed
+    error.clear();
+    check(!libcdgbs::buildMedialTemplate(mismatched, MedialTemplateOptions(), &error) &&
+              error == table_error,
+          "rejections: loop table");
+    mismatched.loops = {{0, 3, false}, {3, 2, true}}; // a periodic loop of two sides
+    error.clear();
+    check(!libcdgbs::buildMedialTemplate(mismatched, MedialTemplateOptions(), &error) &&
+              error == table_error,
+          "rejections: periodic loop with two sides");
+    // More loops in the table than boundaries of the mesh.
+    mismatched.loops = {{0, 4, false}, {4, 1, false}};
+    error.clear();
+    check(!libcdgbs::buildMedialTemplate(mismatched, MedialTemplateOptions(), &error) &&
+              !error.empty(),
+          "rejections: more loops than mesh boundaries");
+
+    // A periodic side whose s does not wind once around its loop.
+    HoledDomain hd;
+    holedDomain(hd, {polygonLoop({{0, 0}, {10, 0}, {10, 10}, {0, 10}}),
+                     {circleRibbon(8, 5, 5, 2, true)}}, {false, true});
+    check(hd.ok, "rejections: holed domain");
+    if (hd.ok) {
+        TemplateDomain flat = hd.domain;
+        for (double& value : flat.s[4]) {
+            value = 0.25;
+        }
+        error.clear();
+        check(!libcdgbs::buildMedialTemplate(flat, MedialTemplateOptions(), &error) &&
+                  error.find("does not change by 1") != std::string::npos,
+              "rejections: periodic s that does not wind");
+        // The same domain with the hole declared as a cornered side: its
+        // corner has no bisector.
+        TemplateDomain cornered = hd.domain;
+        cornered.loops[1].periodic = false;
+        error.clear();
+        check(!libcdgbs::buildMedialTemplate(cornered, MedialTemplateOptions(), &error) &&
+                  !error.empty(),
+              "rejections: closed side declared with a corner");
     }
 }
 
@@ -478,6 +1051,8 @@ int main() {
     testIrregular();
     testRejections();
     testLift();
+    testHoles();
+    testCycleSimplification();
 
     if (failures == 0) {
         std::cout << "medial_template_test: all checks passed" << std::endl;
