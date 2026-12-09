@@ -1795,6 +1795,7 @@ void testControlPoints() {
                        (boundary.point(3, 1.0) - boundary.point(0, 0.0)).norm(),
                    1e-12, "bicubic patch: sides meet in the corners");
 
+        double elevation_at_4 = 0.0;
         for (int depth = 4; depth <= 6; ++depth) {
             const std::string label = "bicubic patch depth " + std::to_string(depth);
             Pipeline pl;
@@ -1954,6 +1955,53 @@ void testControlPoints() {
                 break; // one control point is enough
             }
             check(minimal, label + ": the balanced fit is a minimum");
+
+            // Progressive depth elevation of the control points: the same
+            // exterior, and a patch near the surface (exact up to the
+            // medial-axis vertices, which are not degree-elevated).
+            {
+                libcdgbs::TemplateControlPoints elevated;
+                const auto base =
+                    libcdgbs::buildMedialTemplate(pl.domain, MedialTemplateOptions(), &error);
+                if (!base || !libcdgbs::elevateTemplateControlPoints(*base, pl.tpl, pl.layers,
+                                                                     pl.domain, boundary,
+                                                                     elevated, &error)) {
+                    check(false, label + ": depth elevation: " + error);
+                }
+                else {
+                    double exterior_gap = 0.0;
+                    for (size_t i = 0; i < 4; ++i) {
+                        for (size_t k = 0; k < 2; ++k) {
+                            for (size_t j = 0; j < elevated.exterior[i][k].size(); ++j) {
+                                exterior_gap = std::max(
+                                    exterior_gap, (elevated.exterior[i][k][j] -
+                                                   smoothed_cps.exterior[i][k][j]).norm());
+                            }
+                        }
+                    }
+                    checkBelow(exterior_gap, 1e-9, label + ": depth elevation: same exterior");
+                    const auto patch =
+                        libcdgbs::evaluateTemplatePatch(pl.layers, pl.blends, elevated);
+                    double deviation = 0.0;
+                    for (size_t p = 0; p < patch.size(); ++p) {
+                        deviation = std::max(deviation, (patch[p] - truth[p]).norm());
+                    }
+                    // Depth 4 is off by the medial-axis vertex (0.27 here);
+                    // depth 5 is its exact degree elevation, the same patch.
+                    checkBelow(deviation, 0.5, label + ": depth elevation: near the surface");
+                    if (depth == 4) {
+                        elevation_at_4 = deviation;
+                        // (The centroid alone would be the exact elevation
+                        // here, with a deviation of about 0.002.)
+                        check(deviation > 0.05, label + ": depth elevation: the medial-axis "
+                                                        "vertex is the mean with depth 2");
+                    }
+                    if (depth == 5) {
+                        checkBelow(std::abs(deviation - elevation_at_4), 0.01,
+                                   label + ": depth elevation: depth 5 is the patch of depth 4");
+                    }
+                }
+            }
         }
     }
 
@@ -2271,6 +2319,178 @@ void testControlPoints() {
         else {
             check(false, "deformed side: domain");
         }
+    }
+
+    // Depth elevation on planar data: the ribbons of the bicubic net of a
+    // parallelogram, an affine image of the unit square's. Every control
+    // net of the hierarchy is then the affine image of a tensor-product
+    // net: the control points of depth d are the points (i / d, j / d) of
+    // the parallelogram, also at the medial-axis vertex.
+    {
+        const std::vector<std::array<double, 2>> corners{{0, 0}, {12, 2}, {15, 11}, {3, 9}};
+        Geometry::Point3D flat[4][4];
+        for (int i = 0; i < 4; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                const double u = i / 3.0, w = j / 3.0;
+                flat[i][j] = Geometry::Point3D(corners[0][0] + u * (corners[1][0] - corners[0][0]) +
+                                                   w * (corners[3][0] - corners[0][0]),
+                                               corners[0][1] + u * (corners[1][1] - corners[0][1]) +
+                                                   w * (corners[3][1] - corners[0][1]),
+                                               0.0);
+            }
+        }
+        const auto flatRibbon = [&](int side) {
+            Geometry::PointVector cpts;
+            for (int c = 0; c < 4; ++c) {
+                const int along = side < 2 ? c : 3 - c;
+                const int outer = (side == 0 || side == 3) ? 0 : 3;
+                const int second = (side == 0 || side == 3) ? 1 : 2;
+                const bool horizontal = side == 0 || side == 2;
+                cpts.push_back(horizontal ? flat[along][outer] : flat[outer][along]);
+                cpts.push_back(horizontal ? flat[along][second] : flat[second][along]);
+            }
+            return SurfGBS::Ribbon(3, 1, Geometry::DoubleVector{0, 0, 0, 0, 1, 1, 1, 1},
+                                   Geometry::DoubleVector{0, 0, 1, 1}, cpts);
+        };
+        SurfGBS surf;
+        check(prepare(surf, {{flatRibbon(0), flatRibbon(1), flatRibbon(2), flatRibbon(3)}}, 0.5),
+              "elevation, parallelogram: prepare");
+        const libcdgbs::TemplateBoundary boundary = surf.template_boundary();
+        for (int depth = 4; depth <= 7; ++depth) {
+            const std::string label = "elevation, parallelogram depth " + std::to_string(depth);
+            Pipeline pl;
+            buildPipeline(pl, surf, depth, false, label);
+            std::string error;
+            const auto base = pl.ok ? libcdgbs::buildMedialTemplate(pl.domain,
+                                                                    MedialTemplateOptions(), &error)
+                                    : std::nullopt;
+            libcdgbs::TemplateControlPoints cps;
+            if (!base || !libcdgbs::elevateTemplateControlPoints(*base, pl.tpl, pl.layers, pl.domain,
+                                                                 boundary, cps, &error)) {
+                check(false, label + ": " + error);
+                continue;
+            }
+            // Every interior control point is a point (i / d, j / d), each
+            // of them once.
+            std::vector<int> hits(size_t((depth + 1) * (depth + 1)), 0);
+            double worst = 0.0;
+            size_t interior = 0;
+            for (size_t v = 0; v < pl.tpl.vertices.size(); ++v) {
+                if (pl.layers.layer[v] < 2) {
+                    continue;
+                }
+                ++interior;
+                double nearest = 1e30;
+                size_t which = 0;
+                for (int i = 0; i <= depth; ++i) {
+                    for (int j = 0; j <= depth; ++j) {
+                        const double u = double(i) / depth, w = double(j) / depth;
+                        const Geometry::Point3D q(
+                            (1 - u) * (1 - w) * corners[0][0] + u * (1 - w) * corners[1][0] +
+                                u * w * corners[2][0] + (1 - u) * w * corners[3][0],
+                            (1 - u) * (1 - w) * corners[0][1] + u * (1 - w) * corners[1][1] +
+                                u * w * corners[2][1] + (1 - u) * w * corners[3][1],
+                            0.0);
+                        const double d = (cps.interior[v] - q).norm();
+                        if (d < nearest) {
+                            nearest = d;
+                            which = size_t(i * (depth + 1) + j);
+                        }
+                    }
+                }
+                worst = std::max(worst, nearest);
+                ++hits[which];
+            }
+            bool once = true;
+            for (int h : hits) {
+                once = once && h <= 1;
+            }
+            check(interior == size_t((depth - 3) * (depth - 3)) && once,
+                  label + ": one control point per interior lattice point");
+            checkBelow(worst, 1e-9, label + ": control points on the lattice of the parallelogram");
+        }
+    }
+
+    // Depth elevation on other domains: defined, in the plane of planar
+    // data, and refused where it does not apply.
+    {
+        SurfGBS surf;
+        check(prepare(surf, {polygonLoop({{0, 0}, {14, -1}, {19, 7}, {9, 14}, {-2, 8}})}, 0.6),
+              "elevation, pentagon: prepare");
+        const libcdgbs::TemplateBoundary boundary = surf.template_boundary();
+        for (int depth = 4; depth <= 6; ++depth) {
+            const std::string label = "elevation, pentagon depth " + std::to_string(depth);
+            Pipeline pl;
+            buildPipeline(pl, surf, depth, false, label);
+            std::string error;
+            const auto base = pl.ok ? libcdgbs::buildMedialTemplate(pl.domain,
+                                                                    MedialTemplateOptions(), &error)
+                                    : std::nullopt;
+            libcdgbs::TemplateControlPoints cps;
+            if (!base || !libcdgbs::elevateTemplateControlPoints(*base, pl.tpl, pl.layers, pl.domain,
+                                                                 boundary, cps, &error)) {
+                check(false, label + ": " + error);
+                continue;
+            }
+            const auto patch = libcdgbs::evaluateTemplatePatch(pl.layers, pl.blends, cps);
+            double off_plane = 0.0, off_domain = 0.0;
+            for (size_t p = 0; p < patch.size(); ++p) {
+                off_plane = std::max(off_plane, std::abs(patch[p][2]));
+            }
+            // The planar patch stays near the identity map of the domain
+            // (ribbon coordinates), within a tenth of its size.
+            libcdgbs::TemplateControlPoints smooth = cps;
+            check(libcdgbs::placeTemplateInterior(pl.tpl, pl.layers, pl.blends, pl.domain,
+                                                  libcdgbs::TemplateInteriorOptions(), smooth,
+                                                  &error),
+                  label + ": smoothing for comparison");
+            const auto reference = libcdgbs::evaluateTemplatePatch(pl.layers, pl.blends, smooth);
+            for (size_t p = 0; p < patch.size(); ++p) {
+                off_domain = std::max(off_domain, (patch[p] - reference[p]).norm());
+            }
+            checkBelow(off_plane, 1e-9, label + ": planar");
+            checkBelow(off_domain, 2.0, label + ": near the smoothed patch");
+            if (depth == 4) {
+                // Not for the dual refinement's numbering, a base that is not
+                // of depth 2, or a template without interior.
+                MedialTemplateOptions dual;
+                dual.depth = depth;
+                const auto other = libcdgbs::buildMedialTemplate(pl.domain, dual, &error);
+                const auto other_layers =
+                    other ? libcdgbs::templateLayers(*other, pl.domain, &error) : std::nullopt;
+                libcdgbs::TemplateControlPoints none;
+                error.clear();
+                check(other_layers && !libcdgbs::elevateTemplateControlPoints(
+                                          *base, *other, *other_layers, pl.domain, boundary, none,
+                                          &error) &&
+                          !error.empty(),
+                      label + ": refused for another numbering");
+                check(!libcdgbs::elevateTemplateControlPoints(pl.tpl, pl.tpl, pl.layers, pl.domain,
+                                                              boundary, none, &error),
+                      label + ": refused for a base that is not of depth 2");
+            }
+        }
+        // Periodic sides are refused.
+        HoledDomain hd;
+        holedDomain(hd, {polygonLoop({{0, 0}, {10, 0}, {10, 10}, {0, 10}}),
+                         {circleRibbon(8, 5, 5, 2, true)}}, {false, true});
+        std::string error;
+        const auto base =
+            hd.ok ? libcdgbs::buildMedialTemplate(hd.domain, MedialTemplateOptions(), &error)
+                  : std::nullopt;
+        const auto deep =
+            hd.ok ? libcdgbs::buildMedialTemplate(hd.domain, latticeOptions(4, true), &error)
+                  : std::nullopt;
+        const auto deep_layers =
+            deep ? libcdgbs::templateLayers(*deep, hd.domain, &error) : std::nullopt;
+        libcdgbs::TemplateControlPoints none;
+        error.clear();
+        check(base && deep_layers &&
+                  !libcdgbs::elevateTemplateControlPoints(*base, *deep, *deep_layers, hd.domain,
+                                                          hd.surf.template_boundary(), none,
+                                                          &error) &&
+                  error.find("periodic") != std::string::npos,
+              "elevation: refused with a periodic side");
     }
 
     // What is refused.

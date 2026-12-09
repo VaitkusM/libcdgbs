@@ -218,6 +218,10 @@ both types:
   fixed).
 - `fitTemplateInteriorToGuide` moves them so that the patch approximates a
   guide surface given at the vertices of the domain mesh.
+- `elevateTemplateControlPoints` sets all control points of a Bézier-type
+  template by the progressive depth elevation of the 2024 paper (Section
+  6.1): the degree elevation rule of Bézier surfaces applied per side from
+  depth to depth, starting from the ribbons.
 - `evaluateTemplatePatch` evaluates the patch at those vertices.
 
 ```cpp

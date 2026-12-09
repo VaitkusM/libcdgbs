@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -143,29 +144,31 @@ std::vector<size_t> ring(const MedialTemplate &tpl, const std::vector<size_t> &f
 
 } // namespace
 
-bool fitTemplateExterior(const TemplateLayers &layers, const TemplateBlendFunctions &blends,
-                         const TemplateBoundary &boundary, TemplateControlPoints &cps,
-                         TemplateExteriorFit *report, std::string *error) {
+namespace {
+
+/// The exterior control points of every side in the basis described by
+/// `blends` (its type, depth, knots and periodic flags, and the number of
+/// columns of each side; the sampled functions are not used).
+bool fitExterior(const TemplateBlendFunctions &blends, const TemplateBoundary &boundary,
+                 std::vector<std::vector<PointVector>> &exterior, TemplateExteriorFit *report,
+                 std::string *error) {
     const auto fail = [&](const std::string &why) {
         if (error)
             *error = why;
         return false;
     };
-    if (!consistent(layers, blends))
-        return fail("the blending functions do not belong to the layers");
     if (!boundary.point || !boundary.cross)
         return fail("the boundary data is missing");
-    const size_t n = layers.rows.size();
+    const size_t n = blends.exterior.size();
     const double depth = double(blends.depth);
-    cps.exterior.assign(n, {});
-    cps.interior.assign(layers.entries.size(), Point3D(0, 0, 0));
+    exterior.assign(n, {});
     if (report) {
         report->position_error.assign(n, 0.0);
         report->cross_error.assign(n, 0.0);
         report->cross_size.assign(n, 0.0);
     }
     for (size_t i = 0; i < n; ++i) {
-        const size_t cols = layers.rows[i][0].size();
+        const size_t cols = blends.exterior[i][0].size();
         const bool periodic = blends.periodic[i] != 0;
         const size_t samples = std::max<size_t>(8 * cols, 64);
         Eigen::MatrixXd basis = Eigen::MatrixXd::Zero(long(samples), long(cols));
@@ -212,11 +215,11 @@ bool fitTemplateExterior(const TemplateLayers &layers, const TemplateBlendFuncti
         if (!leastSquares(basis, basis * row0 + cross / depth, row1))
             return fail("the cross-derivative fit of side " + std::to_string(i) + " is singular");
 
-        cps.exterior[i].assign(2, PointVector(cols, Point3D(0, 0, 0)));
+        exterior[i].assign(2, PointVector(cols, Point3D(0, 0, 0)));
         for (size_t j = 0; j < cols; ++j)
             for (int c = 0; c < 3; ++c) {
-                cps.exterior[i][0][j][c] = row0(long(j), c);
-                cps.exterior[i][1][j][c] = row1(long(j), c);
+                exterior[i][0][j][c] = row0(long(j), c);
+                exterior[i][1][j][c] = row1(long(j), c);
             }
         if (report) {
             const Eigen::MatrixXd on_curve = basis * row0 - points;
@@ -230,6 +233,20 @@ bool fitTemplateExterior(const TemplateLayers &layers, const TemplateBlendFuncti
         }
     }
     return true;
+}
+
+} // namespace
+
+bool fitTemplateExterior(const TemplateLayers &layers, const TemplateBlendFunctions &blends,
+                         const TemplateBoundary &boundary, TemplateControlPoints &cps,
+                         TemplateExteriorFit *report, std::string *error) {
+    if (!consistent(layers, blends)) {
+        if (error)
+            *error = "the blending functions do not belong to the layers";
+        return false;
+    }
+    cps.interior.assign(layers.entries.size(), Point3D(0, 0, 0));
+    return fitExterior(blends, boundary, cps.exterior, report, error);
 }
 
 bool placeTemplateInterior(const MedialTemplate &tpl, const TemplateLayers &layers,
@@ -456,6 +473,161 @@ bool fitTemplateInteriorToGuide(const TemplateLayers &layers,
         return fail("the fit to the guide surface failed");
     for (long l = 0; l < ni; ++l)
         cps.interior[interior[size_t(l)]] = Point3D(x(l, 0), x(l, 1), x(l, 2));
+    return true;
+}
+
+bool elevateTemplateControlPoints(const MedialTemplate &depth2, const MedialTemplate &tpl,
+                                  const TemplateLayers &layers, const TemplateDomain &domain,
+                                  const TemplateBoundary &boundary, TemplateControlPoints &cps,
+                                  std::string *error) {
+    const auto fail = [&](const std::string &why) {
+        if (error)
+            *error = why;
+        return false;
+    };
+    if (depth2.depth != 2)
+        return fail("the base template must have depth 2");
+    const int target = tpl.depth;
+    if (target < 4)
+        return fail("a template of depth below 4 has no interior control points");
+    for (const auto &lp : domain.loops)
+        if (lp.periodic)
+            return fail("the depth elevation of control points is for the Bezier type, which "
+                        "has no periodic sides");
+
+    // The structure and the control points of one depth: the exterior ones
+    // per side, the interior ones per vertex.
+    struct Level {
+        TemplateLayers layers;
+        std::vector<std::vector<PointVector>> exterior;
+        PointVector interior;
+    };
+    // The control point of a vertex: interior, or the mean of its exterior
+    // ones of smallest row.
+    const auto vertexPoint = [](const Level &level, size_t v) {
+        if (level.layers.layer[v] >= 2)
+            return level.interior[v];
+        Point3D sum(0, 0, 0);
+        size_t count = 0;
+        for (const auto &e : level.layers.entries[v])
+            if (e.row == level.layers.layer[v]) {
+                sum += level.exterior[e.side][size_t(e.row)][size_t(e.col)];
+                ++count;
+            }
+        return sum / double(std::max<size_t>(count, 1));
+    };
+    // Control point (column j, row k) of side i: in rows 0 and 1 the side's
+    // own exterior one; deeper, that of the vertex (which is an exterior
+    // one of an adjacent side near the ends of the row).
+    const auto sidePoint = [&vertexPoint](const Level &level, size_t i, size_t j, size_t k) {
+        return k <= 1 ? level.exterior[i][k][j] : vertexPoint(level, level.layers.rows[i][k][j]);
+    };
+
+    Level previous, current; // depths D - 1 and D
+    for (int depth = 2; depth <= target; ++depth) {
+        Level next;
+        std::string why;
+        const auto refined = refineTemplateLattice(depth2, depth,
+                                                   MedialTemplateOptions::Type::Bezier, &why);
+        if (!refined)
+            return fail(why);
+        const auto found = templateLayers(*refined, domain, &why);
+        if (!found)
+            return fail(why);
+        next.layers = *found;
+        const size_t n = next.layers.rows.size();
+
+        // The two outer rows: the boundary data in the Bernstein basis of
+        // this depth (degree elevation of Bezier data).
+        TemplateBlendFunctions basis;
+        basis.type = MedialTemplateOptions::Type::Bezier;
+        basis.depth = depth;
+        basis.periodic.assign(n, 0);
+        basis.knots.assign(n, {});
+        for (size_t i = 0; i < n; ++i)
+            basis.exterior.push_back(
+                {std::vector<std::vector<double>>(next.layers.rows[i][0].size()),
+                 std::vector<std::vector<double>>(next.layers.rows[i][0].size())});
+        if (!fitExterior(basis, boundary, next.exterior, nullptr, &why))
+            return fail(why);
+
+        const size_t nv = next.layers.entries.size();
+        next.interior.assign(nv, Point3D(0, 0, 0));
+        // The deepest row of the depth below (depth - 1 = D).
+        const size_t old_rows = current.layers.rows.empty() ? 0 : current.layers.rows[0].size();
+        for (size_t v = 0; v < nv && depth >= 4; ++v) {
+            const int row = next.layers.layer[v];
+            if (row < 2)
+                continue;
+            const size_t k = size_t(row);
+            Point3D sum(0, 0, 0);
+            size_t count = 0;
+            if (k < old_rows) {
+                // Degree elevation in both directions, per side the vertex
+                // belongs to with this row; the results are averaged.
+                for (const auto &e : next.layers.entries[v]) {
+                    if (e.row != row)
+                        continue;
+                    const size_t i = e.side, j = size_t(e.col);
+                    const size_t old_cols = current.layers.rows[i][0].size();
+                    if (old_cols + 1 != next.layers.rows[i][0].size())
+                        return fail("a side does not gain one column per depth");
+                    const double a = double(j) / double(old_cols); // j / (degree + 1)
+                    const double b = double(k) / double(depth);
+                    Point3D p(0, 0, 0);
+                    if (j > 0) {
+                        p += sidePoint(current, i, j - 1, k - 1) * (a * b);
+                        p += sidePoint(current, i, j - 1, k) * (a * (1.0 - b));
+                    }
+                    if (j < old_cols) {
+                        p += sidePoint(current, i, j, k - 1) * ((1.0 - a) * b);
+                        p += sidePoint(current, i, j, k) * ((1.0 - a) * (1.0 - b));
+                    }
+                    sum += p;
+                    ++count;
+                }
+                next.interior[v] = sum / double(std::max<size_t>(count, 1));
+                continue;
+            }
+            // A vertex of the medial axis at an even depth: it has no row
+            // below it at the odd depth before, where a polygon stands in
+            // its place. The mean of that polygon's centroid and of the
+            // vertex's own control point two depths before.
+            if (k != old_rows || previous.layers.rows.empty())
+                return fail("the rows of consecutive depths do not fit");
+            std::vector<size_t> polygon;
+            size_t before = std::numeric_limits<size_t>::max();
+            for (const auto &e : next.layers.entries[v]) {
+                if (e.row != row)
+                    continue;
+                const size_t i = e.side, j = size_t(e.col);
+                if (j == 0 || j >= current.layers.rows[i][k - 1].size() ||
+                    j - 1 >= previous.layers.rows[i][k - 1].size())
+                    return fail("the columns of consecutive depths do not fit");
+                for (size_t u : {current.layers.rows[i][k - 1][j - 1],
+                                 current.layers.rows[i][k - 1][j]})
+                    if (std::find(polygon.begin(), polygon.end(), u) == polygon.end())
+                        polygon.push_back(u);
+                const size_t same = previous.layers.rows[i][k - 1][j - 1];
+                if (before != std::numeric_limits<size_t>::max() && before != same)
+                    return fail("a medial-axis vertex is not the same for all its sides");
+                before = same;
+            }
+            for (size_t u : polygon)
+                sum += vertexPoint(current, u);
+            next.interior[v] =
+                (sum / double(polygon.size()) + vertexPoint(previous, before)) / 2.0;
+        }
+        previous = std::move(current);
+        current = std::move(next);
+    }
+
+    // The result belongs to the lattice refinement; the caller's template
+    // must be that one.
+    if (current.layers.rows != layers.rows || layers.entries.size() != tpl.vertices.size())
+        return fail("the template is not the Bezier lattice refinement of the base template");
+    cps.exterior = std::move(current.exterior);
+    cps.interior = std::move(current.interior);
     return true;
 }
 

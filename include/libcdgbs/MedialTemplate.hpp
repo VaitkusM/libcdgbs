@@ -595,6 +595,28 @@ bool placeTemplateInterior(const MedialTemplate &tpl, const TemplateLayers &laye
                            const TemplateInteriorOptions &options, TemplateControlPoints &cps,
                            std::string *error);
 
+/// Sets all control points of a Bezier-type template by progressive depth
+/// elevation (Vaitkus et al. 2024, Section 6.1). At every depth from 3 to
+/// that of @p tpl the two outer rows come from the boundary data (as in
+/// fitTemplateExterior), and the interior control points of depth D + 1
+/// from the control points of depth D by the degree elevation rule of
+/// Bezier surfaces, applied per side in the side's columns and rows,
+///     C'_jk = a b C_(j-1)(k-1) + (1 - a) b C_j(k-1) + a (1 - b) C_(j-1)k
+///             + (1 - a)(1 - b) C_jk,   a = j / (columns - 1), b = k / (D + 1)
+/// (columns: those of depth D + 1), averaged over the sides the vertex has
+/// its smallest row for. A vertex of the medial axis at an even depth has a
+/// polygon in its place at the odd depth before: it gets the mean of that
+/// polygon's centroid and of its own control point two depths before.
+/// The elevation is exact where the control net is a tensor-product one;
+/// it does not preserve the surface in general and tends to flatten the
+/// interior with growing depth (as the paper notes).
+/// @p tpl and @p layers must be those of
+/// refineTemplateLattice(depth2, depth, Bezier); sides must not be periodic.
+bool elevateTemplateControlPoints(const MedialTemplate &depth2, const MedialTemplate &tpl,
+                                  const TemplateLayers &layers, const TemplateDomain &domain,
+                                  const TemplateBoundary &boundary, TemplateControlPoints &cps,
+                                  std::string *error);
+
 /// Moves the interior control points so that the patch approximates a guide
 /// surface, given by one point per vertex of the domain mesh (2025, Section
 /// 6.3): minimizes the mean squared deviation from the guide plus
