@@ -377,14 +377,15 @@ bool placeTemplateInterior(const MedialTemplate &tpl, const TemplateLayers &laye
     return true;
 }
 
-PointVector evaluateTemplatePatch(const TemplateLayers &layers,
-                                  const TemplateBlendFunctions &blends,
-                                  const TemplateControlPoints &cps) {
-    PointVector out;
+TemplateExteriorPart templateExteriorPart(const TemplateLayers &layers,
+                                          const TemplateBlendFunctions &blends,
+                                          const TemplateControlPoints &cps) {
+    TemplateExteriorPart out;
     if (!consistent(layers, blends) || !sized(layers, cps))
         return out;
     const size_t np = blends.exterior_sum.size();
-    out.assign(np, Point3D(0, 0, 0));
+    out.points.assign(np, Point3D(0, 0, 0));
+    out.sum = blends.exterior_sum;
     for (size_t i = 0; i < layers.rows.size(); ++i)
         for (size_t k = 0; k < 2; ++k)
             for (size_t j = 0; j < layers.rows[i][k].size(); ++j) {
@@ -392,36 +393,55 @@ PointVector evaluateTemplatePatch(const TemplateLayers &layers,
                 const Point3D &c = cps.exterior[i][k][j];
                 for (size_t p = 0; p < np; ++p)
                     if (f[p] != 0.0)
-                        out[p] += c * f[p];
+                        out.points[p] += c * f[p];
             }
+    return out;
+}
+
+PointVector evaluateHybridPatch(const TemplateBlendFunctions &blends, const PointVector &interior,
+                                const TemplateExteriorPart &exterior) {
+    const size_t np = blends.interior_sum.size();
+    if (exterior.points.size() != np || exterior.sum.size() != np ||
+        interior.size() != blends.interior.size())
+        return {};
+    PointVector out = exterior.points;
     // The interior functions share out the weight deficiency.
     std::vector<double> share(np, 0.0);
     for (size_t p = 0; p < np; ++p)
         if (blends.interior_sum[p] > 1e-14)
-            share[p] = (1.0 - blends.exterior_sum[p]) / blends.interior_sum[p];
+            share[p] = (1.0 - exterior.sum[p]) / blends.interior_sum[p];
     for (size_t v = 0; v < blends.interior.size(); ++v) {
         const auto &f = blends.interior[v];
         if (f.size() != np)
             continue;
         for (size_t p = 0; p < np; ++p)
             if (f[p] != 0.0)
-                out[p] += cps.interior[v] * (f[p] * share[p]);
+                out[p] += interior[v] * (f[p] * share[p]);
     }
     return out;
 }
 
-bool fitTemplateInteriorToGuide(const TemplateLayers &layers,
-                                const TemplateBlendFunctions &blends, const PointVector &guide,
-                                double regularization, TemplateControlPoints &cps,
-                                std::string *error) {
+PointVector evaluateTemplatePatch(const TemplateLayers &layers,
+                                  const TemplateBlendFunctions &blends,
+                                  const TemplateControlPoints &cps) {
+    if (!consistent(layers, blends) || !sized(layers, cps))
+        return {};
+    return evaluateHybridPatch(blends, cps.interior, templateExteriorPart(layers, blends, cps));
+}
+
+bool fitHybridInteriorToGuide(const TemplateBlendFunctions &blends,
+                              const TemplateExteriorPart &exterior, const PointVector &guide,
+                              double regularization, PointVector &interior_points,
+                              std::string *error) {
     const auto fail = [&](const std::string &why) {
         if (error)
             *error = why;
         return false;
     };
-    if (!consistent(layers, blends) || !sized(layers, cps))
+    const size_t np = blends.interior_sum.size();
+    if (exterior.points.size() != np || exterior.sum.size() != np ||
+        interior_points.size() != blends.interior.size())
         return fail("the control points do not belong to the template");
-    const size_t np = blends.exterior_sum.size();
     if (guide.size() != np)
         return fail("the guide surface needs one point per vertex of the domain mesh");
     if (regularization < 0.0)
@@ -433,22 +453,17 @@ bool fitTemplateInteriorToGuide(const TemplateLayers &layers,
     if (interior.empty())
         return true;
 
-    // What the exterior control points give, and what is left for the
-    // interior ones.
-    TemplateControlPoints outer = cps;
-    for (Point3D &p : outer.interior)
-        p = Point3D(0, 0, 0);
-    const PointVector fixed = evaluateTemplatePatch(layers, blends, outer);
+    // What is left for the interior control points beside the exterior part.
     const long ni = long(interior.size());
     Eigen::MatrixXd a(long(np), ni), b(long(np), 3);
     for (size_t p = 0; p < np; ++p) {
         const double share = blends.interior_sum[p] > 1e-14
-                                 ? (1.0 - blends.exterior_sum[p]) / blends.interior_sum[p]
+                                 ? (1.0 - exterior.sum[p]) / blends.interior_sum[p]
                                  : 0.0;
         for (long l = 0; l < ni; ++l)
             a(long(p), l) = blends.interior[interior[size_t(l)]][p] * share;
         for (int c = 0; c < 3; ++c)
-            b(long(p), c) = guide[p][c] - fixed[p][c];
+            b(long(p), c) = guide[p][c] - exterior.points[p][c];
     }
     // Mean squared deviation from the guide + regularization * mean squared
     // displacement of the control points from where they are.
@@ -458,7 +473,7 @@ bool fitTemplateInteriorToGuide(const TemplateLayers &layers,
     for (long l = 0; l < ni; ++l) {
         normal(l, l) += weight;
         for (int c = 0; c < 3; ++c)
-            rhs(l, c) += weight * cps.interior[interior[size_t(l)]][c];
+            rhs(l, c) += weight * interior_points[interior[size_t(l)]][c];
     }
     Eigen::MatrixXd x;
     if (regularization > 0.0) {
@@ -472,8 +487,21 @@ bool fitTemplateInteriorToGuide(const TemplateLayers &layers,
     if (!x.allFinite())
         return fail("the fit to the guide surface failed");
     for (long l = 0; l < ni; ++l)
-        cps.interior[interior[size_t(l)]] = Point3D(x(l, 0), x(l, 1), x(l, 2));
+        interior_points[interior[size_t(l)]] = Point3D(x(l, 0), x(l, 1), x(l, 2));
     return true;
+}
+
+bool fitTemplateInteriorToGuide(const TemplateLayers &layers,
+                                const TemplateBlendFunctions &blends, const PointVector &guide,
+                                double regularization, TemplateControlPoints &cps,
+                                std::string *error) {
+    if (!consistent(layers, blends) || !sized(layers, cps)) {
+        if (error)
+            *error = "the control points do not belong to the template";
+        return false;
+    }
+    return fitHybridInteriorToGuide(blends, templateExteriorPart(layers, blends, cps), guide,
+                                    regularization, cps.interior, error);
 }
 
 bool elevateTemplateControlPoints(const MedialTemplate &depth2, const MedialTemplate &tpl,

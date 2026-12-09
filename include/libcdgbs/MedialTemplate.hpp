@@ -633,7 +633,38 @@ bool fitTemplateInteriorToGuide(const TemplateLayers &layers,
                                 const Geometry::PointVector &guide, double regularization,
                                 TemplateControlPoints &cps, std::string *error);
 
-/// The patch at the vertices of the domain mesh:
+/// The exterior part of a patch at the vertices of the domain mesh: the sum
+/// of its exterior control points times their blending functions, and the
+/// sum of those functions. What is missing from 1 in `sum` is the weight
+/// deficiency that the interior functions share out.
+struct TemplateExteriorPart {
+    Geometry::PointVector points;
+    std::vector<double> sum;
+};
+/// The exterior part of the template patch itself.
+TemplateExteriorPart templateExteriorPart(const TemplateLayers &layers,
+                                          const TemplateBlendFunctions &blends,
+                                          const TemplateControlPoints &cps);
+
+/// The patch with a given exterior part and the template's interior:
+///     S = exterior.points + (1 - exterior.sum) / interior_sum * sum C interior.
+/// With the exterior part of a GBS patch of the same domain whose
+/// cross-degree is the depth of the template (SurfGBS::gbs_exterior_part)
+/// this is the HYBRID GBS patch (Vaitkus et al. 2025, Section 7.1): it
+/// interpolates the input ribbons like the GBS patch, and its interior is
+/// controlled by the template's interior control points. @p interior has
+/// one point per template vertex (those of exterior vertices are not
+/// used). Empty if the arguments do not belong together.
+Geometry::PointVector evaluateHybridPatch(const TemplateBlendFunctions &blends,
+                                          const Geometry::PointVector &interior,
+                                          const TemplateExteriorPart &exterior);
+/// fitTemplateInteriorToGuide for a patch with a given exterior part.
+bool fitHybridInteriorToGuide(const TemplateBlendFunctions &blends,
+                              const TemplateExteriorPart &exterior,
+                              const Geometry::PointVector &guide, double regularization,
+                              Geometry::PointVector &interior, std::string *error);
+
+/// The template patch at the vertices of the domain mesh:
 ///     S = sum E exterior + (1 - exterior_sum) / interior_sum * sum C interior.
 /// Empty if the arguments do not belong together.
 Geometry::PointVector evaluateTemplatePatch(const TemplateLayers &layers,

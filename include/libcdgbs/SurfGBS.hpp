@@ -6,6 +6,7 @@
 namespace libcdgbs {
   struct TemplateDomain;   // MedialTemplate.hpp
   struct TemplateBoundary; // MedialTemplate.hpp
+  struct TemplateExteriorPart; // MedialTemplate.hpp
 
   class SurfGBS {
   public:
@@ -298,6 +299,14 @@ namespace libcdgbs {
     /// The functions refer to this object, which must outlive them and keep
     /// its ribbons.
     TemplateBoundary template_boundary() const;
+    /// The GBS patch before its normalization, at the vertices of the
+    /// domain mesh: the sum of the ribbon control points times their blend
+    /// functions, and the sum of the blend functions; to be called after
+    /// compute_blend_functions. This is the exterior part of the Hybrid GBS
+    /// patch (evaluateHybridPatch) when the ribbons were loaded with
+    /// InputParams::cross_degree equal to the depth of the template.
+    /// Returns false if the blend functions are missing.
+    bool gbs_exterior_part(TemplateExteriorPart& exterior) const;
 
     void projectCurves2Domain(
       const std::vector<std::vector<Eigen::Vector3d>>& curves_xyz, 

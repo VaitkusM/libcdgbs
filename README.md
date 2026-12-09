@@ -145,8 +145,8 @@ the two directions of a loop (including `examples/threeloops.mlp`).
 `libcdgbs/MedialTemplate.hpp` builds the quad template of a domain from
 its medial axis, the first step towards an interior control structure. It
 is work in progress: the template, the blending functions, the control
-points and the (approximating) template patch are there; the exactly
-interpolating Hybrid GBS patch is not yet.
+points, the (approximating) template patch and the interpolating Hybrid
+GBS patch are there as library functions.
 
 The parametric medial axis is the set of domain points where the two
 smallest distance parameters `h` of the sides are equal. It is extracted
@@ -234,8 +234,26 @@ libcdgbs::placeTemplateInterior(*tpl, *layers, *blends, domain, {}, cps, &error)
 Geometry::PointVector points = libcdgbs::evaluateTemplatePatch(*layers, *blends, cps);
 ```
 
-Not there yet: the Hybrid GBS patch, which reproduces the input ribbons
-exactly, and an option of the test driver.
+The template patch only approximates the ribbons. The **Hybrid GBS** patch
+(Section 7.1 of the 2025 paper) interpolates them: it keeps the exterior of
+the GBS patch (the input ribbons with their blends, at a cross-degree equal
+to the depth of the template) and uses the template's interior functions
+and control points in place of the normalization:
+
+```cpp
+params.cross_degree = depth;                 // before load_ribbons / read*
+// ... domain, parameters, compute_blend_functions(), template, blends, cps ...
+libcdgbs::TemplateExteriorPart exterior;
+surf.gbs_exterior_part(exterior);
+Geometry::PointVector points = libcdgbs::evaluateHybridPatch(*blends, cps.interior, exterior);
+```
+
+`fitHybridInteriorToGuide` is the guide-surface fit for it. Note that the
+blend sum of the GBS exterior is the library's own: with its corner
+weights it exceeds 1 on sides with several spans, where the interior
+control points then enter with a negative weight.
+
+Not there yet: an option of the test driver.
 
 The code reads only a `TemplateDomain` (points, triangles, boundary
 polylines, the per-side `s` and `h` at the vertices, and the table of

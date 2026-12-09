@@ -11,6 +11,32 @@
 
 using namespace libcdgbs;
 
+bool SurfGBS::gbs_exterior_part(TemplateExteriorPart& exterior) const
+{
+  const size_t nv = meshDomain.n_vertices();
+  exterior.points.assign(nv, Geometry::Point3D(0.0, 0.0, 0.0));
+  exterior.sum.assign(nv, 0.0);
+  if (nv == 0 || blend_functions.size() != nv) {
+    exterior = TemplateExteriorPart();
+    return false;
+  }
+  // As in evaluate_mesh_gbs, without the division by the sum.
+  for (size_t v = 0; v < nv; ++v) {
+    for (size_t loop = 0; loop < num_loops; ++loop) {
+      for (size_t side = 0; side < num_sides[loop]; ++side) {
+        for (size_t row = 0; row < num_rows[loop][side]; ++row) {
+          for (size_t col = 0; col < num_cols[loop][side]; ++col) {
+            const double weight = blend_functions[v][loop][side][row][col];
+            exterior.points[v] += ribbons[loop][side].controlPoint(col, row) * weight;
+            exterior.sum[v] += weight;
+          }
+        }
+      }
+    }
+  }
+  return true;
+}
+
 TemplateBoundary SurfGBS::template_boundary() const
 {
   // The ribbon and its own parameter for a side of the template domain: a

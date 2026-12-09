@@ -22,8 +22,9 @@
 // boundary, the tensor-product Bezier patch on the square, knot vectors,
 // the reparameterization of h); and the control points and the patch
 // (exact exterior for Bezier data, a bicubic surface reproduced through the
-// guide fit, affine reproduction of the smoothing, a patch with a periodic
-// hole).
+// guide fit, affine reproduction of the smoothing, depth elevation, a patch
+// with a periodic hole); and the Hybrid GBS patch (the GBS exterior with
+// the template's interior: exact interpolation of the ribbons).
 
 #include "libcdgbs/MedialTemplate.hpp"
 #include "libcdgbs/SurfGBS.hpp"
@@ -2528,6 +2529,216 @@ void testControlPoints() {
     }
 }
 
+// The Hybrid GBS patch: the exterior of the library's GBS patch (the input
+// ribbons with their blends at a cross-degree equal to the template depth)
+// and the interior of the template.
+void testHybrid() {
+    struct Case {
+        std::string name;
+        std::vector<std::vector<SurfGBS::Ribbon>> loops;
+        std::vector<bool> closed;
+        bool c1 = false;
+        bool planar = true;
+    };
+    std::vector<Case> cases;
+    const auto squareLoop = polygonLoop({{0, 0}, {10, 0}, {10, 10}, {0, 10}});
+    cases.push_back({"hole", {squareLoop, {circleRibbon(8, 5, 5, 2, true)}}, {false, true}});
+    {
+        // A side of three spans, lifted across (the library deforms its h).
+        Geometry::PointVector cpts;
+        const double greville[6] = {0.0, 1.0 / 9.0, 1.0 / 3.0, 2.0 / 3.0, 8.0 / 9.0, 1.0};
+        for (double g : greville) {
+            cpts.push_back({10.0 * g, 0.0, 0.0});
+            cpts.push_back({10.0 * g, 0.3, 0.4 * std::sin(3.0 * g)});
+        }
+        const SurfGBS::Ribbon spans(
+            3, 1, Geometry::DoubleVector{0, 0, 0, 0, 1.0 / 3.0, 2.0 / 3.0, 1, 1, 1, 1},
+            Geometry::DoubleVector{0, 0, 1, 1}, cpts);
+        Case c;
+        c.name = "several spans";
+        c.loops = {{spans, straightRibbon(10, 0, 10, 10), straightRibbon(10, 10, 0, 10),
+                    straightRibbon(0, 10, 0, 0)}};
+        c.planar = false;
+        cases.push_back(c);
+    }
+    {
+        std::vector<SurfGBS::Ribbon> arcs;
+        const double k = 0.5522847498, cx = 5.0, cy = 4.8, r = 1.8;
+        for (size_t q = 0; q < 4; ++q) {
+            const double a0 = 0.5 * kPi * double(q), a1 = a0 + 0.5 * kPi;
+            const double p0[2] = {std::cos(a0), std::sin(a0)}, p3[2] = {std::cos(a1), std::sin(a1)};
+            const double unit[4][2] = {{p0[0], p0[1]},
+                                       {p0[0] - k * p0[1], p0[1] + k * p0[0]},
+                                       {p3[0] + k * p3[1], p3[1] - k * p3[0]},
+                                       {p3[0], p3[1]}};
+            Geometry::PointVector cpts;
+            for (const auto& u : unit) {
+                cpts.push_back({cx + r * u[0], cy + r * u[1], 0.0});
+                cpts.push_back({cx + (r + 0.3) * u[0], cy + (r + 0.3) * u[1], 0.0});
+            }
+            arcs.emplace_back(3, 1, Geometry::DoubleVector{0, 0, 0, 0, 1, 1, 1, 1},
+                              Geometry::DoubleVector{0, 0, 1, 1}, cpts);
+        }
+        Case c;
+        c.name = "C1 loop";
+        c.loops = {squareLoop, arcs};
+        c.c1 = true;
+        cases.push_back(c);
+    }
+
+    for (const Case& c : cases) {
+        for (int depth = 4; depth <= 5; ++depth) {
+            const std::string label = "hybrid, " + c.name + " depth " + std::to_string(depth);
+            // The ribbons at the cross-degree of the template.
+            SurfGBS surf;
+            SurfGBS::InputParams params;
+            params.target_length = 0.35;
+            params.merge_inner_c1 = c.c1;
+            params.cross_degree = size_t(depth);
+            libcdgbs::Mesh mesh;
+            const bool loaded =
+                surf.load_ribbons(c.loops, params, {}, nullptr, c.closed) &&
+                surf.compute_domain_boundary() && surf.compute_domain_mesh() &&
+                surf.compute_local_parameters() && surf.compute_blend_functions() &&
+                surf.evaluate_mesh(mesh);
+            check(loaded, label + ": prepare");
+            if (!loaded) {
+                continue;
+            }
+            bool degrees = true;
+            for (const auto& loop : surf.deg_h) {
+                for (size_t d : loop) {
+                    degrees = degrees && d == size_t(depth);
+                }
+            }
+            check(degrees, label + ": cross-degree of the blends is the depth");
+
+            Pipeline pl;
+            buildPipeline(pl, surf, depth, true, label);
+            if (!pl.ok) {
+                continue;
+            }
+            const size_t np = pl.domain.points.size(), n = pl.domain.sides();
+            const libcdgbs::TemplateBoundary boundary = surf.template_boundary();
+            libcdgbs::TemplateExteriorPart exterior;
+            check(surf.gbs_exterior_part(exterior) && exterior.points.size() == np,
+                  label + ": exterior part");
+            if (exterior.points.size() != np) {
+                continue;
+            }
+            // It is the GBS patch before normalization.
+            double gbs_gap = 0.0;
+            for (size_t p = 0; p < np; ++p) {
+                const auto& q = mesh.point(mesh.vertex_handle(static_cast<unsigned int>(p)));
+                gbs_gap = std::max(gbs_gap, (exterior.points[p] / exterior.sum[p] -
+                                             Geometry::Point3D(q[0], q[1], q[2])).norm());
+            }
+            checkBelow(gbs_gap, 1e-12, label + ": exterior part of the GBS patch");
+
+            // Interior control points: smoothed with the template's own
+            // exterior as the frame.
+            libcdgbs::TemplateControlPoints cps;
+            std::string error;
+            if (!libcdgbs::fitTemplateExterior(pl.layers, pl.blends, boundary, cps, nullptr, &error) ||
+                !libcdgbs::placeTemplateInterior(pl.tpl, pl.layers, pl.blends, pl.domain,
+                                                 libcdgbs::TemplateInteriorOptions(), cps, &error)) {
+                check(false, label + ": control points: " + error);
+                continue;
+            }
+            const Geometry::PointVector hybrid =
+                libcdgbs::evaluateHybridPatch(pl.blends, cps.interior, exterior);
+            check(hybrid.size() == np, label + ": evaluation");
+            if (hybrid.size() != np) {
+                continue;
+            }
+            // The boundary is interpolated exactly (the template patch only
+            // approximates curved or multi-span boundaries); there the
+            // exterior functions sum to 1, and the weight deficiency grows
+            // slowly away from it.
+            double on_boundary = 0.0, sum_on_boundary = 0.0, off_plane = 0.0, near_deficiency = 0.0;
+            double from_gbs = 0.0;
+            bool finite = true;
+            for (size_t p = 0; p < np; ++p) {
+                finite = finite && std::isfinite(hybrid[p][0]) && std::isfinite(hybrid[p][1]) &&
+                         std::isfinite(hybrid[p][2]);
+                off_plane = std::max(off_plane, std::abs(hybrid[p][2]));
+                double nearest = 1.0;
+                for (size_t i = 0; i < n; ++i) {
+                    nearest = std::min(nearest, pl.domain.h[i][p]);
+                    if (pl.domain.h[i][p] < 1e-9) {
+                        on_boundary = std::max(
+                            on_boundary,
+                            (hybrid[p] - boundary.point(i, pl.domain.s[i][p])).norm());
+                        sum_on_boundary =
+                            std::max(sum_on_boundary, std::abs(exterior.sum[p] - 1.0));
+                    }
+                }
+                if (nearest < 0.03) {
+                    near_deficiency = std::max(near_deficiency, std::abs(1.0 - exterior.sum[p]));
+                }
+                const auto& q = mesh.point(mesh.vertex_handle(static_cast<unsigned int>(p)));
+                from_gbs = std::max(from_gbs, (hybrid[p] - Geometry::Point3D(q[0], q[1], q[2])).norm());
+            }
+            check(finite, label + ": finite");
+            checkBelow(on_boundary, 1e-9, label + ": the ribbons' curves are interpolated");
+            checkBelow(sum_on_boundary, 1e-12, label + ": exterior functions sum to 1 on the boundary");
+            checkBelow(near_deficiency, 0.05, label + ": small weight deficiency near the boundary");
+            if (c.planar) {
+                checkBelow(off_plane, 1e-9, label + ": planar data gives a planar patch");
+            }
+            // Fitted to the library's GBS surface as the guide, the hybrid
+            // patch comes closer to it than with the smoothed interior.
+            Geometry::PointVector fitted;
+            Geometry::PointVector guide;
+            for (size_t p = 0; p < np; ++p) {
+                const auto& q = mesh.point(mesh.vertex_handle(static_cast<unsigned int>(p)));
+                guide.push_back(Geometry::Point3D(q[0], q[1], q[2]));
+            }
+            fitted = cps.interior;
+            check(libcdgbs::fitHybridInteriorToGuide(pl.blends, exterior, guide, 0.02, fitted,
+                                                     &error),
+                  label + ": guide fit: " + error);
+            const Geometry::PointVector closer =
+                libcdgbs::evaluateHybridPatch(pl.blends, fitted, exterior);
+            double from_gbs_fitted = 0.0;
+            for (size_t p = 0; p < closer.size(); ++p) {
+                from_gbs_fitted = std::max(from_gbs_fitted, (closer[p] - guide[p]).norm());
+            }
+            check(closer.size() == np && from_gbs_fitted < from_gbs,
+                  label + ": the guide fit brings the patch closer to the guide");
+            // Diagonal 14: the hybrid patch is a surface of the same kind.
+            checkBelow(from_gbs, 1.5, label + ": near the GBS patch");
+
+            // With every interior control point at one point Q the patch is
+            // the exterior part plus the weight deficiency times Q.
+            const Geometry::Point3D q_point(3.0, -2.0, 5.0);
+            const Geometry::PointVector at_q = libcdgbs::evaluateHybridPatch(
+                pl.blends, Geometry::PointVector(cps.interior.size(), q_point), exterior);
+            double identity = 0.0;
+            for (size_t p = 0; p < at_q.size(); ++p) {
+                const double deficiency =
+                    pl.blends.interior_sum[p] > 1e-14 ? 1.0 - exterior.sum[p] : 0.0;
+                identity = std::max(
+                    identity, (at_q[p] - (exterior.points[p] + q_point * deficiency)).norm());
+            }
+            checkBelow(identity, 1e-12, label + ": the interior shares out the weight deficiency");
+
+            // Arguments that do not belong together.
+            check(libcdgbs::evaluateHybridPatch(pl.blends, Geometry::PointVector(3), exterior)
+                      .empty(),
+                  label + ": refused: interior of the wrong size");
+            libcdgbs::TemplateExteriorPart wrong = exterior;
+            wrong.sum.pop_back();
+            check(libcdgbs::evaluateHybridPatch(pl.blends, cps.interior, wrong).empty(),
+                  label + ": refused: exterior of the wrong size");
+        }
+    }
+    // Without blend functions there is no exterior part.
+    SurfGBS early;
+    libcdgbs::TemplateExteriorPart none;
+    check(!early.gbs_exterior_part(none) && none.points.empty(), "hybrid: no blend functions yet");
+}
+
 // Inputs that are refused.
 void testRejections() {
     // Fewer than three sides, or missing fields.
@@ -2664,6 +2875,7 @@ int main() {
     testLayerOrder();
     testBlends();
     testControlPoints();
+    testHybrid();
 
     if (failures == 0) {
         std::cout << "medial_template_test: all checks passed" << std::endl;
