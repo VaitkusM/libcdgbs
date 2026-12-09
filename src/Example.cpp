@@ -59,7 +59,12 @@ namespace libcdgbs {
   }
 
 
-  bool Example::say_hello(const std::string& input, const SurfGBS::InputParams& params) {
+  bool Example::say_hello(const std::string& input, const SurfGBS::InputParams& input_params, double uniform_drawback) {
+    // The drawbacks are applied after reading, when the sides are known,
+    // so that a list that does not fit them is an error here rather than
+    // a warning of the library.
+    SurfGBS::InputParams params = input_params;
+    params.drawback.clear();
     gbs = SurfGBS();
     gbs.debug_outputs = true;
     // The reader follows the extension. A name without a supported
@@ -92,6 +97,24 @@ namespace libcdgbs {
       std::cerr << "Error: could not read " << path << std::endl;
       return false;
     }
+    if (!input_params.drawback.empty()) {
+      if (!gbs.set_drawback(input_params.drawback)) {
+        std::cerr << "Error: invalid per-side drawbacks for " << path << std::endl;
+        return false;
+      }
+    }
+    else if (!gbs.set_uniform_drawback(uniform_drawback)) {
+      std::cerr << "Error: invalid drawback for " << path << std::endl;
+      return false;
+    }
+    std::cout << "Drawbacks:";
+    for (size_t loop = 0; loop < gbs.num_loops; ++loop) {
+      std::cout << (loop ? " /" : "");
+      for (size_t side = 0; side < gbs.num_sides[loop]; ++side) {
+        std::cout << " " << gbs.side_drawback(loop, side);
+      }
+    }
+    std::cout << std::endl;
     gbs.compute_domain_boundary();
     gbs.compute_domain_mesh();
     gbs.writeOBJ(gbs.meshDomain, filename + ".obj");
@@ -117,11 +140,15 @@ namespace libcdgbs {
     }
 
     gbs.compute_blend_functions();
-    gbs.evaluate_mesh(gbs.meshSurface, true, SurfGBS::GBS);
+    const bool evaluated = gbs.evaluate_mesh(gbs.meshSurface, true, SurfGBS::GBS);
+    // Written even if the evaluation failed, to show where.
     gbs.writeOBJ(gbs.meshSurface, filename + "_surf.obj");
     gbs.writeMGBS(filename + "_out.mgbs");
+    if (!evaluated) {
+      std::cerr << "Error: the surface could not be evaluated everywhere" << std::endl;
+    }
 
     // std::cout << "Hello from libcdgbs!" << std::endl;
-    return true;
+    return evaluated;
   }
 }

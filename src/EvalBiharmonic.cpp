@@ -133,7 +133,9 @@ bool SurfGBS::evaluate_mesh_biharmonic(Mesh& mesh, bool reset)
           double dh = gh | nn;
           double ds = gs | nn;
 
-          const auto cd_scale = deg_h[loop][side];
+          // Cross derivative of the ribbon blend (follows the cross-degree
+          // and the drawback of the blend functions).
+          const double cd_scale = cross_derivative_scale(loop, side);
 
           auto der = ll * (cd_scale * cd[ii] * dh + td[ii] * ds);
           der_bd(idx, 0) = der[0];

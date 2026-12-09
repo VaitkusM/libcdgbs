@@ -21,6 +21,7 @@ bool SurfGBS::readMGBS(const std::string& filename, const InputParams& params)
   std::vector<size_t> num_sides;
   std::vector<std::vector<size_t>> num_rows;
   std::vector<std::vector<size_t>> num_cols;
+  std::vector<std::vector<size_t>> cross_degrees; // h-degree of each side
 
   ribbons.clear();
   num_sides.clear();
@@ -32,6 +33,7 @@ bool SurfGBS::readMGBS(const std::string& filename, const InputParams& params)
   num_sides.resize(num_loops);
   num_rows.resize(num_loops);
   num_cols.resize(num_loops);
+  cross_degrees.resize(num_loops);
   for (size_t loop = 0; loop < num_loops; ++loop) {
     in >> num_sides[loop];                // <# of ribbons in loop li>
     num_rows[loop].resize(num_sides[loop]);
@@ -39,7 +41,10 @@ bool SurfGBS::readMGBS(const std::string& filename, const InputParams& params)
     for (size_t side = 0; side < num_sides[loop]; ++side) {
       int degH, degS, nLayers, zero;
       in >> degH >> degS >> nLayers >> zero;
-      // ensure consistency: degH == nLayers-1
+      // degH is the Bezier cross-degree of the blend functions (used
+      // unless InputParams::cross_degree overrides it); the ribbon
+      // surface itself has the V degree of its layers.
+      cross_degrees[loop].push_back(degH > 0 ? size_t(degH) : 0);
       int degV = nLayers - 1;   // vertical degree
       int degU = degS;          // horizontal degree
 
@@ -85,7 +90,7 @@ bool SurfGBS::readMGBS(const std::string& filename, const InputParams& params)
     return false;
   }
 
-  load_ribbons(ribbons, params);
+  load_ribbons(ribbons, params, cross_degrees);
 
   return true;
 }

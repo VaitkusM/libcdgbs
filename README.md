@@ -69,11 +69,50 @@ them. The effective parameters are printed at startup. For example:
 ./libcdgbs_test Pocket.cgb --target-length 4 --norestrict --usehwidths
 ```
 
+`--cross-degree <n>` sets the Bézier degree of the blend functions in the
+cross (h) direction. The default 0 uses the cross-degree of the input: the
+h-degree stored in the file (`.mgbs`, `.gbs`, `.ngbs`), the ribbon degree
+for `.cgb` and `.gbp`, and otherwise (`.mlp`, ribbons passed to the API
+without degrees) `2 * layers - 1`. A side with `l` layers needs a
+cross-degree of at least `l + 1` to keep tangent-plane continuity on the
+other sides; lower values are used as given, with a warning.
+
+If the cross-degree differs from that of the input, the ribbons are
+rescaled so that the cross derivatives they define on the boundary stay
+the same: with two layers the inner row moves to
+`P0 + (d_input / d) * (P1 - P0)`, and deeper layers follow the same rule
+for the higher derivatives (Bézier degree elevation or its inverse,
+restricted to the given rows). The same is done, also without
+`--cross-degree`, for a ribbon merged into a side of another cross-degree
+(the side takes that of its first ribbon). The written `.mgbs` holds the
+rescaled ribbons together with the cross-degree in use.
+
+`--drawback <x>` limits the extent of the blend functions in the cross
+direction: they are evaluated at `h / x`, so they reach zero at `h = x`
+(`0 < x <= 1`; the default 0 means no drawback). The drawback is a
+per-side parameter: a single value applies to every side, and a list
+gives one value per side, with commas between the sides and `/` or `;`
+between the loops (quote the latter in a shell), e.g.
+`--drawback 0.5,0,0.3,0/0.2,0.2`. The sides are those after the merging of
+smooth corners, in order; a list that does not match them is an error. A
+side with 0 keeps its full extent. The surface is always the
+blend-normalized sum, so the blends must still cover the domain: at least
+one side should be without drawback (or the drawbacks large enough).
+Where every blend is zero the surface is undefined; the evaluation reports
+this as an error and leaves those vertices unevaluated.
+
+Both are also fields of `SurfGBS::InputParams`: `cross_degree`, and
+`drawback` as a `[loop][side]` list over the sides after merging (empty:
+none; the library ignores a list of the wrong shape with a warning).
+`SurfGBS::set_drawback` and `SurfGBS::set_uniform_drawback` set the
+drawbacks after `load_ribbons`, when the sides are known. The biharmonic
+evaluation follows both parameters in its boundary cross-derivatives.
+
 The automatic h-widths are fractions of the neighbouring side's curve
 parameter and are also computed for merged (multi-segment) neighbours;
 `--restrict` caps the window on a merged neighbour at its adjacent
-segment. The regression test for this runs with `ctest` in the build
-directory.
+segment. The regression tests for this and for the cross-degree and
+drawback parameters run with `ctest` in the build directory.
 
 ---
 

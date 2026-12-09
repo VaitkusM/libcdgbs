@@ -53,6 +53,7 @@ bool SurfGBS::readGBS(const std::string& filename, const InputParams& params)
   //   <curve res> <mesh res> <harmonic levels>   (ignored)
   struct RawSide {
     int degU = 3;
+    int degH = 0; // Bezier cross-degree of the blend functions
     int layers = 1;
     Geometry::DoubleVector knotsU;
     std::vector<std::array<double, 3>> pts; // row-major (layer rows)
@@ -64,9 +65,11 @@ bool SurfGBS::readGBS(const std::string& filename, const InputParams& params)
     int degS, degH;
     // Spec order (gbs_format.txt): s-degree, h-degree, layer count.
     // The s-degree is the U (along-boundary) degree; the vertical
-    // degree follows the layer count (degH is informational).
+    // degree of the ribbon surface follows the layer count, and the
+    // h-degree is the cross-degree of the blend functions.
     in >> degS >> degH >> r.layers;
     r.degU = degS;
+    r.degH = degH;
 
     // read full knot‐vector line for U
     in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
@@ -106,8 +109,10 @@ bool SurfGBS::readGBS(const std::string& filename, const InputParams& params)
     }
   }
 
+  std::vector<std::vector<size_t>> cross_degrees(1);
   for (size_t side = 0; side < num_sides[0]; ++side) {
     const RawSide& r = raw[side];
+    cross_degrees[0].push_back(r.degH > 0 ? size_t(r.degH) : 0);
     const size_t ncols = r.knotsU.size() - r.degU - 1;
     const int rows = std::max(1, r.layers - (ribbon_cp[side] ? 1 : 0));
     const int degV = rows - 1;
@@ -130,7 +135,8 @@ bool SurfGBS::readGBS(const std::string& filename, const InputParams& params)
     ribbons[0].emplace_back(r.degU, degV, r.knotsU, knotsV, ctrl);
   }
 
-  load_ribbons(ribbons, params);
+  const Eigen::Vector3d central_cp = ccp;
+  load_ribbons(ribbons, params, cross_degrees, &central_cp);
 
   return true;
 }

@@ -23,7 +23,7 @@ bool SurfGBS::writeMGBS(const std::string& filename) const
 
       const size_t degV = rib.basisV().degree();        // actual V degree
       const size_t nRows = rib.basisV().knots().size() - degV - 1; // rows (layers)
-      const size_t degH = deg_h[loop][side];  // h-degree (must equal nLayers-1 for your reader)
+      const size_t degH = deg_h[loop][side];  // h-degree: the effective cross-degree of the blends
 
       // Header line for this side: <h-degree> <s-degree> <#layers> 0
       out << degH << ' ' << degS << ' ' << nRows << " 0\n";

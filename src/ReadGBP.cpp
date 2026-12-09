@@ -108,7 +108,10 @@ bool SurfGBS::readGBP(const std::string& filename, const InputParams& params)
     ribbons[0].emplace_back(du, dv, knotsU, knotsV, ctrl);
   }
 
-  load_ribbons(ribbons, params);
+  // The patch degree is the degree of the blends in both directions.
+  const std::vector<std::vector<size_t>> cross_degrees(1, std::vector<size_t>(num_sides[0], size_t(du)));
+  const Eigen::Vector3d central_cp = ccp;
+  load_ribbons(ribbons, params, cross_degrees, &central_cp);
 
   return true;
 }

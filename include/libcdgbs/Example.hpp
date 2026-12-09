@@ -10,7 +10,11 @@ namespace libcdgbs {
         /// @p filename may carry a supported extension (.mgbs, .gbs, .cgb,
         /// .ngbs, .gbp, .mlp), which selects the reader; without one, the
         /// extensions are tried in that order. Returns false if no input
-        /// could be read.
-        bool say_hello(const std::string& filename = "", const SurfGBS::InputParams& params = SurfGBS::InputParams());
+        /// could be read. @p uniform_drawback (if not 0) is the drawback of
+        /// every side, for when the number of sides is not known in
+        /// advance; it is used only if params.drawback is empty. Per-side
+        /// drawbacks that do not match the sides (after merging) or are
+        /// outside [0, 1] are an error.
+        bool say_hello(const std::string& filename = "", const SurfGBS::InputParams& params = SurfGBS::InputParams(), double uniform_drawback = 0.0);
     };
 }

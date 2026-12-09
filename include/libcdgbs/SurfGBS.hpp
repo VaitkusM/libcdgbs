@@ -34,6 +34,24 @@ namespace libcdgbs {
         bool arclength_sampling;
         bool merge_inner_c1;
         bool ribbon_init_placement;
+        // Bezier degree of the blend functions in the cross (h) direction.
+        // 0: use the cross-degree of the input -- the h-degree given for
+        // the side (by the file, or to load_ribbons), else 2 * layers - 1.
+        // If it differs from the cross-degree of the input, load_ribbons
+        // rescales the ribbons so that the cross derivatives they define
+        // on the boundary stay the same (see SurfGBS::rescale_ribbon).
+        size_t cross_degree;
+        // Extent of the blend functions of each side in the cross (h)
+        // direction, as [loop][side]: the blends of a side are evaluated
+        // at h / drawback, so they reach zero at h = drawback. Valid
+        // values are in (0, 1]; 0: no drawback for that side. The sides
+        // are those AFTER the merging of smooth corners (SurfGBS::num_sides
+        // once the ribbons are loaded); a list of any other shape is
+        // ignored with a warning. Empty: no drawback anywhere. The
+        // blends must still cover the domain, which is certain if at
+        // least one side has no drawback: evaluate_mesh_gbs fails where
+        // every blend is zero.
+        std::vector<std::vector<double> > drawback;
 
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
@@ -44,7 +62,9 @@ namespace libcdgbs {
           use_h_widths(true),
           arclength_sampling(true),
           merge_inner_c1(false),
-          ribbon_init_placement(false){
+          ribbon_init_placement(false),
+          cross_degree(0),
+          drawback(){
         };
 
         InputParams(double target_length_,
@@ -56,7 +76,9 @@ namespace libcdgbs {
             bool use_h_widths_,
             bool arclength_sampling_,
             bool merge_inner_c1_,
-            bool ribbon_init_placement_
+            bool ribbon_init_placement_,
+            size_t cross_degree_ = 0,
+            const std::vector<std::vector<double> >& drawback_ = {}
         ) : target_length(target_length_),
             merge_smooth_corners(merge_smooth_corners_),
             deform_value(deform_value_),
@@ -66,7 +88,9 @@ namespace libcdgbs {
           use_h_widths(use_h_widths_),
           arclength_sampling(arclength_sampling_),
           merge_inner_c1(merge_inner_c1_),
-          ribbon_init_placement(ribbon_init_placement_){
+          ribbon_init_placement(ribbon_init_placement_),
+          cross_degree(cross_degree_),
+          drawback(drawback_){
         };
     };
 
@@ -94,7 +118,13 @@ namespace libcdgbs {
     std::vector<size_t> num_sides;
     std::vector<std::vector<size_t>> num_rows;
     std::vector<std::vector<size_t>> num_cols;
+    // Effective Bezier cross-degree of the blend functions of each side,
+    // resolved in init_data() from cross_degree and input_deg_h.
     std::vector<std::vector<size_t>> deg_h;
+    // Cross-degree given with the input for each side (0: not given).
+    // Empty if the input carried none. For a merged side: that of its
+    // first ribbon.
+    std::vector<std::vector<size_t>> input_deg_h;
 
     double target_length = 3.0;
     std::vector<std::vector<size_t> > side_res;
@@ -125,11 +155,33 @@ namespace libcdgbs {
 
     bool ribbon_init_placement = false;
 
+    // Requested cross-degree of the blend functions (0: as in the input).
+    // Set by load_ribbons, which rescales the ribbons to it; changing it
+    // afterwards does not rescale them.
+    size_t cross_degree = 0;
+
+    // Drawback of the blend functions of each side in the h direction,
+    // as [loop][side], in (0, 1] (0: none). See InputParams::drawback.
+    // Sized by init_data(); set by load_ribbons, set_drawback or
+    // set_uniform_drawback (before compute_blend_functions).
+    std::vector<std::vector<double> > drawback;
+
+    // Central control point, set by load_ribbons: the point given with
+    // the input, else the mean of the innermost-layer control points of
+    // the input ribbons. Not used by the evaluation at present (the
+    // surface is always the blend-normalized sum).
+    Eigen::Vector3d central_control_point = Eigen::Vector3d::Zero();
+
     bool debug_outputs = false;
 
     SurfGBS();
 
-    void load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs, const InputParams& params);
+    // cross_degrees: optional h-degree of each side (same shape as
+    // ribbon_surfs; 0: not given). central_cp: optional central control
+    // point (nullptr: computed from the ribbons).
+    void load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs, const InputParams& params,
+      const std::vector<std::vector<size_t> >& cross_degrees = {},
+      const Eigen::Vector3d* central_cp = nullptr);
     void load_ribbons_and_evaluate(const std::vector<std::vector<Ribbon> >& ribbon_surfs, Mesh& mesh, const InputParams& params, SurfaceType surface_type = GBS);
 
     void init_data();
@@ -202,6 +254,39 @@ namespace libcdgbs {
     // double get_h_coord(const Mesh::VertexHandle& vtx, size_t loop, size_t side) const;
 
     //double get_mu(const Point2D& uv, size_t loop, size_t side) const;
+    // Sets the drawback of every side ([loop][side], the sides as they
+    // are now, i.e. after merging). Returns false, leaving the drawbacks
+    // as they were, if the shape does not match the sides. Values outside
+    // [0, 1] are replaced by 0 (no drawback) with a warning, and also make
+    // the result false.
+    bool set_drawback(const std::vector<std::vector<double> >& values);
+    // Sets the same drawback for every side; false (and no drawback) if
+    // the value is outside [0, 1].
+    bool set_uniform_drawback(double value);
+    // The drawback of a side (0: none).
+    double side_drawback(size_t loop, size_t side) const;
+    // Whether any side has a drawback.
+    bool has_drawback() const;
+    // The h value the blend functions of a side are evaluated at: h
+    // clamped to [0, 1], rescaled by the side's drawback (if any).
+    double blend_h(size_t loop, size_t side, double h) const;
+    // Scale of the boundary cross derivatives (boundary_crossderivatives)
+    // that gives the cross derivative of the side's ribbon blend at h = 0.
+    double cross_derivative_scale(size_t loop, size_t side) const;
+    // The cross-degree used when none is given: 2 * layers - 1.
+    static size_t default_cross_degree(size_t rows);
+    // The cross-degree of the input for a side: as given, else the default.
+    size_t input_cross_degree(size_t loop, size_t side) const;
+    // deg_h / input_cross_degree: turns a first cross difference of the
+    // (rescaled) ribbon of a side back into that of the input ribbon.
+    double input_ribbon_scale(size_t loop, size_t side) const;
+    // The ribbon with its layers recomputed for another cross-degree, so
+    // that every cross derivative they define at h = 0 (up to the order
+    // layers - 1) is unchanged; the boundary row stays as it is. For two
+    // layers: row 1 becomes row 0 + (from / to) * (row 1 - row 0).
+    static Ribbon rescale_ribbon(const Ribbon& ribbon, size_t from_degree, size_t to_degree);
+    void check_cross_degrees() const;
+
     double get_mu(const VertexHandle& vtx, size_t loop, size_t side, size_t row, size_t col) const;
   };
 }

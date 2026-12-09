@@ -77,9 +77,68 @@ SurfGBS::SurfGBS()
 
 }
 
-void SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs, const InputParams& params)
+void SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs, const InputParams& params,
+  const std::vector<std::vector<size_t> >& cross_degrees, const Eigen::Vector3d* central_cp)
 {
   ribbons = ribbon_surfs;
+
+  // Cross-degrees given with the input; used only if they match the
+  // ribbons side by side.
+  input_deg_h.clear();
+  if (!cross_degrees.empty()) {
+    bool matching = cross_degrees.size() == ribbons.size();
+    for (size_t loop = 0; matching && loop < ribbons.size(); ++loop) {
+      matching = cross_degrees[loop].size() == ribbons[loop].size();
+    }
+    if (matching) {
+      input_deg_h = cross_degrees;
+    }
+    else {
+      std::cerr << "Warning: the given cross-degrees do not match the ribbons; ignoring them" << std::endl;
+    }
+  }
+
+  SurfGBS::cross_degree = params.cross_degree;
+
+  // Central control point: as given, else the mean of the innermost
+  // layer of the input ribbons (taken before any merging, so that it
+  // does not depend on the merge options).
+  if (central_cp) {
+    central_control_point = *central_cp;
+  }
+  else {
+    Eigen::Vector3d sum = Eigen::Vector3d::Zero();
+    size_t count = 0;
+    for (const auto& loop_ribbons : ribbons) {
+      for (const auto& rib : loop_ribbons) {
+        const auto ncp = rib.numControlPoints();
+        if (ncp[1] == 0) { continue; }
+        for (size_t col = 0; col < ncp[0]; ++col) {
+          const auto cp = rib.controlPoint(col, ncp[1] - 1);
+          sum += Eigen::Vector3d(cp[0], cp[1], cp[2]);
+          ++count;
+        }
+      }
+    }
+    central_control_point = count > 0 ? Eigen::Vector3d(sum / double(count)) : Eigen::Vector3d(Eigen::Vector3d::Zero());
+  }
+
+  // A requested cross-degree that differs from that of the input: the
+  // ribbons are rescaled so that the cross derivatives they define stay
+  // the same. (Without a request, only ribbons merged into a side of
+  // another cross-degree are rescaled; see merge_smooth_corners.)
+  if (cross_degree > 0) {
+    for (size_t loop = 0; loop < ribbons.size(); ++loop) {
+      for (size_t side = 0; side < ribbons[loop].size(); ++side) {
+        size_t given = 0;
+        if (loop < input_deg_h.size() && side < input_deg_h[loop].size()) {
+          given = input_deg_h[loop][side];
+        }
+        const size_t from = given > 0 ? given : default_cross_degree(ribbons[loop][side].numControlPoints()[1]);
+        ribbons[loop][side] = rescale_ribbon(ribbons[loop][side], from, cross_degree);
+      }
+    }
+  }
 
   SurfGBS::target_length = params.target_length;
   SurfGBS::deform_value = params.deform_value;
@@ -101,6 +160,203 @@ void SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   if (params.merge_smooth_corners) {
     merge_smooth_corners();
   }
+
+  // The drawbacks refer to the sides after merging; init_data() has
+  // reset them to none.
+  if (!params.drawback.empty()) {
+    set_drawback(params.drawback); // warns about what it does not apply
+  }
+
+  check_cross_degrees();
+}
+
+size_t SurfGBS::default_cross_degree(size_t rows)
+{
+  return std::max<size_t>(2 * rows, 2) - 1;
+}
+
+size_t SurfGBS::input_cross_degree(size_t loop, size_t side) const
+{
+  if (loop < input_deg_h.size() && side < input_deg_h[loop].size() && input_deg_h[loop][side] > 0) {
+    return input_deg_h[loop][side];
+  }
+  return default_cross_degree(num_rows[loop][side]);
+}
+
+double SurfGBS::input_ribbon_scale(size_t loop, size_t side) const
+{
+  return double(deg_h[loop][side]) / double(input_cross_degree(loop, side));
+}
+
+// The layers of a ribbon are the first control rows P_0, P_1, ... of a
+// Bezier curve of the cross-degree n in h, whose k-th derivative at h = 0
+// is n (n - 1) ... (n - k + 1) * D^k P_0 (D^k: k-th forward difference).
+// The same derivatives with the degree m need the rows Q with
+//   D^k Q_0 = D^k P_0 * [n (n - 1) ... (n - k + 1)] / [m (m - 1) ... (m - k + 1)],
+// which is degree elevation (or its inverse) restricted to these rows.
+// For two layers: Q_1 = P_0 + (n / m) (P_1 - P_0).
+SurfGBS::Ribbon SurfGBS::rescale_ribbon(const Ribbon& ribbon, size_t from_degree, size_t to_degree)
+{
+  const auto ncp = ribbon.numControlPoints();
+  const size_t cols = ncp[0], rows = ncp[1];
+  if (from_degree == to_degree || from_degree == 0 || to_degree == 0 || rows < 2) {
+    return ribbon;
+  }
+  // Scale of the k-th difference. A row k > to_degree is not used by the
+  // blends (B_k^m = 0), its difference is left as it is; a row
+  // k > from_degree was not used before, and the derivative it stands
+  // for is zero.
+  std::vector<double> factor(rows, 1.0);
+  for (size_t k = 1; k < rows && k <= to_degree; ++k) {
+    if (k > from_degree) {
+      factor[k] = 0.0;
+      continue;
+    }
+    double f = 1.0;
+    for (size_t i = 0; i < k; ++i) {
+      f *= double(from_degree - i) / double(to_degree - i);
+    }
+    factor[k] = f;
+  }
+  Ribbon result = ribbon;
+  std::vector<Point3D> a(rows);
+  for (size_t col = 0; col < cols; ++col) {
+    for (size_t row = 0; row < rows; ++row) {
+      a[row] = ribbon.controlPoint(col, row);
+    }
+    // Forward differences: a[k] = D^k P_0.
+    for (size_t j = 1; j < rows; ++j) {
+      for (size_t i = rows - 1; i >= j; --i) {
+        a[i] = a[i] - a[i - 1];
+      }
+    }
+    for (size_t k = 1; k < rows; ++k) {
+      a[k] = a[k] * factor[k];
+    }
+    // Back from the differences to the rows.
+    for (size_t j = rows - 1; j >= 1; --j) {
+      for (size_t i = j; i < rows; ++i) {
+        a[i] = a[i] + a[i - 1];
+      }
+    }
+    for (size_t row = 1; row < rows; ++row) {
+      result.controlPoint(col, row) = a[row];
+    }
+  }
+  return result;
+}
+
+bool SurfGBS::set_drawback(const std::vector<std::vector<double> >& values)
+{
+  bool matching = values.size() == num_loops && num_sides.size() == num_loops;
+  for (size_t loop = 0; matching && loop < num_loops; ++loop) {
+    matching = values[loop].size() == num_sides[loop];
+  }
+  if (!matching) {
+    std::cerr << "Warning: the given drawbacks do not match the sides (expected";
+    for (size_t loop = 0; loop < num_sides.size(); ++loop) {
+      std::cerr << (loop ? ", " : " ") << num_sides[loop];
+    }
+    std::cerr << " value(s) per loop, after merging); ignoring them" << std::endl;
+    return false;
+  }
+  bool valid = true;
+  drawback = values;
+  for (size_t loop = 0; loop < num_loops; ++loop) {
+    for (size_t side = 0; side < num_sides[loop]; ++side) {
+      const double value = values[loop][side];
+      if (!(value >= 0.0 && value <= 1.0)) { // also catches NaN
+        std::cerr << "Warning: loop " << loop << " side " << side << ": drawback " << value
+                  << " is outside [0, 1]; using no drawback" << std::endl;
+        drawback[loop][side] = 0.0;
+        valid = false;
+      }
+    }
+  }
+  return valid;
+}
+
+bool SurfGBS::set_uniform_drawback(double value)
+{
+  const bool valid = value >= 0.0 && value <= 1.0; // false for NaN
+  if (!valid) {
+    std::cerr << "Warning: drawback " << value << " is outside [0, 1]; using no drawback" << std::endl;
+  }
+  drawback.assign(num_sides.size(), std::vector<double>());
+  for (size_t loop = 0; loop < num_sides.size(); ++loop) {
+    drawback[loop].assign(num_sides[loop], valid ? value : 0.0);
+  }
+  return valid;
+}
+
+double SurfGBS::side_drawback(size_t loop, size_t side) const
+{
+  if (loop >= drawback.size() || side >= drawback[loop].size()) {
+    return 0.0;
+  }
+  const double value = drawback[loop][side];
+  // The member is public: anything but a valid drawback means none.
+  return (value > 0.0 && value <= 1.0) ? value : 0.0;
+}
+
+bool SurfGBS::has_drawback() const
+{
+  for (size_t loop = 0; loop < num_sides.size(); ++loop) {
+    for (size_t side = 0; side < num_sides[loop]; ++side) {
+      if (side_drawback(loop, side) > 0.0) { return true; }
+    }
+  }
+  return false;
+}
+
+// Warns (once per load) about sides whose cross-degree is too low for
+// their number of layers: layer k is blended by the Bernstein polynomial
+// B_k^d(h), which must vanish at h = 1 (k < d) for the other sides to be
+// interpolated, and to first order (k < d - 1) for their tangent planes.
+void SurfGBS::check_cross_degrees() const
+{
+  for (size_t loop = 0; loop < num_loops; ++loop) {
+    for (size_t side = 0; side < num_sides[loop]; ++side) {
+      const size_t d = deg_h[loop][side];
+      const size_t rows = num_rows[loop][side];
+      if (rows > d) {
+        std::cerr << "Warning: loop " << loop << " side " << side << ": cross-degree " << d
+                  << " is too low for " << rows << " layers; layers from " << d
+                  << " on do not vanish on the other sides"
+                  << (rows > d + 1 ? " or are ignored" : "") << std::endl;
+      }
+      else if (rows > 1 && rows + 1 > d) {
+        std::cerr << "Warning: loop " << loop << " side " << side << ": cross-degree " << d
+                  << " with " << rows << " layers gives only positional continuity on the other sides"
+                  << std::endl;
+      }
+    }
+  }
+}
+
+double SurfGBS::blend_h(size_t loop, size_t side, double h) const
+{
+  h = std::min(std::max(h, 0.0), 1.0);
+  const double db = side_drawback(loop, side);
+  if (db > 0.0) {
+    h = std::min(h / db, 1.0);
+  }
+  return h;
+}
+
+double SurfGBS::cross_derivative_scale(size_t loop, size_t side) const
+{
+  // The blended ribbon is sum_k B_k^d(h / drawback) * layer_k, with the
+  // cross derivative (d / drawback) * (layer_1 - layer_0) at h = 0. The
+  // stored boundary cross derivatives are those of the ribbon surface of
+  // degree n in V, i.e. n * (layer_1 - layer_0).
+  const double deg_v = double(std::max<size_t>(ribbons[loop][side].basisV().degree(), 1));
+  double scale = double(deg_h[loop][side]) / deg_v;
+  const double db = side_drawback(loop, side);
+  if (db > 0.0) {
+    scale /= db;
+  }
+  return scale;
 }
 
 bool SurfGBS::writeLoops(const std::vector<std::vector<std::vector<Eigen::Vector3d> > > &loops,
@@ -149,6 +405,7 @@ void SurfGBS::init_data()
   side_segment_res.clear();
   deg_h.clear();
   h_widths.clear();
+  drawback.clear();
   deform_splines.clear();
   side_deformed.clear();
   periodic.clear();
@@ -161,6 +418,7 @@ void SurfGBS::init_data()
   side_segment_res.resize(num_loops);
   deg_h.resize(num_loops);
   h_widths.resize(num_loops);
+  drawback.resize(num_loops);
   deform_splines.resize(num_loops);
   side_deformed.resize(num_loops);
   periodic.resize(num_loops, false);
@@ -169,6 +427,7 @@ void SurfGBS::init_data()
     num_sides[loop] = ns;
     deg_h[loop].resize(ns, 3);
     h_widths[loop].resize(ns, std::array<double, 2>({1.0, 1.0}));
+    drawback[loop].resize(ns, 0.0); // none; see load_ribbons / set_drawback
     num_rows[loop].resize(ns);
     num_cols[loop].resize(ns);
     side_res[loop].resize(ns);
@@ -177,6 +436,21 @@ void SurfGBS::init_data()
       //Nmber of B-spline control points in U and V directions
       num_rows[loop][side] = ribbons[loop][side].basisV().knots().size() - ribbons[loop][side].basisV().degree() - 1;
       num_cols[loop][side] = ribbons[loop][side].basisU().knots().size() - ribbons[loop][side].basisU().degree() - 1;
+      // Cross-degree of the blends: as requested, else as given with the
+      // input, else 2 * layers - 1.
+      size_t input_degree = 0;
+      if (loop < input_deg_h.size() && side < input_deg_h[loop].size()) {
+        input_degree = input_deg_h[loop][side];
+      }
+      if (cross_degree > 0) {
+        deg_h[loop][side] = cross_degree;
+      }
+      else if (input_degree > 0) {
+        deg_h[loop][side] = input_degree;
+      }
+      else {
+        deg_h[loop][side] = default_cross_degree(num_rows[loop][side]);
+      }
       side_res[loop][side] = 100; // default resolution
       side_segment_res[loop][side].resize(num_segments[loop][side], 100); // default resolution per segment
     }
@@ -493,9 +767,21 @@ bool SurfGBS::compute_domain_boundary()
   if (num_loops > 1) { // Handling inner loops
     //Computing perimeter surface
     std::vector<std::vector<Ribbon> > perimeter_ribbons(1, ribbons.front());
+    // The helper surface keeps the cross-degrees of the input and has no
+    // drawback, whatever is requested for the surface itself: the inner
+    // loops are positioned independently of the blend parameters. Its
+    // ribbons are therefore scaled back to the cross-degrees of the input.
+    for (size_t side = 0; side < perimeter_ribbons[0].size(); ++side) {
+      perimeter_ribbons[0][side] =
+        rescale_ribbon(perimeter_ribbons[0][side], deg_h[0][side], input_cross_degree(0, side));
+    }
     scale_perimeter_ribbons(perimeter_ribbons);
     SurfGBS perimeter_gbs;
-    perimeter_gbs.load_ribbons(perimeter_ribbons, {target_length, true, 0.0, true, false, 1.0, true, arclength_sampling, false, false});
+    std::vector<std::vector<size_t> > perimeter_deg_h;
+    if (!input_deg_h.empty()) {
+      perimeter_deg_h.push_back(input_deg_h.front());
+    }
+    perimeter_gbs.load_ribbons(perimeter_ribbons, {target_length, true, 0.0, true, false, 1.0, true, arclength_sampling, false, false, 0, {}}, perimeter_deg_h);
     perimeter_gbs.num_segments[0] = num_segments[0];
     perimeter_gbs.side_segment_res[0] = side_segment_res[0];
     perimeter_gbs.compute_domain_boundary();
@@ -637,7 +923,9 @@ bool SurfGBS::compute_blend_functions()
         const auto &hs = side_deformed[loop][side] ? h_coords_deformed : h_coords;
 
         const auto s = std::min(std::max(s_coords[v.idx()][loop][side], 0.0), 1.0);
-        const auto h = std::min(std::max(hs[v.idx()][loop][side], 0.0), 1.0);
+        // The blends are evaluated at h rescaled by the drawback of the
+        // side, so that they reach zero at h = drawback.
+        const auto h = blend_h(loop, side, hs[v.idx()][loop][side]);
 
         const auto& Bu = ribbons[loop][side].basisU();
         const auto& Bv = Geometry::BSBasis(deg_h, [deg_h]() {
@@ -650,6 +938,8 @@ bool SurfGBS::compute_blend_functions()
         Geometry::DoubleVector Bh, Bs;
         Bu.basisFunctions(span_u, s, Bs);
         Bv.basisFunctions(span_v, h, Bh);
+        // Layers beyond the cross-degree have no Bernstein polynomial.
+        Bh.resize(std::max(Bh.size(), num_rows[loop][side]), 0.0);
         
         if(!is_periodic){
           for (size_t row = 0; row < num_rows[loop][side]; ++row) {
@@ -699,6 +989,9 @@ bool SurfGBS::evaluate_mesh_gbs(Mesh& mesh, bool reset)
   if (reset) {
     mesh = Mesh(meshDomain);
   }
+  // Vertices where every blend function is zero. This needs every side to
+  // have a drawback: a side without one covers the whole domain.
+  size_t uncovered = 0;
   for (const auto v : mesh.vertices()) {
 
     OpenMesh::Vec3d pt(0.0, 0.0, 0.0);
@@ -715,8 +1008,12 @@ bool SurfGBS::evaluate_mesh_gbs(Mesh& mesh, bool reset)
         }
       }
     }
-    pt /= sum;
-    mesh.point(mesh.vertex_handle(v.idx())) = pt;
+    if (!(sum > 0.0)) {
+      // The surface is not defined here; the vertex is left where it is.
+      ++uncovered;
+      continue;
+    }
+    mesh.point(mesh.vertex_handle(v.idx())) = pt / sum;
   }
 
   mesh.request_face_normals();
@@ -724,6 +1021,12 @@ bool SurfGBS::evaluate_mesh_gbs(Mesh& mesh, bool reset)
   mesh.request_vertex_normals();
   mesh.update_vertex_normals();
 
+  if (uncovered > 0) {
+    std::cerr << "Error: every blend function is zero at " << uncovered
+      << " vertices, which are left unevaluated; at least one side must be without drawback"
+      << " (or the drawbacks large enough to cover the domain)" << std::endl;
+    return false;
+  }
   return true;
 }
 
@@ -944,11 +1247,14 @@ double SurfGBS::calc_inner_loop_scale(size_t loop) const
     const auto &normals = boundary_normals[loop][side];
     const auto &tangents = boundary_tangents[loop][side];
     const auto &crossderivatives = boundary_crossderivatives[loop][side];
+    // Cross derivatives as of the input ribbons, so that the result does
+    // not depend on the requested cross-degree.
+    const double cd_scale = input_ribbon_scale(loop, side);
     for(size_t i = 0; i < points.size(); ++i) {
       const auto p = points[i];
       const auto n = normals[i];
       const auto t = tangents[i];
-      const auto cd = crossderivatives[i];
+      const Eigen::Vector3d cd = crossderivatives[i] * cd_scale;
       const auto cp0 = p;
       const auto cp1 = (p + cd);
       size_t min_l = 0;
@@ -975,7 +1281,7 @@ double SurfGBS::calc_inner_loop_scale(size_t loop) const
         }
       }
       const auto cp3 = boundary_points[min_l][min_s][min_p];
-      const auto cdi = boundary_crossderivatives[min_l][min_s][min_p];
+      const Eigen::Vector3d cdi = boundary_crossderivatives[min_l][min_s][min_p] * input_ribbon_scale(min_l, min_s);
       const auto cp2 = (cp3 + cdi);
       const Geometry::BSCurve spline(
         3, 
@@ -1128,9 +1434,12 @@ void SurfGBS::position_inner_loops()
       const auto& curve_3D = curve_loop_3D[side];
       const auto& crossderiv = curve_crossderiv_3D[side];
       const auto& curve_2D = curve_loop_2D[side];
+      // Cross derivatives as of the input ribbons, so that the positions
+      // do not depend on the requested cross-degree.
+      const double cd_scale = input_ribbon_scale(loop, side);
       for(size_t i = 0; i < curve_3D.size(); ++i) {
         loops_3D[loop].push_back(curve_3D[i]);
-        crossderiv_3D[loop].push_back(crossderiv[i]);
+        crossderiv_3D[loop].push_back(crossderiv[i] * cd_scale);
         loops_2D[loop].ref.push_back({curve_2D[i].x(), curve_2D[i].y()});
       }
     }
@@ -1285,6 +1594,17 @@ void SurfGBS::position_inner_loops()
 void SurfGBS::merge_smooth_corners() {
   auto new_ribbons = ribbons;
   for(size_t loop = 0; loop < 1; ++loop) { // Skip inner loops
+    // The input cross-degree of a merged side is that of its first
+    // ribbon (as for the V basis); kept in step with new_ribbons. A
+    // ribbon joining a side of another cross-degree is rescaled to it
+    // (rescale_ribbon). With a requested cross-degree load_ribbons has
+    // already rescaled every ribbon to that.
+    const bool have_degrees = loop < input_deg_h.size() && input_deg_h[loop].size() == ribbons[loop].size();
+    const auto resolved_degree = [](size_t given, const Ribbon& rib) {
+      return given > 0 ? given : default_cross_degree(rib.numControlPoints()[1]);
+    };
+    std::vector<size_t> new_degrees;
+    if (have_degrees) { new_degrees.push_back(input_deg_h[loop].front()); }
     new_ribbons[loop].clear();
     new_ribbons[loop].push_back(ribbons[loop].front());
     std::vector<size_t> num_merged_sides(1, 1);
@@ -1292,7 +1612,7 @@ void SurfGBS::merge_smooth_corners() {
       const auto side_m1 = prev(loop, side);
       // const auto side_p1 = next(loop, side);
       const auto rib1 = new_ribbons[loop].back();
-      const auto rib2 = ribbons[loop][side];
+      auto rib2 = ribbons[loop][side];
       // Check angle between sides
       Geometry::VectorMatrix duv1, duv2;
       rib1.eval(1.0, 0.0, 1.0, duv1);
@@ -1311,6 +1631,10 @@ void SurfGBS::merge_smooth_corners() {
         }
         else {
           if (debug_outputs) std::cout << "Merging ribbons at loop " << loop << " sides " << side_m1 << " and " << side << std::endl;
+        }
+        if (cross_degree == 0 && have_degrees) {
+          rib2 = rescale_ribbon(rib2, resolved_degree(input_deg_h[loop][side], rib2),
+                                resolved_degree(new_degrees.back(), rib1));
         }
         size_t num_segments = num_merged_sides.back() + 1;
         Geometry::DoubleVector knots_u, knots_v; // ToDo: Merging non-uniform knotvectors
@@ -1338,14 +1662,18 @@ void SurfGBS::merge_smooth_corners() {
       else {
         new_ribbons[loop].push_back(ribbons[loop][side]);
         num_merged_sides.push_back(1);
+        if (have_degrees) { new_degrees.push_back(input_deg_h[loop][side]); }
       }
     }
+
+    // In step with new_ribbons also if the block below bails out.
+    if (have_degrees) { input_deg_h[loop] = new_degrees; }
 
     {// Merge last and first ribbons if needed
       size_t side = 0;
       const auto side_m1 = prev(loop, side);
       const auto rib1 = new_ribbons[loop].back();
-      const auto rib2 = new_ribbons[loop].front();
+      auto rib2 = new_ribbons[loop].front();
       // Check angle between sides
       Geometry::VectorMatrix duv1, duv2;
       rib1.eval(1.0, 0.0, 1.0, duv1);
@@ -1364,6 +1692,12 @@ void SurfGBS::merge_smooth_corners() {
         }
         else {
           if (debug_outputs) std::cout << "Merging ribbons at loop " << loop << " sides " << side_m1 << " and " << side << std::endl;
+        }
+        if (cross_degree == 0 && have_degrees) {
+          // The merged side takes the cross-degree of its first ribbon,
+          // which is the first of rib1.
+          rib2 = rescale_ribbon(rib2, resolved_degree(new_degrees.front(), rib2),
+                                resolved_degree(new_degrees.back(), rib1));
         }
         size_t num_segments = num_merged_sides.back() + num_merged_sides.front();
         Geometry::DoubleVector knots_u, knots_v; // ToDo: Merging non-uniform knotvectors
@@ -1389,9 +1723,14 @@ void SurfGBS::merge_smooth_corners() {
         new_ribbons[loop].pop_back();
         num_merged_sides.front() += num_merged_sides.back();
         num_merged_sides.pop_back();
+        if (have_degrees) {
+          new_degrees.front() = new_degrees.back();
+          new_degrees.pop_back();
+        }
       }
     }
     num_segments[loop] = num_merged_sides;
+    if (have_degrees) { input_deg_h[loop] = new_degrees; }
   }
   ribbons = new_ribbons;
   init_data();

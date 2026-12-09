@@ -36,6 +36,7 @@ bool SurfGBS::readNGBS(const std::string& filename, const InputParams& params)
   num_sides.resize(num_loops);
   num_rows.resize(num_loops);
   num_cols.resize(num_loops);
+  std::vector<std::vector<size_t>> cross_degrees(num_loops); // h-degree of each side
   for (size_t loop = 0; loop < num_loops; ++loop) {
     in >> num_sides[loop];
     num_rows[loop].resize(num_sides[loop]);
@@ -43,6 +44,8 @@ bool SurfGBS::readNGBS(const std::string& filename, const InputParams& params)
     for (size_t side = 0; side < num_sides[loop]; ++side) {
       int degH, degS, nLayers;
       in >> degS >> degH >> nLayers;
+      // Bezier cross-degree of the blend functions of this side
+      cross_degrees[loop].push_back(degH > 0 ? size_t(degH) : 0);
       int degV = nLayers - 1;   // vertical degree
       int degU = degS;          // horizontal degree
 
@@ -134,7 +137,7 @@ bool SurfGBS::readNGBS(const std::string& filename, const InputParams& params)
     }
   }
 
-  load_ribbons(ribbons, params);
+  load_ribbons(ribbons, params, cross_degrees);
 
   return true;
 }

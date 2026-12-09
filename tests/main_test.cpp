@@ -1,8 +1,11 @@
 #include "libcdgbs/Example.hpp"
 
+#include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -19,6 +22,15 @@ void printUsage(const char* prog) {
         << "  --target-length <x>     target edge length of the domain mesh [3]\n"
         << "  --deform <x>            deformation value [0]\n"
         << "  --inner-scale <x>       global scale of the inner loops [1]\n"
+        << "  --cross-degree <n>      Bezier degree of the blend functions in the\n"
+        << "                          cross (h) direction; 0 uses the cross-degree\n"
+        << "                          of the input [0]\n"
+        << "  --drawback <x>          h value in (0, 1] at which the blend functions\n"
+        << "                          reach zero; 0 means no drawback [0]\n"
+        << "  --drawback <list>       the same per side: one value per side,\n"
+        << "                          separated by commas, the loops by '/' or\n"
+        << "                          ';', e.g. 0.5,0,0.3,0/0.2,0.2. The sides are\n"
+        << "                          those after merging (see --merge)\n"
         << "  --merge | --nomerge     merge ribbons at smooth corners [merge]\n"
         << "  --restrict | --norestrict\n"
         << "                          restrict parameters to the adjacent segment\n"
@@ -36,6 +48,19 @@ void printUsage(const char* prog) {
         << "mean, in order: target length, deformation value, inner-loop scale.\n";
 }
 
+// Parses a complete non-negative integer; false on anything else.
+bool parseCount(const std::string& s, size_t& value) {
+    if (s.empty() || s.find_first_not_of("0123456789") != std::string::npos) {
+        return false;
+    }
+    errno = 0;
+    char* end = nullptr;
+    const unsigned long long parsed = std::strtoull(s.c_str(), &end, 10);
+    if (errno != 0 || end != s.c_str() + s.size() || parsed > 1000) { return false; }
+    value = size_t(parsed);
+    return true;
+}
+
 // Parses a complete floating-point number; false on anything else.
 bool parseNumber(const std::string& s, double& value) {
     if (s.empty()) { return false; }
@@ -44,11 +69,48 @@ bool parseNumber(const std::string& s, double& value) {
     return end == s.c_str() + s.size();
 }
 
+// Parses drawbacks: values in [0, 1], separated by ',' within a loop and
+// by '/' or ';' between loops. A single value is the drawback of every
+// side (`uniform`, with `list` left empty). False on anything else.
+bool parseDrawbacks(const std::string& s, double& uniform,
+                    std::vector<std::vector<double>>& list) {
+    std::vector<std::vector<double>> parsed(1);
+    std::string token;
+    const auto finishValue = [&]() {
+        double value = 0.0;
+        // The range test is false for NaN.
+        if (!parseNumber(token, value) || !(value >= 0.0 && value <= 1.0)) { return false; }
+        parsed.back().push_back(value);
+        token.clear();
+        return true;
+    };
+    for (const char c : s) {
+        if (c == ',' || c == '/' || c == ';') {
+            if (!finishValue()) { return false; }
+            if (c != ',') { parsed.emplace_back(); }
+        }
+        else {
+            token += c;
+        }
+    }
+    if (!finishValue()) { return false; }
+    uniform = 0.0;
+    list.clear();
+    if (parsed.size() == 1 && parsed[0].size() == 1) {
+        uniform = parsed[0][0];
+    }
+    else {
+        list = parsed;
+    }
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
     std::string filename = "Concave";
     libcdgbs::SurfGBS::InputParams params;
+    double uniform_drawback = 0.0; // used if params.drawback is empty
 
     struct Flag {
         const char* on;
@@ -99,6 +161,24 @@ int main(int argc, char* argv[]) {
                 matched = true;
             }
         }
+        // Not part of `values`: these are not settable by bare numbers.
+        if (arg == "--cross-degree") {
+            if (i + 1 >= argc || !parseCount(argv[i + 1], params.cross_degree)) {
+                std::cerr << "Error: " << arg << " needs a non-negative integer" << std::endl;
+                return 1;
+            }
+            ++i;
+            continue;
+        }
+        if (arg == "--drawback") {
+            if (i + 1 >= argc || !parseDrawbacks(argv[i + 1], uniform_drawback, params.drawback)) {
+                std::cerr << "Error: " << arg << " needs a number in [0, 1], or a list of them"
+                          << " (',' between sides, '/' or ';' between loops)" << std::endl;
+                return 1;
+            }
+            ++i;
+            continue;
+        }
         if (matched) { continue; }
         double number = 0.0;
         if (parseNumber(arg, number)) {
@@ -128,6 +208,21 @@ int main(int argc, char* argv[]) {
               << "  target length  " << params.target_length << "\n"
               << "  deform value   " << params.deform_value << "\n"
               << "  inner scale    " << params.global_inner_loop_scale << "\n"
+              << "  cross degree   " << params.cross_degree << (params.cross_degree == 0 ? " (as in the input)" : "") << "\n"
+              << "  drawback       ";
+    if (params.drawback.empty()) {
+        std::cout << uniform_drawback << (uniform_drawback == 0.0 ? " (none)" : " (every side)");
+    }
+    else {
+        for (size_t loop = 0; loop < params.drawback.size(); ++loop) {
+            std::cout << (loop ? "/" : "");
+            for (size_t side = 0; side < params.drawback[loop].size(); ++side) {
+                std::cout << (side ? "," : "") << params.drawback[loop][side];
+            }
+        }
+        std::cout << " (per side)";
+    }
+    std::cout << "\n"
               << std::boolalpha
               << "  merge          " << params.merge_smooth_corners << "\n"
               << "  restrict       " << params.restrict_params << "\n"
@@ -137,5 +232,5 @@ int main(int argc, char* argv[]) {
               << "  merge inner c1 " << params.merge_inner_c1 << std::endl;
 
     libcdgbs::Example example;
-    return example.say_hello(filename, params) ? 0 : 1;
+    return example.say_hello(filename, params, uniform_drawback) ? 0 : 1;
 }

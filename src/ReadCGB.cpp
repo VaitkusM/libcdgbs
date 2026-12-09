@@ -84,7 +84,14 @@ bool SurfGBS::readCGB(const std::string& filename, const InputParams& params)
     in >> multipliers[i];
   }
 
-  load_ribbons(ribbons, params);
+  // A generalized Bezier ribbon is blended with its own degree in both
+  // directions: the cross-degree of a side is its degree.
+  std::vector<std::vector<size_t>> cross_degrees(1);
+  for (const auto& rib : ribbons[0]) {
+    cross_degrees[0].push_back(rib.basisU().degree());
+  }
+  const Eigen::Vector3d central_cp = ccp;
+  load_ribbons(ribbons, params, cross_degrees, &central_cp);
 
   return true;
 }
