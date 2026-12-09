@@ -158,3 +158,17 @@ target_compile_definitions(libcdgbs_periodic_test PRIVATE NOMINMAX)
 endif()
 target_link_libraries(libcdgbs_periodic_test libcdgbs)
 add_test(NAME periodic COMMAND libcdgbs_periodic_test)
+
+add_executable(libcdgbs_medial_template_test tests/medial_template_test.cpp)
+target_precompile_headers(libcdgbs_medial_template_test REUSE_FROM libcdgbs_test)
+target_include_directories(libcdgbs_medial_template_test
+    PRIVATE
+        ${OPENMESH_SOURCE_DIR}
+        ${LIBGEOM_SOURCE_DIR}
+        ${TRIANGLE_BINARY_DIR}
+)
+if(WIN32)
+target_compile_definitions(libcdgbs_medial_template_test PRIVATE NOMINMAX)
+endif()
+target_link_libraries(libcdgbs_medial_template_test libcdgbs)
+add_test(NAME medial_template COMMAND libcdgbs_medial_template_test)

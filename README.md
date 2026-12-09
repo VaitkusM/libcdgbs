@@ -140,6 +140,39 @@ parameter, is still available for the C1 Bézier loops as `--legacycut`
 only: its jump across the cut has a fixed sign, so it is wrong for one of
 the two directions of a loop (including `examples/threeloops.mlp`).
 
+### Medial-axis templates
+
+`libcdgbs/MedialTemplate.hpp` builds the quad template of a domain from
+its medial axis, the first step towards an interior control structure. It
+is work in progress: the template is topological (vertices, edges and
+faces over the domain, lifted to the surface), without blending functions
+or control points yet, and domains with holes are not handled yet.
+
+The parametric medial axis is the set of domain points where the two
+smallest distance parameters `h` of the sides are equal. It is extracted
+exactly from the domain mesh (on each triangle the parameters are affine,
+so the cells are found by clipping) and gives the depth-2 template: one
+quad per domain corner and two quads per interior edge of the axis, with
+transversal edges along curves of constant side parameter `s`.
+`MedialTemplateOptions::euclidean` uses the distances to the sides in the
+domain instead. Higher depths follow by a dual refinement, the topological
+counterpart of degree elevation: for a four-sided domain depth `d` has the
+topology of a Bézier control net of degree `d`.
+
+```cpp
+libcdgbs::TemplateDomain domain;
+surf.template_domain(domain, &mesh);        // after compute_local_parameters
+libcdgbs::MedialTemplateOptions options;
+options.depth = 3;
+std::string error;
+auto tpl = libcdgbs::buildMedialTemplate(domain, options, &error);
+```
+
+The code reads only a `TemplateDomain` (points, triangles, boundary
+polylines and the per-side `s` and `h` at the vertices), so it can be used
+without `SurfGBS`. `ctest` runs the regression test
+(`tests/medial_template_test.cpp`).
+
 ---
 
 ## 🧩 Project Structure

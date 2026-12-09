@@ -4,6 +4,8 @@
 #include <Eigen/Eigen>
 
 namespace libcdgbs {
+  struct TemplateDomain; // MedialTemplate.hpp
+
   class SurfGBS {
   public:
     using Ribbon = Geometry::BSSurface;
@@ -266,6 +268,19 @@ namespace libcdgbs {
     bool solve_periodic_s(const std::vector<VertexHandle>& loop_vertices,
                           const std::vector<double>& loop_params,
                           std::vector<double>& s) const;
+
+    // ---- Medial-axis templates: see MedialTemplate.hpp ----
+
+    /// Fills the input of the medial-template code from the domain mesh,
+    /// the domain boundary curves and the harmonic (s, h) parameters (h as
+    /// computed, before any deformation); to be called after
+    /// compute_local_parameters. Sides are numbered as in the perimeter
+    /// loop. @p surface, if given, is the evaluated surface over the domain
+    /// mesh (same vertices) and gives the lifted positions; otherwise they
+    /// are the domain points with z = 0. Returns false (and an empty
+    /// domain) if the data is missing or inconsistent, and for domains
+    /// with holes, which the template code does not handle yet.
+    bool template_domain(TemplateDomain& domain, const Mesh* surface = nullptr) const;
 
     void projectCurves2Domain(
       const std::vector<std::vector<Eigen::Vector3d>>& curves_xyz, 

@@ -1,0 +1,337 @@
+#pragma once
+
+/// @file MedialTemplate.hpp
+/// Medial-axis based quad templates over curved domains.
+///
+/// The PARAMETRIC medial axis is the set of domain points where the two (or
+/// more) smallest per-side h values are equal; its branch vertices (three or
+/// more equidistant sides) induce a natural quad decomposition of the domain
+/// — the depth-2 template, analogous to a (bi-)degree-2 Bézier control net:
+/// one corner quad per domain corner and two side quads per interior
+/// skeleton edge, the quads' transversal edges running along iso-s curves
+/// ("feet"). The EUCLIDEAN variant swaps the distance fields for true
+/// point-to-side distances and connects feet by closest-point segments.
+///
+/// Higher depths arise by a dual (Doo-Sabin-style) refinement — the
+/// topological analogue of Bézier degree elevation: one new vertex per face
+/// and per boundary edge, corners persist, one new face per old vertex. At
+/// odd depths each interior valence-v vertex becomes a v-gon face (the
+/// skeleton thickens into a strip of polygons); at even depths the skeleton
+/// topology reappears as an edge path.
+///
+/// Everything here reads a TemplateDomain: a triangulated planar domain
+/// with the per-side local parameters at its vertices. It is independent
+/// of SurfGBS, which fills one with SurfGBS::template_domain().
+///
+/// The code was developed in the CurveNetwork application and keeps its
+/// formatting (4 spaces).
+
+#include <geometry.hh>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <functional>
+#include <limits>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace libcdgbs {
+
+/// The input of the medial-template code: a triangulated planar domain
+/// with, per boundary side, the local parameters (s along the side, h the
+/// distance coordinate) at every vertex.
+struct TemplateDomain {
+    /// Domain tessellation: vertex positions (uv) and triangles over them.
+    std::vector<Geometry::Point2D> points;
+    std::vector<std::array<size_t, 3>> tris;
+    /// The surface point each domain vertex is lifted to (display and
+    /// boundary targets); one per vertex.
+    Geometry::PointVector world;
+    /// Per side: the boundary polyline in the domain, from the side's
+    /// start corner to its end corner (the corner shared with the next
+    /// side is the polyline's last point).
+    std::vector<std::vector<Geometry::Point2D>> boundary;
+    /// Per side, per vertex: s runs 0 -> 1 along the side, h is 0 on the
+    /// side and grows into the domain. [side][vertex].
+    std::vector<std::vector<double>> s, h;
+
+    size_t sides() const { return s.size(); }
+};
+
+/// Bucketed point location on the shared domain triangulation, with
+/// barycentric interpolation of per-vertex data (world positions, scalar
+/// fields). Falls back to the nearest triangle for queries marginally
+/// outside (boundary roundoff). Keeps REFERENCES to the points and
+/// triangles it is built from: they must outlive the locator.
+class DomainLocator {
+public:
+    DomainLocator(const std::vector<Geometry::Point2D> &points,
+                  const std::vector<std::array<size_t, 3>> &tris)
+        : points_(points), tris_(tris) {
+        lo_ = hi_ = points.empty() ? Geometry::Point2D(0, 0) : points[0];
+        for (const Geometry::Point2D &p : points) {
+            lo_[0] = std::min(lo_[0], p[0]);
+            lo_[1] = std::min(lo_[1], p[1]);
+            hi_[0] = std::max(hi_[0], p[0]);
+            hi_[1] = std::max(hi_[1], p[1]);
+        }
+        res_ = std::max<size_t>(1, static_cast<size_t>(std::sqrt(double(tris.size()))));
+        cells_.resize(res_ * res_);
+        for (size_t t = 0; t < tris.size(); ++t) {
+            size_t cx0, cy0, cx1, cy1;
+            triCells(t, cx0, cy0, cx1, cy1);
+            for (size_t cy = cy0; cy <= cy1; ++cy)
+                for (size_t cx = cx0; cx <= cx1; ++cx)
+                    cells_[cy * res_ + cx].push_back(t);
+        }
+    }
+
+    /// Containing (or nearest) triangle + clamped barycentrics.
+    bool locate(const Geometry::Point2D &p, size_t &tri, double bary[3]) const {
+        const auto cell = cellOf(p);
+        double best = std::numeric_limits<double>::max();
+        bool found = false;
+        auto tryTri = [&](size_t t) {
+            double b[3];
+            const double out = barycentric(t, p, b);
+            if (out < best) {
+                best = out;
+                tri = t;
+                bary[0] = b[0];
+                bary[1] = b[1];
+                bary[2] = b[2];
+                found = true;
+            }
+        };
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx) {
+                const long cx = long(cell.first) + dx, cy = long(cell.second) + dy;
+                if (cx < 0 || cy < 0 || cx >= long(res_) || cy >= long(res_))
+                    continue;
+                for (size_t t : cells_[size_t(cy) * res_ + size_t(cx)])
+                    tryTri(t);
+            }
+        if (!found || best > 1e-6) {
+            // Sparse or outside: brute force (domains are small).
+            for (size_t t = 0; t < tris_.size(); ++t)
+                tryTri(t);
+        }
+        if (found)
+            for (int k = 0; k < 3; ++k)
+                bary[k] = std::max(bary[k], 0.0);
+        const double s = found ? bary[0] + bary[1] + bary[2] : 0.0;
+        if (found && s > 1e-12)
+            for (int k = 0; k < 3; ++k)
+                bary[k] /= s;
+        return found;
+    }
+
+    double interpolate(const std::vector<double> &field, const Geometry::Point2D &p) const {
+        size_t t;
+        double b[3];
+        if (!locate(p, t, b))
+            return 0.0;
+        return b[0] * field[tris_[t][0]] + b[1] * field[tris_[t][1]] +
+               b[2] * field[tris_[t][2]];
+    }
+
+    Geometry::Point3D lift(const Geometry::PointVector &world, const Geometry::Point2D &p) const {
+        size_t t;
+        double b[3];
+        if (!locate(p, t, b))
+            return Geometry::Point3D(0, 0, 0);
+        return world[tris_[t][0]] * b[0] + world[tris_[t][1]] * b[1] +
+               world[tris_[t][2]] * b[2];
+    }
+
+private:
+    std::pair<size_t, size_t> cellOf(const Geometry::Point2D &p) const {
+        const double w = std::max(hi_[0] - lo_[0], 1e-12);
+        const double h = std::max(hi_[1] - lo_[1], 1e-12);
+        const size_t cx = std::min(
+            res_ - 1, static_cast<size_t>(std::max(0.0, (p[0] - lo_[0]) / w * res_)));
+        const size_t cy = std::min(
+            res_ - 1, static_cast<size_t>(std::max(0.0, (p[1] - lo_[1]) / h * res_)));
+        return {cx, cy};
+    }
+    void triCells(size_t t, size_t &cx0, size_t &cy0, size_t &cx1, size_t &cy1) const {
+        Geometry::Point2D lo = points_[tris_[t][0]], hi = lo;
+        for (int k = 1; k < 3; ++k) {
+            const Geometry::Point2D &p = points_[tris_[t][k]];
+            lo[0] = std::min(lo[0], p[0]);
+            lo[1] = std::min(lo[1], p[1]);
+            hi[0] = std::max(hi[0], p[0]);
+            hi[1] = std::max(hi[1], p[1]);
+        }
+        const auto c0 = cellOf(lo), c1 = cellOf(hi);
+        cx0 = c0.first;
+        cy0 = c0.second;
+        cx1 = c1.first;
+        cy1 = c1.second;
+    }
+    /// Signed "outsideness": 0 when inside, else the most negative bary.
+    double barycentric(size_t t, const Geometry::Point2D &p, double b[3]) const {
+        const Geometry::Point2D &a = points_[tris_[t][0]], &c = points_[tris_[t][1]],
+                                &d = points_[tris_[t][2]];
+        const double det =
+            (c[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (c[1] - a[1]);
+        if (std::abs(det) < 1e-18) {
+            b[0] = b[1] = b[2] = 1.0 / 3.0;
+            return std::numeric_limits<double>::max();
+        }
+        b[1] = ((p[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (p[1] - a[1])) / det;
+        b[2] = ((c[0] - a[0]) * (p[1] - a[1]) - (p[0] - a[0]) * (c[1] - a[1])) / det;
+        b[0] = 1.0 - b[1] - b[2];
+        return std::max({0.0, -b[0], -b[1], -b[2]});
+    }
+
+    const std::vector<Geometry::Point2D> &points_;
+    const std::vector<std::array<size_t, 3>> &tris_;
+    Geometry::Point2D lo_, hi_;
+    size_t res_ = 1;
+    std::vector<std::vector<size_t>> cells_;
+};
+
+/// The medial-axis tree of a curved domain: branch vertices (equidistant
+/// from >= 3 sides, or 2 for subdivision-inserted ones), corner leaves, and
+/// the traced bisector chains between them (including the corner spurs).
+struct MedialTree {
+    struct Vertex {
+        Geometry::Point2D uv;
+        std::vector<size_t> sides; ///< equidistant side set, sorted
+        bool is_corner = false;    ///< tree leaf at a domain corner
+        size_t corner = 0;         ///< corner index (side i to i+1) when leaf
+    };
+    struct Edge {
+        size_t a = 0, b = 0;           ///< vertex indices (spurs: b = corner)
+        std::array<size_t, 2> sides{}; ///< the equidistant pair, sorted
+        std::vector<Geometry::Point2D> polyline; ///< traced geometry from a to b
+        double length = 0;             ///< arc length of the polyline
+        double width = 0;              ///< mean clearance (distance value) along it
+        bool spur = false;             ///< ends at a domain corner
+    };
+    std::vector<Vertex> vertices;
+    std::vector<Edge> edges;
+};
+
+/// Settings for building a template.
+struct MedialTemplateOptions {
+    /// One manual edit of the skeleton: collapse or subdivide an interior
+    /// skeleton edge, addressed by its equidistant side pair plus an
+    /// occurrence index in deterministic tree order (the edges of that
+    /// pair sorted by polyline midpoint, lexicographically).
+    struct Edit {
+        enum class Op { Collapse, Subdivide };
+        Op op = Op::Collapse;
+        std::array<int, 2> sides{0, 0}; ///< sorted equidistant pair
+        int index = 0;                  ///< occurrence among that pair's edges
+        double t = 0.5;                 ///< subdivide split position (arc fraction)
+    };
+    int depth = 2;
+    bool euclidean = false;
+    bool auto_simplify = true;
+    double collapse_factor = 0.5;
+    double subdivide_factor = 3.0;
+    std::vector<Edit> edits;
+    /// Receives informational messages (a manual edit that matches no
+    /// skeleton edge and is skipped). Empty: silent.
+    std::function<void(const std::string &)> log;
+};
+
+/// The quad template at some depth. Faces are CCW vertex loops; every
+/// depth-2 face is a quad, elevated depths contain one v-gon per interior
+/// valence-v vertex of the previous depth.
+struct MedialTemplate {
+    struct Vertex {
+        Geometry::Point2D uv;
+        Geometry::Point3D world{0, 0, 0};
+        enum class Kind { Corner, Foot, Skeleton, Elevated } kind = Kind::Elevated;
+    };
+    struct Edge {
+        size_t a = 0, b = 0;
+        enum class Kind { Boundary, Foot, Skeleton, Elevated } kind = Kind::Elevated;
+        std::vector<Geometry::Point2D> polyline;  ///< domain geometry from a to b
+        std::vector<Geometry::Point3D> world;     ///< the polyline lifted to the surface
+        /// Skeleton edges only: the manual-edit key (equidistant pair +
+        /// occurrence index, matching MedialTemplateOptions::Edit addressing).
+        std::array<int, 2> skeleton_sides{-1, -1};
+        int skeleton_index = -1;
+        /// Boundary edges only: the side the edge lies on.
+        int boundary_side = -1;
+    };
+    struct Face {
+        std::vector<size_t> verts; ///< CCW loop
+        /// Side-region provenance: which sides' territory this face belongs
+        /// to (depth 2: corner quads to their two sides, side quads to
+        /// their side; elevation: union over the parent vertex's faces).
+        /// Drives the discrete side distances.
+        std::vector<size_t> region;
+    };
+    std::vector<Vertex> vertices;
+    std::vector<Edge> edges;
+    std::vector<Face> faces;
+    int depth = 2;
+    size_t sides = 0;
+};
+
+/// Exact dominance cells of per-side affine (P1) fields on ONE triangle:
+/// half-plane clipping of the lower envelope. values[i] holds field i's
+/// three vertex values; returns (label, world polygon) for every nonempty
+/// cell. Exposed for tests — a field can own an interior cell without
+/// winning any vertex, which vertex-label marching cannot see.
+std::vector<std::pair<size_t, std::vector<Geometry::Point2D>>>
+medialCellsOnTriangle(const std::array<Geometry::Point2D, 3> &tri,
+                      const std::vector<std::array<double, 3>> &values);
+
+/// Extracts the medial-axis tree from the domain tessellation: on every
+/// triangle the P1 fields are affine, so the dominance cells are computed
+/// EXACTLY by half-plane clipping; the bisector cell edges are stitched
+/// into chains and assembled into the tree. Returns nullopt with a reason
+/// for unsupported topologies (e.g. a side's region splitting across a
+/// narrow neck, or bisector loops).
+std::optional<MedialTree> extractMedialTree(const TemplateDomain &domain, bool euclidean,
+                                            std::string *error);
+
+/// Width-relative automatic simplification (collapse interior edges shorter
+/// than collapse_factor x width, subdivide ones longer than
+/// subdivide_factor x width) followed by the manual edits. Corner spurs are
+/// never touched. Unmatched manual keys are skipped and reported via log.
+void simplifyMedialTree(MedialTree &tree, const MedialTemplateOptions &options);
+
+/// The full pipeline: extract, simplify, build the depth-2 template, then
+/// elevate to options.depth. Requires a curved domain with filled per-side
+/// (s, h) fields and boundary polylines, and at least 3 sides.
+std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
+                                                  const MedialTemplateOptions &options,
+                                                  std::string *error);
+
+/// One dual refinement step (depth + 1). Exposed for tests.
+MedialTemplate elevateTemplate(const MedialTemplate &tpl);
+
+/// The raw extracted medial axis (pre-simplification, corner spurs
+/// included) as display polylines lifted to the surface — the Domain
+/// Inspector's "initial medial axis" underlay.
+struct MedialAxisDisplay {
+    struct Edge {
+        std::vector<Geometry::Point2D> polyline;
+        std::vector<Geometry::Point3D> world;
+        bool spur = false;
+    };
+    std::vector<Edge> edges;
+};
+std::optional<MedialAxisDisplay> buildMedialAxisDisplay(const TemplateDomain &domain,
+                                                        bool euclidean,
+                                                        std::string *error);
+
+/// Discrete "distances" of every template vertex from every side — the
+/// multi-sided analogue of a Bézier control point's row index. distance[i][v]
+/// counts template edges from side i's boundary, propagated only through
+/// side i's face region (up to and including the skeleton); -1 = infinite
+/// (the vertex lies beyond the medial skeleton as seen from side i).
+std::vector<std::vector<int>> templateSideDistances(const MedialTemplate &tpl);
+
+} // namespace libcdgbs
