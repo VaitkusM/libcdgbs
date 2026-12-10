@@ -707,9 +707,9 @@ Geometry::PointVector evaluateTemplatePatch(const TemplateLayers &layers,
 /// Catmull-Clark subdivision of a template's control net, with one control
 /// point per template vertex (src/TemplateSubdivision.cpp). In the interior
 /// the standard smooth rules apply; a side evolves as the uniform cubic
-/// B-spline of its row-0 polygon, clamped with the corners interpolated
-/// between two corners and closed on a periodic side, and the tangent plane
-/// along it comes from row 1 - row 0.
+/// B-spline of its row-0 polygon — between two corners with the corners
+/// interpolated and natural ends (vanishing second derivative), closed on a
+/// periodic side — and the tangent plane along it comes from row 1 - row 0.
 struct TemplateSubdivisionOptions {
     /// Rounds of subdivision; 0: as many as keep the number of quads within
     /// `max_quads`, at least two and at most six.
@@ -729,8 +729,8 @@ struct TemplateSubdivision {
     int rounds = 0;
 };
 /// The control net for the subdivision: row 0 of every side fitted to its
-/// boundary curve as that side's cubic B-spline (uniform; one Bezier curve
-/// below five columns; corners exact), row 1 from row 0 along the cross
+/// boundary curve as the cubic B-spline that the subdivision makes of it
+/// (corners exact), row 1 from row 0 along the cross
 /// derivative at half the distance between rows 0 and 2, the rows from 2 by
 /// placeTemplateInterior. Needs three rows on every side, i.e. a template
 /// of depth 5 or more; @p blends are those of the template (their type

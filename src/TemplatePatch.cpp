@@ -48,14 +48,17 @@ bool evaluateTemplatePatchMesh(SurfGBS &surf, const TemplatePatchOptions &option
     const bool subdivide = options.kind == TemplatePatchOptions::Kind::Subdivision;
     if (subdivide && options.depth < 5)
         return fail("the subdivision of the control net needs a depth of 5 or more");
-    if (options.interior == TemplatePatchOptions::Interior::Elevation &&
+    // (The subdivision sets its interior by smoothing, whatever `interior`.)
+    if (options.kind != TemplatePatchOptions::Kind::Subdivision &&
+        options.interior == TemplatePatchOptions::Interior::Elevation &&
         out.type != MedialTemplateOptions::Type::Bezier)
         return fail("the depth elevation of control points is for the Bezier type");
 
     // The Hybrid kind and the GBS guide use the blend functions of the
     // surface; the Hybrid exterior needs them at the depth as cross-degree.
     const bool needs_blends =
-        hybrid || options.interior == TemplatePatchOptions::Interior::GuideGBS;
+        hybrid || (options.kind != TemplatePatchOptions::Kind::Subdivision &&
+                   options.interior == TemplatePatchOptions::Interior::GuideGBS);
     if (needs_blends && surf.blend_functions.size() != np)
         return fail("the blend functions of the surface are not computed");
     if (hybrid)

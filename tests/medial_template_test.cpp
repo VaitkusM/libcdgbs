@@ -3509,10 +3509,9 @@ void testSubdivision() {
                 }
                 for (size_t j = 2; j + 2 < row0.size(); ++j) {
                     const Vector3D step = net[row1[j]] - net[row0[j]];
+                    // (Column j is at the node j / (m - 1) of the side.)
                     const double t = double(j) / double(row0.size() - 1);
                     Vector3D cross = boundary.cross(side, t);
-                    // (The parameter of the column is its Greville abscissa,
-                    // close to j / (m - 1): compare directions loosely.)
                     direction = std::max(direction,
                                          std::acos(std::min(1.0, (step * cross) /
                                                                      (step.norm() * cross.norm()))));
@@ -3525,7 +3524,35 @@ void testSubdivision() {
             }
             checkBelow(corner_error, 1e-12, label + ": corners of the net exact");
             check(strips > 0, label + ": rows of equal length to compare");
-            checkBelow(direction, 0.05, label + ": row 1 along the cross derivative");
+            checkBelow(direction, 1e-6, label + ": row 1 along the cross derivative");
+            // The refined boundary is the curve the fit assumes: the uniform
+            // cubic B-spline of row 0 with natural ends. Refined vertex k of
+            // N lies near its point at k / (N - 1) (the more so the more
+            // rounds), and far closer to it than to the clamped B-spline of
+            // the same polygon.
+            {
+                const auto cubic = [](double x) {
+                    x = std::abs(x);
+                    return x >= 2 ? 0.0 : x >= 1 ? (2 - x) * (2 - x) * (2 - x) / 6 : 2.0 / 3 - x * x + x * x * x / 2;
+                };
+                double off_curve = 0.0;
+                for (size_t side = 0; side < 5; ++side) {
+                    const auto& row0 = pl.layers.rows[side][0];
+                    const auto& chain = sub.side_points[side];
+                    const size_t m = row0.size();
+                    for (size_t k = 0; k < chain.size(); ++k) {
+                        const double x = double(k) / double(chain.size() - 1) * double(m - 1);
+                        Point3D p(0, 0, 0);
+                        for (size_t j = 0; j < m; ++j) {
+                            p += net[row0[j]] * cubic(x - double(j));
+                        }
+                        p += (net[row0[0]] * 2.0 - net[row0[1]]) * cubic(x + 1.0);
+                        p += (net[row0[m - 1]] * 2.0 - net[row0[m - 2]]) * cubic(x - double(m));
+                        off_curve = std::max(off_curve, (p - sub.points[chain[k]]).norm());
+                    }
+                }
+                checkBelow(off_curve, 1e-4 * size, label + ": the refined boundary is the fitted curve");
+            }
             // (Approximately: the last smoothing moves row 2 once more.)
             checkBelow(spacing, 0.25, label + ": row 1 about halfway to row 2");
 

@@ -350,8 +350,9 @@ control net instead (depth 5 or more):
 
 The control net then has one point per template vertex. In the interior
 the standard Catmull-Clark rules apply; every side is the uniform cubic
-B-spline of its boundary row (clamped between corners, closed around a
-periodic hole), fitted to the boundary curve, and the second row is placed
+B-spline of its boundary row (between corners with the corners
+interpolated and natural ends, closed around a periodic hole), fitted to
+the boundary curve, and the second row is placed
 along the cross derivative of the ribbon, so the surface approximates the
 ribbons in position and tangent plane. `fitSubdivisionNet` and
 `subdivideTemplateNet` (`src/TemplateSubdivision.cpp`) are the two steps.

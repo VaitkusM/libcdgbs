@@ -469,6 +469,8 @@ void SurfGBS::init_data()
   drawback.clear();
   deform_splines.clear();
   side_deformed.clear();
+  side_s_deformed.clear();
+  s_coords_deformed.clear();
   periodic.clear();
 
   num_loops = ribbons.size();

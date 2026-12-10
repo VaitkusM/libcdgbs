@@ -12,9 +12,10 @@
 // the interior neighbours of the boundary vertex b), after which the smooth
 // stencils are applied to the boundary vertices too; the phantom faces are
 // discarded again. The transversal second difference vanishes across the
-// boundary, so a side evolves as the cubic B-spline of its row-0 polygon:
-// clamped, with the corners interpolated, on a side between two corners;
-// closed and uniform on a periodic side. The tangent plane along the side
+// boundary, so a side evolves as the uniform cubic B-spline of its row-0
+// polygon: on a side between two corners with the corners interpolated and
+// natural ends (the polygon extended by its reflected end points, see
+// openSideValues); closed on a periodic side. The tangent plane along the side
 // comes from row 1 - row 0. (Shen et al. 2014, Section 5.1; multiple knots
 // as reflected rows, Sabin, Analysis and Design of Univariate Subdivision
 // Schemes, Ch. 32.)
@@ -22,17 +23,19 @@
 // The net (fitSubdivisionNet). The control points of a template PATCH are
 // coefficients of Bernstein polynomials or of B-splines with the template's
 // knots; for the subdivision surface the two outer rows are fitted anew:
-//   row 0: least-squares fit of the side's cubic B-spline (uniform; a
-//          Bezier curve for fewer than five columns) to the boundary curve,
-//          end points at the corners;
+//   row 0: least-squares fit of the side's cubic B-spline, as the
+//          subdivision produces it, to the boundary curve, end points at
+//          the corners;
 //   row 1: from row 0 along the cross derivative of the ribbon, at half the
 //          distance between rows 0 and 2 (so the three rows are evenly
 //          spaced, which keeps the strip along the boundary fair), in two
 //          passes alternating with the smoothing of the interior;
 //   rows >= 2: the smoothing of the control net (placeTemplateInterior),
 //          with given control points fixed.
-// A vertex that is in row 1 of two sides (next to a corner) completes the
-// parallelogram of the corner and its two neighbours on the boundary.
+// A vertex that is in row 1 of two sides (next to a corner) is the mean of
+// what the two sides ask of it: from each side's row-0 neighbour along that
+// ribbon's cross direction, by the length of the other side's first step
+// (the parallelogram of the corner where the ribbons do not twist).
 //
 // This is a port of the Catmull-Clark apparatus of the CurveNetwork
 // application to the library's template, layers and boundary data.
@@ -70,37 +73,6 @@ bool sidePeriodic(const TemplateDomain &domain, size_t side) {
     return false;
 }
 
-/// The basis of a side with m columns between two corners: the clamped
-/// uniform cubic B-spline (m >= 4; one Bezier span for m = 4), a Bezier
-/// curve of degree m - 1 below.
-Geometry::BSBasis openSideBasis(size_t m) {
-    const size_t degree = std::min<size_t>(3, m - 1);
-    const size_t spans = m - degree;
-    Geometry::DoubleVector knots(degree + 1, 0.0);
-    for (size_t k = 1; k < spans; ++k)
-        knots.push_back(double(k) / double(spans));
-    knots.insert(knots.end(), degree + 1, 1.0);
-    return Geometry::BSBasis(degree, knots);
-}
-
-std::vector<double> openSideValues(const Geometry::BSBasis &basis, size_t m, double t) {
-    t = std::min(std::max(t, 0.0), 1.0);
-    std::vector<double> out(m, 0.0);
-    const size_t span = basis.findSpan(t);
-    Geometry::DoubleVector values;
-    basis.basisFunctions(span, t, values);
-    for (size_t k = 0; k <= basis.degree(); ++k)
-        out[span - basis.degree() + k] = values[k];
-    return out;
-}
-
-double openSideGreville(const Geometry::BSBasis &basis, size_t j) {
-    double sum = 0.0;
-    for (size_t k = 1; k <= basis.degree(); ++k)
-        sum += basis.knots()[j + k];
-    return sum / double(basis.degree());
-}
-
 /// The cardinal cubic B-spline, centred at 0 with support (-2, 2).
 double cardinalCubic(double x) {
     x = std::abs(x);
@@ -109,6 +81,28 @@ double cardinalCubic(double x) {
     if (x >= 1.0)
         return (2.0 - x) * (2.0 - x) * (2.0 - x) / 6.0;
     return 2.0 / 3.0 - x * x + x * x * x / 2.0;
+}
+
+/// The functions of the columns of a side with m columns between two
+/// corners, at t in [0, 1]: the curve that the subdivision produces there.
+/// The phantom rows with interpolated corners make a side the UNIFORM cubic
+/// B-spline of its polygon P_0 ... P_(m-1) extended by the reflected points
+/// 2 P_0 - P_1 and 2 P_(m-1) - P_(m-2): m - 1 spans, column j at the node
+/// j / (m - 1), the end points interpolated with vanishing second
+/// derivative (natural ends). The two reflected points are folded into the
+/// functions of the two columns at each end.
+std::vector<double> openSideValues(size_t m, double t) {
+    t = std::min(std::max(t, 0.0), 1.0);
+    const double x = t * double(m - 1);
+    std::vector<double> out(m, 0.0);
+    for (size_t j = 0; j < m; ++j)
+        out[j] = cardinalCubic(x - double(j));
+    const double before = cardinalCubic(x + 1.0), after = cardinalCubic(x - double(m));
+    out[0] += 2.0 * before;
+    out[1] -= before;
+    out[m - 1] += 2.0 * after;
+    out[m - 2] -= after;
+    return out;
 }
 
 /// The control points in the layout of TemplateControlPoints, every copy of
@@ -440,7 +434,6 @@ bool fitSubdivisionNet(const MedialTemplate &tpl, const TemplateLayers &layers,
             for (size_t j = 0; j < m; ++j)
                 column_s[i][j] = start + double(j) / double(m);
         } else {
-            const Geometry::BSBasis basis = openSideBasis(m);
             const Point3D first = boundary.point(i, 0.0), last = boundary.point(i, 1.0);
             points = Eigen::MatrixXd::Zero(long(m), 3);
             for (int c = 0; c < 3; ++c) {
@@ -453,7 +446,7 @@ bool fitSubdivisionNet(const MedialTemplate &tpl, const TemplateLayers &layers,
                 Eigen::MatrixXd b(long(samples), 3);
                 for (size_t k = 0; k < samples; ++k) {
                     const double t = (double(k) + 0.5) / double(samples);
-                    const std::vector<double> values = openSideValues(basis, m, t);
+                    const std::vector<double> values = openSideValues(m, t);
                     const Point3D p = boundary.point(i, t);
                     for (size_t j = 1; j + 1 < m; ++j)
                         a(long(k), long(j) - 1) = values[j];
@@ -465,7 +458,7 @@ bool fitSubdivisionNet(const MedialTemplate &tpl, const TemplateLayers &layers,
             }
             column_s[i].resize(m);
             for (size_t j = 0; j < m; ++j)
-                column_s[i][j] = openSideGreville(basis, j);
+                column_s[i][j] = double(j) / double(m - 1);
         }
         if (!points.allFinite())
             return fail("the fit of a boundary row failed");
@@ -518,11 +511,36 @@ bool fitSubdivisionNet(const MedialTemplate &tpl, const TemplateLayers &layers,
                     if (tpl.vertices[w].kind == MedialTemplate::Vertex::Kind::Corner &&
                         std::find(neighbours[on_boundary[1]].begin(),
                                   neighbours[on_boundary[1]].end(),
-                                  w) != neighbours[on_boundary[1]].end())
+                                  w) != neighbours[on_boundary[1]].end()) {
                         corner = w;
+                        break;
+                    }
             if (corner == kNone)
                 return fail("a row-1 vertex of two sides is not next to a corner");
-            net[v] = net[on_boundary[0]] + (net[on_boundary[1]] - net[corner]);
+            // Seen from either side it is a row-1 point: its row-0 neighbour
+            // on that side plus the ribbon's cross direction there, as long
+            // as the other side's first step from the corner. The two agree
+            // to second order on a smooth surface (and are the parallelogram
+            // where the ribbons do not twist); their mean is taken.
+            Point3D sum(0, 0, 0);
+            int count = 0;
+            for (size_t k = 0; k < 2; ++k) {
+                const size_t own = on_boundary[k], other = on_boundary[1 - k];
+                for (size_t side : sides) {
+                    const auto *entry = entryOf(own, side, 0);
+                    if (!entry)
+                        continue;
+                    Vector3D direction =
+                        boundary.cross(side, column_s[side][size_t(entry->col)]);
+                    if (direction.norm() < 1e-12)
+                        continue;
+                    direction.normalize();
+                    sum += net[own] + direction * (net[other] - net[corner]).norm();
+                    ++count;
+                }
+            }
+            net[v] = count == 2 ? sum / 2.0
+                                : net[on_boundary[0]] + (net[on_boundary[1]] - net[corner]);
             set[v] = 1;
             continue;
         }
