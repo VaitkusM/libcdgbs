@@ -1664,14 +1664,14 @@ MedialTemplate detail::elevateWithProvenance(const MedialTemplate &tpl,
             for (size_t f : order)
                 face.verts.push_back(size_t(fv[f]));
         }
-        // CCW by signed area.
-        double area = 0;
-        for (size_t k = 0; k < face.verts.size(); ++k) {
-            const Point2D &a = out.vertices[face.verts[k]].uv;
-            const Point2D &b = out.vertices[face.verts[(k + 1) % face.verts.size()]].uv;
-            area += a[0] * b[1] - b[0] * a[1];
-        }
-        if (area < 0)
+        // Counter-clockwise, from the structure: in a counter-clockwise
+        // face ... p, v, n ... the face lies between the edges (v, n) and
+        // (v, p) going counter-clockwise around v, so a counter-clockwise
+        // walk around v enters every face through its edge to n and leaves
+        // it through its edge to p. (The sign of the area at the new
+        // positions is no criterion: the centroids of a non-convex
+        // neighbourhood can give a folded polygon.)
+        if (faceEdgesAt(order.front())[1] != first_enter)
             std::reverse(face.verts.begin(), face.verts.end());
         out.faces.push_back(std::move(face));
     }

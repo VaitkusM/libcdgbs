@@ -2742,6 +2742,62 @@ void testHybrid() {
     check(!early.gbs_exterior_part(none) && none.points.empty(), "hybrid: no blend functions yet");
 }
 
+// The face loops of the dual refinement all run the same way round (no
+// directed edge is used by two faces), also where the centroid positions
+// of the refined faces fold, which happens in non-convex domains.
+void testDualOrientation() {
+    struct Case {
+        std::string name;
+        std::vector<std::array<double, 2>> pts;
+    };
+    const std::vector<Case> cases = {
+        {"pentagon", regularPolygon(5, 8.0)},
+        {"L", {{0, 0}, {20, 0}, {20, 8}, {8, 8}, {8, 20}, {0, 20}}},
+        {"U", {{0, 0}, {30, 0}, {30, 20}, {22, 20}, {22, 7}, {8, 7}, {8, 20}, {0, 20}}},
+    };
+    size_t folded_total = 0;
+    for (const Case& c : cases) {
+        TemplateDomain domain;
+        check(polygonDomain(c.pts, 0.6, domain), "dual orientation, " + c.name + ": domain");
+        for (int depth = 2; depth <= 8; ++depth) {
+            const std::string label =
+                "dual orientation, " + c.name + ", depth " + std::to_string(depth);
+            MedialTemplateOptions options;
+            options.depth = depth;
+            std::string error;
+            const auto tpl = libcdgbs::buildMedialTemplate(domain, options, &error);
+            check(bool(tpl), label + ": " + error);
+            if (!tpl) {
+                continue;
+            }
+            std::set<std::pair<size_t, size_t>> directed;
+            bool consistent = true;
+            for (const auto& face : tpl->faces) {
+                double area = 0.0;
+                for (size_t k = 0; k < face.verts.size(); ++k) {
+                    const size_t u = face.verts[k], v = face.verts[(k + 1) % face.verts.size()];
+                    consistent = directed.insert({u, v}).second && consistent;
+                    area += tpl->vertices[u].uv[0] * tpl->vertices[v].uv[1] -
+                            tpl->vertices[v].uv[0] * tpl->vertices[u].uv[1];
+                }
+                folded_total += area < 0.0 ? 1 : 0;
+            }
+            check(consistent, label + ": every face loop runs the same way round");
+            // A boundary edge is walked with the domain on its left.
+            bool boundary_ok = true;
+            for (const auto& e : tpl->edges) {
+                if (e.kind == MedialTemplate::Edge::Kind::Boundary) {
+                    boundary_ok = boundary_ok &&
+                                  (directed.count({e.a, e.b}) + directed.count({e.b, e.a}) == 1);
+                }
+            }
+            check(boundary_ok, label + ": boundary edges in one face");
+        }
+    }
+    // The cases must include folded faces, or the test does not test.
+    check(folded_total > 0, "dual orientation: the cases include folded centroid faces");
+}
+
 // The dual refinement with the positions of the lattice
 // (Refinement::DualOnLattice, adoptTemplateGeometry).
 void testDualOnLattice() {
@@ -3421,6 +3477,7 @@ int main() {
     testControlPoints();
     testHybrid();
     testPatchCall();
+    testDualOrientation();
     testDualOnLattice();
 
     if (failures == 0) {
