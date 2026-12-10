@@ -35,9 +35,10 @@ add_subdirectory(${TRIANGLE_SOURCE_DIR} ${TRIANGLE_BINARY_DIR})
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU")
   # Make the pointer→unsigned long casts only warnings
   target_compile_options(triangle PRIVATE -fpermissive)
-  # Shewchuk's exact predicates need plain IEEE arithmetic: with fused
-  # multiply-adds (GCC contracts to them by default where the target has
-  # them, e.g. arm64) the triangulation does not terminate.
+  # Shewchuk's exact predicates need plain IEEE arithmetic. With GCC's
+  # default floating-point contraction the triangulation does not terminate
+  # (mergehulls / counterclockwiseadapt): seen with GCC 15 on arm64 for
+  # every domain, and on x86-64 Linux for some.
   target_compile_options(triangle PRIVATE -ffp-contract=off)
 endif()
 
