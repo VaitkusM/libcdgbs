@@ -49,6 +49,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <queue>
 #include <string>
 #include <utility>
 #include <vector>
@@ -676,6 +677,237 @@ std::optional<MedialTemplate> refineTemplateLattice(const MedialTemplate &depth2
     if (!finish(base, labels, depth, tpl, why))
         return fail(why);
     return tpl;
+}
+
+bool adoptTemplateGeometry(MedialTemplate &tpl, const MedialTemplate &source,
+                           std::string *error) {
+    const auto fail = [&](const std::string &why) {
+        if (error)
+            *error = why;
+        return false;
+    };
+    const size_t nv = tpl.vertices.size(), nf = tpl.faces.size();
+    if (source.vertices.size() != nv || source.faces.size() != nf ||
+        source.edges.size() != tpl.edges.size())
+        return fail("the templates differ in size");
+    const size_t none = std::numeric_limits<size_t>::max();
+    using Key = std::pair<size_t, size_t>;
+    const auto key = [](size_t a, size_t b) { return Key(std::min(a, b), std::max(a, b)); };
+
+    // Per template: its edges by end points, and the faces at every edge.
+    struct Index {
+        std::map<Key, size_t> edge;
+        std::map<Key, std::vector<size_t>> faces;
+    };
+    const auto index = [&](const MedialTemplate &t, Index &out) {
+        for (size_t e = 0; e < t.edges.size(); ++e) {
+            if (t.edges[e].a >= nv || t.edges[e].b >= nv || t.edges[e].a == t.edges[e].b ||
+                !out.edge.emplace(key(t.edges[e].a, t.edges[e].b), e).second)
+                return false;
+        }
+        for (size_t f = 0; f < t.faces.size(); ++f) {
+            const auto &vs = t.faces[f].verts;
+            if (vs.size() < 3)
+                return false;
+            for (size_t k = 0; k < vs.size(); ++k) {
+                if (vs[k] >= nv)
+                    return false;
+                auto &list = out.faces[key(vs[k], vs[(k + 1) % vs.size()])];
+                if (list.size() == 2 || (!list.empty() && list.back() == f))
+                    return false; // a third face, or one face twice at an edge
+                list.push_back(f);
+            }
+        }
+        return true;
+    };
+    Index ia, ib;
+    if (!index(tpl, ia) || !index(source, ib))
+        return fail("a template is not a valid complex");
+
+    // The seed: a corner vertex (in one face, at the same place in both)
+    // and its neighbour along the boundary edge of the same side.
+    double extent = 0;
+    for (const auto &v : tpl.vertices)
+        extent = std::max(extent, (v.uv - tpl.vertices.front().uv).norm());
+    const auto faceOf = [&](const MedialTemplate &t, size_t vertex, size_t &face, size_t &at) {
+        size_t count = 0;
+        for (size_t f = 0; f < t.faces.size(); ++f)
+            for (size_t k = 0; k < t.faces[f].verts.size(); ++k)
+                if (t.faces[f].verts[k] == vertex) {
+                    face = f;
+                    at = k;
+                    ++count;
+                }
+        return count == 1;
+    };
+    // The position of the neighbour of faces[face].verts[at] whose edge
+    // lies on `side` of the boundary; none if there is not exactly one.
+    const auto boundaryNeighbour = [&](const MedialTemplate &t, const Index &ix, size_t face,
+                                       size_t at, int side) {
+        const auto &vs = t.faces[face].verts;
+        const size_t n = vs.size();
+        size_t found = none;
+        for (size_t other : {(at + 1) % n, (at + n - 1) % n}) {
+            const auto it = ix.edge.find(key(vs[at], vs[other]));
+            if (it == ix.edge.end() || t.edges[it->second].kind != EKind::Boundary ||
+                t.edges[it->second].boundary_side != side)
+                continue;
+            if (found != none)
+                return none;
+            found = other;
+        }
+        return found;
+    };
+
+    std::vector<size_t> map(nv, none), inverse(nv, none), face_map(nf, none),
+        face_taken(nf, none);
+    std::queue<size_t> queue;
+    // Matches face `fa` of tpl to face `fb` of source, with verts[a0] and
+    // its neighbour verts[a1] going to verts[b0] and verts[b1].
+    const auto assign = [&](size_t fa, size_t a0, size_t a1, size_t fb, size_t b0, size_t b1) {
+        const auto &va = tpl.faces[fa].verts;
+        const auto &vb = source.faces[fb].verts;
+        const size_t n = va.size();
+        if (vb.size() != n)
+            return false;
+        const bool forward_a = a1 == (a0 + 1) % n, forward_b = b1 == (b0 + 1) % n;
+        std::vector<std::pair<size_t, size_t>> pairs;
+        for (size_t k = 0; k < n; ++k)
+            pairs.push_back({va[forward_a ? (a0 + k) % n : (a0 + n - k) % n],
+                             vb[forward_b ? (b0 + k) % n : (b0 + n - k) % n]});
+        if (face_map[fa] != none || face_taken[fb] != none) {
+            // Seen before: it must be the same match.
+            if (face_map[fa] != fb || face_taken[fb] != fa)
+                return false;
+            for (const auto &p : pairs)
+                if (map[p.first] != p.second)
+                    return false;
+            return true;
+        }
+        for (const auto &p : pairs) {
+            if (map[p.first] == none && inverse[p.second] == none)
+                continue;
+            if (map[p.first] != p.second || inverse[p.second] != p.first)
+                return false;
+        }
+        for (const auto &p : pairs) {
+            map[p.first] = p.second;
+            inverse[p.second] = p.first;
+        }
+        face_map[fa] = fb;
+        face_taken[fb] = fa;
+        queue.push(fa);
+        return true;
+    };
+
+    bool seeded = false;
+    for (size_t ca = 0; ca < nv && !seeded; ++ca) {
+        if (tpl.vertices[ca].kind != VKind::Corner)
+            continue;
+        size_t cb = none;
+        for (size_t v = 0; v < nv; ++v)
+            if (source.vertices[v].kind == VKind::Corner &&
+                (source.vertices[v].uv - tpl.vertices[ca].uv).norm() <= 1e-9 * extent) {
+                if (cb != none)
+                    return fail("two corner vertices coincide");
+                cb = v;
+            }
+        size_t fa = 0, ka = 0, fb = 0, kb = 0;
+        if (cb == none || !faceOf(tpl, ca, fa, ka) || !faceOf(source, cb, fb, kb))
+            continue;
+        const auto &va = tpl.faces[fa].verts;
+        const auto it = ia.edge.find(key(va[ka], va[(ka + 1) % va.size()]));
+        if (it == ia.edge.end() || tpl.edges[it->second].kind != EKind::Boundary)
+            continue;
+        const int side = tpl.edges[it->second].boundary_side;
+        const size_t na = boundaryNeighbour(tpl, ia, fa, ka, side);
+        const size_t nb = boundaryNeighbour(source, ib, fb, kb, side);
+        if (na == none || nb == none)
+            continue;
+        if (!assign(fa, ka, na, fb, kb, nb))
+            return fail("the templates differ at a corner");
+        seeded = true;
+    }
+    if (!seeded)
+        return fail("the templates have no corner vertex in common");
+
+    // From face to face across the shared edges.
+    while (!queue.empty()) {
+        const size_t fa = queue.front();
+        queue.pop();
+        const auto &va = tpl.faces[fa].verts;
+        for (size_t k = 0; k < va.size(); ++k) {
+            const size_t u = va[k], v = va[(k + 1) % va.size()];
+            const auto &at_a = ia.faces.at(key(u, v));
+            const auto found = ib.faces.find(key(map[u], map[v]));
+            if (found == ib.faces.end() || found->second.size() != at_a.size())
+                return fail("the templates differ in structure");
+            if (at_a.size() < 2)
+                continue;
+            const size_t ga = at_a[0] == fa ? at_a[1] : at_a[0];
+            const size_t fb = face_map[fa];
+            const size_t gb = found->second[0] == fb ? found->second[1] : found->second[0];
+            // Where the edge is in the two neighbouring faces.
+            const auto locate = [&](const std::vector<size_t> &vs, size_t p, size_t q,
+                                    size_t &ip, size_t &iq) {
+                const size_t n = vs.size();
+                for (size_t m = 0; m < n; ++m) {
+                    if (vs[m] != p)
+                        continue;
+                    if (vs[(m + 1) % n] == q) {
+                        ip = m;
+                        iq = (m + 1) % n;
+                        return true;
+                    }
+                    if (vs[(m + n - 1) % n] == q) {
+                        ip = m;
+                        iq = (m + n - 1) % n;
+                        return true;
+                    }
+                }
+                return false;
+            };
+            size_t a0 = 0, a1 = 0, b0 = 0, b1 = 0;
+            if (!locate(tpl.faces[ga].verts, u, v, a0, a1) ||
+                !locate(source.faces[gb].verts, map[u], map[v], b0, b1) ||
+                !assign(ga, a0, a1, gb, b0, b1))
+                return fail("the templates differ in structure");
+        }
+    }
+    for (size_t v = 0; v < nv; ++v)
+        if (map[v] == none)
+            return fail("the templates differ in structure (a vertex has no counterpart)");
+    for (size_t f = 0; f < nf; ++f)
+        if (face_map[f] == none)
+            return fail("the templates differ in structure (a face has no counterpart)");
+    // Every edge has its counterpart, of the same kind and side.
+    std::vector<size_t> edge_map(tpl.edges.size(), none);
+    for (size_t e = 0; e < tpl.edges.size(); ++e) {
+        const auto &edge = tpl.edges[e];
+        const auto it = ib.edge.find(key(map[edge.a], map[edge.b]));
+        if (it == ib.edge.end())
+            return fail("the templates differ in structure (an edge has no counterpart)");
+        const auto &other = source.edges[it->second];
+        if (other.kind != edge.kind || other.boundary_side != edge.boundary_side)
+            return fail("the templates differ in the kinds of their edges");
+        edge_map[e] = it->second;
+    }
+
+    for (size_t v = 0; v < nv; ++v) {
+        tpl.vertices[v].uv = source.vertices[map[v]].uv;
+        tpl.vertices[v].world = source.vertices[map[v]].world;
+    }
+    for (size_t e = 0; e < tpl.edges.size(); ++e) {
+        auto &edge = tpl.edges[e];
+        const auto &other = source.edges[edge_map[e]];
+        edge.polyline = other.polyline;
+        edge.world = other.world;
+        if (other.a != map[edge.a]) {
+            std::reverse(edge.polyline.begin(), edge.polyline.end());
+            std::reverse(edge.world.begin(), edge.world.end());
+        }
+    }
+    return true;
 }
 
 } // namespace libcdgbs

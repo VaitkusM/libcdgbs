@@ -1705,7 +1705,9 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
     // them by straight edges, which fall into the hole next to its (from
     // the domain, convex) boundary.
     const bool lattice = options.refinement == MedialTemplateOptions::Refinement::Lattice;
-    if (st.holes > 0 && std::clamp(options.depth, 2, 10) > 2 && !lattice)
+    const bool dual_on_lattice =
+        options.refinement == MedialTemplateOptions::Refinement::DualOnLattice;
+    if (st.holes > 0 && std::clamp(options.depth, 2, 10) > 2 && !lattice && !dual_on_lattice)
         return fail("depths above 2 by dual refinement are not available for domains with "
                     "holes (use the lattice refinement)");
     const MeshTopo topo(domain.tris);
@@ -2017,8 +2019,30 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
                 return fail("a refined template edge leaves the domain");
         }
     } else {
+        MedialTemplate depth2;
+        if (dual_on_lattice && target_depth > 2)
+            depth2 = result;
         for (int depth = 2; depth < target_depth; ++depth)
             result = elevateTemplate(result);
+        if (dual_on_lattice && target_depth > 2) {
+            // The positions and edge paths of the lattice, where it exists.
+            std::string why;
+            auto refined = refineTemplateLattice(depth2, target_depth,
+                                                 MedialTemplateOptions::Type::Bezier, &why);
+            if (refined && leavesDomain(*refined)) {
+                why = "a refined template edge leaves the domain";
+                refined.reset();
+            }
+            if (!refined || !adoptTemplateGeometry(result, *refined, &why)) {
+                if (st.holes > 0)
+                    return fail("the lattice positions are not available (" + why +
+                                "), and those of the dual refinement cannot be used on a "
+                                "domain with holes");
+                if (options.log)
+                    options.log("template: the lattice positions are not available (" + why +
+                                "); keeping those of the dual refinement");
+            }
+        }
     }
 
     for (auto &vert : result.vertices)

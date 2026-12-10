@@ -291,7 +291,15 @@ struct MedialTemplateOptions {
     ///    length and Coons interpolation (refineTemplateLattice). The same
     ///    structure as Dual for the Bezier type; follows curved boundaries
     ///    and holes.
-    enum class Refinement { Dual, Lattice };
+    ///  - DualOnLattice: the template of Dual — its vertices, edges and
+    ///    faces in the same order, with the same kinds and regions — with
+    ///    the vertex positions and edge paths of the Bezier-type Lattice
+    ///    (adoptTemplateGeometry). For users of Dual who keep references
+    ///    to template vertices by index. Where the lattice cannot be used
+    ///    (it cannot be built, or one of its edges leaves the domain) the
+    ///    positions of Dual stay, which is reported through `log`; on a
+    ///    domain with holes that is an error instead.
+    enum class Refinement { Dual, Lattice, DualOnLattice };
     Refinement refinement = Refinement::Dual;
     /// The template type (Lattice only; the types differ at odd depths).
     ///  - Bezier: the structure of the dual refinement.
@@ -405,6 +413,20 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
 std::optional<MedialTemplate> refineTemplateLattice(const MedialTemplate &depth2, int depth,
                                                     MedialTemplateOptions::Type type,
                                                     std::string *error);
+
+/// Gives @p tpl the geometry of @p source, a template of the same structure
+/// with another numbering: the vertex positions (uv and world) and the edge
+/// polylines, reversed where the edge runs the other way. Numbering, kinds
+/// and regions of @p tpl stay. Meant for the dual refinement and the
+/// Bezier-type lattice of the same depth-2 template.
+/// The correspondence is found from a corner vertex, which has the same
+/// position in both, and the side of the boundary edge leaving it, by
+/// walking from face to face across the shared edges; it does not rely on
+/// the orientation of the face loops. Returns false with a reason, and
+/// leaves @p tpl as it was, if there is no corner vertex or the structures
+/// (faces, edges, the kinds and sides of the edges) do not correspond.
+bool adoptTemplateGeometry(MedialTemplate &tpl, const MedialTemplate &source,
+                           std::string *error);
 
 /// One dual refinement step (depth + 1). Exposed for tests. Purely
 /// combinatorial with straight new edges: on a template of a domain with

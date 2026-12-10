@@ -2742,6 +2742,288 @@ void testHybrid() {
     check(!early.gbs_exterior_part(none) && none.points.empty(), "hybrid: no blend functions yet");
 }
 
+// The dual refinement with the positions of the lattice
+// (Refinement::DualOnLattice, adoptTemplateGeometry).
+void testDualOnLattice() {
+    using Refinement = MedialTemplateOptions::Refinement;
+    const auto sortedPositions = [](const MedialTemplate& t) {
+        std::vector<std::array<double, 2>> out;
+        for (const auto& v : t.vertices) {
+            out.push_back({v.uv[0], v.uv[1]});
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    const auto sameStructure = [](const MedialTemplate& a, const MedialTemplate& b) {
+        bool same = a.vertices.size() == b.vertices.size() && a.edges.size() == b.edges.size() &&
+                    a.faces.size() == b.faces.size() && a.depth == b.depth;
+        for (size_t v = 0; same && v < a.vertices.size(); ++v) {
+            same = a.vertices[v].kind == b.vertices[v].kind;
+        }
+        for (size_t e = 0; same && e < a.edges.size(); ++e) {
+            same = a.edges[e].a == b.edges[e].a && a.edges[e].b == b.edges[e].b &&
+                   a.edges[e].kind == b.edges[e].kind &&
+                   a.edges[e].boundary_side == b.edges[e].boundary_side &&
+                   a.edges[e].skeleton_sides == b.edges[e].skeleton_sides &&
+                   a.edges[e].skeleton_index == b.edges[e].skeleton_index;
+        }
+        for (size_t f = 0; same && f < a.faces.size(); ++f) {
+            same = a.faces[f].verts == b.faces[f].verts && a.faces[f].region == b.faces[f].region;
+        }
+        return same;
+    };
+    const auto largestMove = [](const MedialTemplate& a, const MedialTemplate& b) {
+        double worst = 0.0;
+        for (size_t v = 0; v < a.vertices.size() && v < b.vertices.size(); ++v) {
+            worst = std::max(worst, (a.vertices[v].uv - b.vertices[v].uv).norm());
+        }
+        return worst;
+    };
+
+    struct Case {
+        std::string name;
+        std::vector<std::array<double, 2>> pts;
+    };
+    const std::vector<Case> cases = {
+        {"triangle", regularPolygon(3, 8.0)},
+        {"pentagon", regularPolygon(5, 8.0)},
+        {"hexagon", regularPolygon(6, 8.0)},
+        {"oblong", {{0, 0}, {30, 0}, {30, 8}, {0, 8}}},
+        {"trapezoid", {{0, 0}, {24, 0}, {17, 9}, {4, 9}}},
+    };
+    for (const Case& c : cases) {
+        TemplateDomain domain;
+        check(polygonDomain(c.pts, 0.6, domain), "dual on lattice, " + c.name + ": domain");
+        for (int depth = 3; depth <= 7; ++depth) {
+            const std::string label =
+                "dual on lattice, " + c.name + ", depth " + std::to_string(depth);
+            MedialTemplateOptions options;
+            options.depth = depth;
+            std::string error, logged;
+            options.log = [&](const std::string& message) { logged += message; };
+            const auto dual = libcdgbs::buildMedialTemplate(domain, options, &error);
+            options.refinement = Refinement::Lattice;
+            const auto lattice = libcdgbs::buildMedialTemplate(domain, options, &error);
+            options.refinement = Refinement::DualOnLattice;
+            const auto both = libcdgbs::buildMedialTemplate(domain, options, &error);
+            check(dual && lattice && both, label + ": built: " + error);
+            if (!dual || !lattice || !both) {
+                continue;
+            }
+            check(logged.empty(), label + ": no fallback: " + logged);
+            check(sameStructure(*dual, *both), label + ": numbering and labels of the dual");
+            check(sortedPositions(*both) == sortedPositions(*lattice),
+                  label + ": positions of the lattice");
+            check(largestMove(*dual, *both) > 1e-3, label + ": not the positions of the dual");
+            // The edge paths are those of the lattice, from a to b, lifted.
+            double gap = 0.0, lattice_gap = 0.0;
+            bool lifted = true;
+            for (const auto& e : both->edges) {
+                lifted = lifted && e.polyline.size() >= 2 && e.world.size() == e.polyline.size();
+                if (e.polyline.size() >= 2) {
+                    gap = std::max({gap, (e.polyline.front() - both->vertices[e.a].uv).norm(),
+                                    (e.polyline.back() - both->vertices[e.b].uv).norm()});
+                }
+            }
+            for (const auto& e : lattice->edges) {
+                lattice_gap =
+                    std::max({lattice_gap, (e.polyline.front() - lattice->vertices[e.a].uv).norm(),
+                              (e.polyline.back() - lattice->vertices[e.b].uv).norm()});
+            }
+            check(lifted, label + ": edge paths lifted");
+            checkBelow(gap, std::max(lattice_gap, 1e-12), label + ": edge paths run from a to b");
+        }
+    }
+
+    // A renumbered copy of a template gets its geometry back: vertices
+    // permuted, faces and edges reordered, face loops rotated and reversed,
+    // edges turned around.
+    {
+        TemplateDomain domain;
+        check(polygonDomain(regularPolygon(5, 8.0), 0.6, domain), "adopt: domain");
+        MedialTemplateOptions options;
+        options.depth = 5;
+        options.refinement = Refinement::Lattice;
+        std::string error;
+        const auto source = libcdgbs::buildMedialTemplate(domain, options, &error);
+        check(bool(source), "adopt: template: " + error);
+        if (source) {
+            const size_t nv = source->vertices.size();
+            std::vector<size_t> perm(nv);
+            for (size_t v = 0; v < nv; ++v) {
+                perm[v] = (v * 7 + 3) % nv; // 7 and nv coprime below
+            }
+            check(nv % 7 != 0, "adopt: permutation");
+            MedialTemplate copy = *source;
+            for (size_t v = 0; v < nv; ++v) {
+                copy.vertices[perm[v]] = source->vertices[v];
+                if (source->vertices[v].kind != MedialTemplate::Vertex::Kind::Corner) {
+                    copy.vertices[perm[v]].uv = Geometry::Point2D(1e3, -1e3);
+                    copy.vertices[perm[v]].world = Geometry::Point3D(0, 0, 0);
+                }
+            }
+            for (size_t e = 0; e < copy.edges.size(); ++e) {
+                auto& edge = copy.edges[e];
+                edge.a = perm[source->edges[e].a];
+                edge.b = perm[source->edges[e].b];
+                if (e % 2 == 1) {
+                    std::swap(edge.a, edge.b);
+                }
+                edge.polyline.clear();
+                edge.world.clear();
+            }
+            std::reverse(copy.edges.begin(), copy.edges.end());
+            for (size_t f = 0; f < copy.faces.size(); ++f) {
+                auto& verts = copy.faces[f].verts;
+                for (size_t& v : verts) {
+                    v = perm[v];
+                }
+                std::rotate(verts.begin(), verts.begin() + long(f % verts.size()), verts.end());
+                if (f % 3 == 0) {
+                    std::reverse(verts.begin(), verts.end());
+                }
+            }
+            std::reverse(copy.faces.begin(), copy.faces.end());
+            const MedialTemplate before = copy;
+            check(libcdgbs::adoptTemplateGeometry(copy, *source, &error), "adopt: " + error);
+            double worst = 0.0, ends = 0.0;
+            for (size_t v = 0; v < nv; ++v) {
+                worst = std::max({worst,
+                                  (copy.vertices[perm[v]].uv - source->vertices[v].uv).norm(),
+                                  (copy.vertices[perm[v]].world - source->vertices[v].world).norm()});
+            }
+            for (size_t e = 0; e < copy.edges.size(); ++e) {
+                const auto& edge = copy.edges[e];
+                const auto& original = source->edges[copy.edges.size() - 1 - e];
+                const bool turned = edge.a != perm[original.a];
+                check(edge.polyline.size() == original.polyline.size() &&
+                          edge.world.size() == original.world.size() && !edge.polyline.empty(),
+                      "adopt: edge path sizes");
+                if (edge.polyline.size() == original.polyline.size() && !edge.polyline.empty()) {
+                    ends = std::max(
+                        {ends,
+                         (edge.polyline.front() -
+                          (turned ? original.polyline.back() : original.polyline.front()))
+                             .norm(),
+                         (edge.world.front() - (turned ? original.world.back() : original.world.front()))
+                             .norm()});
+                }
+            }
+            checkBelow(worst, 0.0, "adopt: vertex positions recovered");
+            checkBelow(ends, 0.0, "adopt: edge paths recovered, in the edge's direction");
+            // Numbering and labels of the copy stay.
+            bool kept = true;
+            for (size_t f = 0; f < copy.faces.size(); ++f) {
+                kept = kept && copy.faces[f].verts == before.faces[f].verts;
+            }
+            for (size_t e = 0; e < copy.edges.size(); ++e) {
+                kept = kept && copy.edges[e].a == before.edges[e].a &&
+                       copy.edges[e].b == before.edges[e].b;
+            }
+            check(kept, "adopt: numbering kept");
+
+            // What does not correspond is refused, and nothing is changed.
+            options.depth = 4;
+            const auto other = libcdgbs::buildMedialTemplate(domain, options, &error);
+            MedialTemplate untouched = before;
+            error.clear();
+            check(other && !libcdgbs::adoptTemplateGeometry(untouched, *other, &error) &&
+                      !error.empty(),
+                  "adopt: another depth refused");
+            MedialTemplate cornerless = before;
+            for (auto& v : cornerless.vertices) {
+                v.kind = MedialTemplate::Vertex::Kind::Elevated;
+            }
+            check(!libcdgbs::adoptTemplateGeometry(cornerless, *source, &error),
+                  "adopt: no corner refused");
+            // One edge of another kind.
+            MedialTemplate relabelled = before;
+            for (auto& e : relabelled.edges) {
+                if (e.kind == MedialTemplate::Edge::Kind::Elevated) {
+                    e.kind = MedialTemplate::Edge::Kind::Skeleton;
+                    break;
+                }
+            }
+            check(!libcdgbs::adoptTemplateGeometry(relabelled, *source, &error),
+                  "adopt: other edge kinds refused");
+            // Two vertices exchanged in one face: no longer the same structure.
+            MedialTemplate twisted = before;
+            std::swap(twisted.faces[2].verts[0], twisted.faces[2].verts[1]);
+            const MedialTemplate twisted_before = twisted;
+            check(!libcdgbs::adoptTemplateGeometry(twisted, *source, &error),
+                  "adopt: another structure refused");
+            bool same = true;
+            for (size_t v = 0; v < nv; ++v) {
+                same = same && (twisted.vertices[v].uv - twisted_before.vertices[v].uv).norm() == 0.0;
+            }
+            check(same, "adopt: nothing changed on refusal");
+        }
+    }
+
+    // Where the lattice cannot be used (an L at depth 6: the Coons patch at
+    // the reflex corner leaves the domain), the positions of the dual stay
+    // and the reason is reported.
+    {
+        TemplateDomain domain;
+        check(polygonDomain({{0, 0}, {20, 0}, {20, 8}, {8, 8}, {8, 20}, {0, 20}}, 0.6, domain),
+              "dual on lattice, L: domain");
+        MedialTemplateOptions options;
+        options.depth = 6;
+        std::string error, logged;
+        options.log = [&](const std::string& message) { logged += message; };
+        const auto dual = libcdgbs::buildMedialTemplate(domain, options, &error);
+        options.refinement = Refinement::Lattice;
+        const auto lattice = libcdgbs::buildMedialTemplate(domain, options, &error);
+        options.refinement = Refinement::DualOnLattice;
+        logged.clear();
+        const auto both = libcdgbs::buildMedialTemplate(domain, options, &error);
+        check(dual && both, "dual on lattice, L at depth 6: built");
+        if (dual && both) {
+            if (!lattice) {
+                check(!logged.empty(), "dual on lattice, L at depth 6: fallback reported");
+                check(sameStructure(*dual, *both), "dual on lattice, L at depth 6: structure");
+                checkBelow(largestMove(*dual, *both), 0.0,
+                           "dual on lattice, L at depth 6: the positions of the dual");
+            }
+            else {
+                check(false, "dual on lattice: the L at depth 6 was expected to have no lattice");
+            }
+        }
+        // At depth 4 the lattice of the L exists and is used.
+        options.depth = 4;
+        logged.clear();
+        const auto shallow = libcdgbs::buildMedialTemplate(domain, options, &error);
+        check(shallow && logged.empty(), "dual on lattice, L at depth 4: lattice used");
+    }
+
+    // On a domain with a hole the dual refinement alone is refused; with
+    // the positions of the lattice it has the lattice's vertices.
+    {
+        HoledDomain hd;
+        holedDomain(hd, {polygonLoop({{0, 0}, {10, 0}, {10, 10}, {0, 10}}),
+                         {circleRibbon(8, 5, 5, 2, true)}},
+                    {false, true});
+        check(hd.ok, "dual on lattice, hole: domain");
+        if (hd.ok) {
+            MedialTemplateOptions options;
+            options.depth = 4;
+            std::string error, logged;
+            options.log = [&](const std::string& message) { logged += message; };
+            check(!libcdgbs::buildMedialTemplate(hd.domain, options, &error),
+                  "dual on lattice, hole: the dual alone is refused");
+            options.refinement = Refinement::Lattice;
+            const auto lattice = libcdgbs::buildMedialTemplate(hd.domain, options, &error);
+            options.refinement = Refinement::DualOnLattice;
+            const auto both = libcdgbs::buildMedialTemplate(hd.domain, options, &error);
+            check(lattice && both && logged.empty(), "dual on lattice, hole: built: " + error);
+            if (lattice && both) {
+                check(sortedPositions(*both) == sortedPositions(*lattice),
+                      "dual on lattice, hole: positions of the lattice");
+            }
+        }
+    }
+}
+
 // The whole pipeline in one call (TemplatePatch.hpp) gives what the steps
 // give one by one.
 void testPatchCall() {
@@ -3139,6 +3421,7 @@ int main() {
     testControlPoints();
     testHybrid();
     testPatchCall();
+    testDualOnLattice();
 
     if (failures == 0) {
         std::cout << "medial_template_test: all checks passed" << std::endl;

@@ -203,6 +203,12 @@ ways (`MedialTemplateOptions::refinement`):
   of the template, so that a periodic hole has the same columns at every
   depth. Known limitation: at a reflex corner the Coons patch folds, and
   from about depth 5 the result is refused there.
+- `DualOnLattice`: the template of `Dual`, with its vertices, edges and
+  faces in the same order, at the vertex positions and edge paths of the
+  Bezier-type `Lattice` (`adoptTemplateGeometry`). For code that refers to
+  template vertices by their index in the dual refinement. Where the
+  lattice cannot be used, the positions of `Dual` stay and the reason goes
+  to `options.log` (on a domain with holes this is an error instead).
 
 ```cpp
 libcdgbs::TemplateDomain domain;
