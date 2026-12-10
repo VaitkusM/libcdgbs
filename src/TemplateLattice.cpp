@@ -10,7 +10,10 @@
 // to the domain by the bilinear Coons patch of its four edge curves, each
 // parametrized by arc length. Template edges are drawn inside the faces as
 // well (straight in the coordinates of a face, or along a depth-2 edge), so
-// they follow curved boundaries and cannot cross a hole.
+// they follow curved boundaries and cannot cross a hole. An edge from one
+// face into the next is the straight segment where that stays in the two
+// faces (see Base::path): the sides of the polygons around the medial-axis
+// vertices have no corner on the depth-2 edge they cross.
 //
 // With m = depth / 2 (rounded down), the vertices of a side lie on m + 1
 // rows, row r at the fraction 2 r / depth of the way from the boundary to
@@ -36,7 +39,13 @@
 //    paper's "further edges"); one between two side-edges has none, so a
 //    periodic side has exactly one column per side-edge at every depth. A
 //    cut ends on the medial axis in a new scaffold vertex in the middle of
-//    the medial-axis edge, shared with the cut of the quad opposite.
+//    the medial-axis edge, shared with the cut of the quad opposite. If the
+//    quad opposite has no cut, the cut ends in the medial-axis vertex of
+//    its side-edge: the last vertex on the side-edge is then a corner of
+//    the polygon around that vertex (the six-sided polygons of the paper's
+//    Fig. 5), and no triangle arises. The only triangles are those around
+//    a medial-axis vertex with three feet: of a three-sided region (both
+//    types), or with three side-edges (B-spline type).
 
 #include "libcdgbs/MedialTemplate.hpp"
 
@@ -291,9 +300,89 @@ struct Base {
         return out;
     }
 
-    /// A curve between two labels: within a face they share, else through
-    /// the depth-2 edge shared by two faces they lie on (each end goes
-    /// straight to that edge, in the coordinates of its face).
+    /// Where the straight segment from p to q crosses the depth-2 edge e, as
+    /// an arc fraction of the edge; false if it does not cross it. Of
+    /// several crossings the one nearest to the middle of the segment.
+    bool crossing(size_t e, const Point2D &p, const Point2D &q, double &t) const {
+        const auto &poly = tpl.edges[e].polyline;
+        const double total = polylineLength(poly);
+        const Point2D d = q - p;
+        if (!(total > 0) || !(d.norm() > 0))
+            return false;
+        const double eps = 1e-9;
+        double arc = 0, best = std::numeric_limits<double>::max();
+        bool found = false;
+        for (size_t k = 0; k + 1 < poly.size(); ++k) {
+            const Point2D s = poly[k + 1] - poly[k];
+            const double length = s.norm();
+            const double det = d[0] * s[1] - d[1] * s[0];
+            if (length > 0 && std::abs(det) > 1e-14 * d.norm() * length) {
+                const Point2D w = poly[k] - p;
+                const double u = (w[0] * s[1] - w[1] * s[0]) / det; // along p -> q
+                const double v = (w[0] * d[1] - w[1] * d[0]) / det; // along the piece
+                if (u >= -eps && u <= 1.0 + eps && v >= -eps && v <= 1.0 + eps &&
+                    std::abs(u - 0.5) < best) {
+                    best = std::abs(u - 0.5);
+                    t = std::min(1.0, std::max(0.0, (arc + std::min(1.0, std::max(0.0, v)) *
+                                                               length) / total));
+                    found = true;
+                }
+            }
+            arc += length;
+        }
+        return found;
+    }
+
+    /// The outline of a face: its four edge curves, in order.
+    std::vector<Point2D> outline(size_t f) const {
+        std::vector<Point2D> out;
+        for (size_t k = 0; k < 4; ++k)
+            appendPath(out, subEdge(face_edge[f][k], edgeFraction(f, k, 0.0),
+                                    edgeFraction(f, k, 1.0)));
+        return out;
+    }
+    /// Whether p lies in the closed polygon, up to the tolerance.
+    static bool inPolygon(const std::vector<Point2D> &polygon, const Point2D &p,
+                          double tolerance) {
+        bool in = false;
+        for (size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+            const Point2D &a = polygon[j], &b = polygon[i];
+            const Point2D d = b - a;
+            const double l2 = d[0] * d[0] + d[1] * d[1];
+            const double along = (p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1];
+            const double w = l2 > 0 ? std::min(1.0, std::max(0.0, along / l2)) : 0.0;
+            if ((p - (a + d * w)).norm() <= tolerance)
+                return true;
+            if ((a[1] > p[1]) != (b[1] > p[1]) &&
+                p[0] < a[0] + (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]))
+                in = !in;
+        }
+        return in;
+    }
+    /// Whether the straight segment from p to q stays in the two faces.
+    bool straightInside(size_t f, size_t g, const Point2D &p, const Point2D &q) const {
+        const std::vector<Point2D> of = outline(f), og = outline(g);
+        const double tolerance = 1e-9 * (1.0 + (q - p).norm());
+        const int samples = 32;
+        for (int i = 1; i < samples; ++i) {
+            const Point2D x = p + (q - p) * (double(i) / samples);
+            if (!inPolygon(of, x, tolerance) && !inPolygon(og, x, tolerance))
+                return false;
+        }
+        return true;
+    }
+
+    /// A curve between two labels. Within a face they share it is straight
+    /// in the coordinates of that face. Between two faces that share a
+    /// depth-2 edge it is the straight segment, as long as that crosses the
+    /// shared edge and stays in the two faces: an edge of the template has
+    /// no corner where it leaves a face (the sides of the polygon around a
+    /// medial-axis vertex all do). If the segment leaves the two faces
+    /// (next to a curved boundary or a hole), the curve is straight in the
+    /// coordinates of the face on either side of the crossing. Where there
+    /// is no crossing, and between two points of the domain boundary (whose
+    /// edge is the boundary itself), each end goes straight to the shared
+    /// edge and the curve follows that edge in between.
     std::vector<Point2D> path(const Label &a, const Label &b) const {
         std::vector<size_t> own_a, own_b;
         const auto &fa = faces(a, own_a);
@@ -310,6 +399,24 @@ struct Base {
                             continue;
                         if (!chart(a, f, xa, ya) || !chart(b, g, xb, yb))
                             continue;
+                        const size_t shared = face_edge[f][k];
+                        const auto onBoundary = [&](const Label &label) {
+                            return label.kind == Label::Kind::Edge &&
+                                   tpl.edges[label.id].kind == EKind::Boundary;
+                        };
+                        double tc = 0, xc = 0, yc = 0, xd = 0, yd = 0;
+                        if (!(onBoundary(a) && onBoundary(b)) &&
+                            crossing(shared, position(a), position(b), tc) &&
+                            chart(onEdge(shared, tc), f, xc, yc) &&
+                            chart(onEdge(shared, tc), g, xd, yd)) {
+                            if (straightInside(f, g, position(a), position(b)))
+                                return {position(a), position(b)};
+                            std::vector<Point2D> out;
+                            appendPath(out, chartSegment(f, xa, ya, xc, yc));
+                            appendPath(out, chartSegment(g, xd, yd, xb, yb));
+                            if (out.size() >= 2)
+                                return out;
+                        }
                         static const double cx[4] = {0, 1, 1, 0}, cy[4] = {0, 0, 1, 1};
                         // Feet of the two labels on the shared edge.
                         const double pxa = (k == 1 || k == 3) ? cx[k] : xa;
@@ -515,6 +622,63 @@ bool buildScaffold(const Base &base, size_t m, int depth, bool shifted, Scaffold
                 on_edge.push_back(onEdge(se, frac(r + 1)));
             addColumn(cut[f], cut[next], {baseVertex(b.edges[se].b)}, side, region,
                       atVertex(b.edges[se].a), on_edge);
+        }
+    }
+
+    // A cut that meets no cut of the quad opposite would end in a scaffold
+    // vertex with three edges, whose dual is a triangle. It ends in the
+    // medial-axis vertex of its side-edge instead: the last vertex on the
+    // side-edge is then a corner of the polygon around that medial-axis
+    // vertex, and the columns on the two sides of the axis are joined across
+    // it, as in Fig. 5 of the paper. A quad between two side-edges has no
+    // column to join: the two medial-axis vertices become one, with one
+    // polygon around both.
+    if (shifted) {
+        std::vector<size_t> merged;
+        const auto root = [&](size_t v) {
+            while (merged.size() < sc.cx.vertices.size())
+                merged.push_back(merged.size());
+            while (merged[v] != v)
+                v = merged[v];
+            return v;
+        };
+        std::vector<std::vector<size_t>> cuts_at(b.edges.size());
+        for (size_t f = 0; f < b.faces.size(); ++f)
+            if (!cut[f].empty())
+                cuts_at[base.face_edge[f][2]].push_back(f);
+        bool any = false;
+        for (size_t axis = 0; axis < b.edges.size(); ++axis) {
+            if (cuts_at[axis].size() != 1)
+                continue;
+            const size_t f = cuts_at[axis].front();
+            size_t target = kNone;
+            for (size_t k : {size_t(3), size_t(1)}) {
+                if (!sideEdge(base.face_edge[f][k]))
+                    continue;
+                const size_t top = baseVertex(b.edges[base.face_edge[f][k]].b);
+                const size_t end = root(top);
+                if (target == kNone)
+                    target = end;
+                else if (end != target)
+                    merged[end] = target;
+            }
+            if (target == kNone)
+                continue;
+            merged[root(axis_middle[axis])] = target;
+            any = true;
+        }
+        if (any) {
+            for (auto &face : sc.cx.faces) {
+                std::vector<size_t> loop;
+                for (size_t v : face.verts) {
+                    const size_t r = root(v);
+                    if (loop.empty() || loop.back() != r)
+                        loop.push_back(r);
+                }
+                while (loop.size() > 1 && loop.front() == loop.back())
+                    loop.pop_back();
+                face.verts = std::move(loop);
+            }
         }
     }
 

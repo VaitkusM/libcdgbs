@@ -1116,6 +1116,43 @@ void testLattice() {
             periodic[lp.first] = lp.periodic ? 1 : 0;
         }
 
+        // Medial-axis vertices with three feet, all of them side-edges (a
+        // foot edge between two side quads): around such a vertex the
+        // B-spline type has a triangle of the last vertices on the three
+        // side-edges, where the Bezier type has a hexagon.
+        size_t three_side_edges = 0;
+        {
+            using EdgeKind = MedialTemplate::Edge::Kind;
+            std::map<std::pair<size_t, size_t>, int> side_quads, quads;
+            for (const auto& face : base->faces) {
+                for (size_t k = 0; k < face.verts.size(); ++k) {
+                    const size_t p = face.verts[k], q = face.verts[(k + 1) % face.verts.size()];
+                    const std::pair<size_t, size_t> key{std::min(p, q), std::max(p, q)};
+                    ++quads[key];
+                    side_quads[key] += face.region.size() == 2 ? 0 : 1;
+                }
+            }
+            std::vector<int> feet(base->vertices.size(), 0), side_feet(base->vertices.size(), 0);
+            for (const auto& edge : base->edges) {
+                if (edge.kind != EdgeKind::Foot) {
+                    continue;
+                }
+                const std::pair<size_t, size_t> key{std::min(edge.a, edge.b),
+                                                    std::max(edge.a, edge.b)};
+                const bool side_edge = quads[key] == 2 && side_quads[key] == 2;
+                for (size_t v : {edge.a, edge.b}) {
+                    ++feet[v];
+                    side_feet[v] += side_edge ? 1 : 0;
+                }
+            }
+            for (size_t v = 0; v < base->vertices.size(); ++v) {
+                if (base->vertices[v].kind == MedialTemplate::Vertex::Kind::Skeleton &&
+                    feet[v] == 3 && side_feet[v] == 3) {
+                    ++three_side_edges;
+                }
+            }
+        }
+
         for (int depth = 3; depth <= c.max_depth; ++depth) {
             const std::string label = "lattice, " + c.name + " depth " + std::to_string(depth);
             const bool odd = depth % 2 == 1;
@@ -1138,6 +1175,46 @@ void testLattice() {
                 checkInside(*tpl, c.domain, which);
                 checkOrientation(*tpl, which);
             }
+
+            // No triangle but the polygon around the medial-axis vertex of
+            // a three-sided region, which both types have: the last vertex
+            // on a side-edge is a corner of the polygon around its
+            // medial-axis vertex (Fig. 5 of the paper). And no edge has a
+            // corner where it passes from one MAT-quad into the next.
+            const auto triangles = [](const MedialTemplate& t) {
+                size_t n = 0;
+                for (const auto& face : t.faces) {
+                    n += face.verts.size() == 3 ? 1 : 0;
+                }
+                return n;
+            };
+            const auto sharpestBend = [](const MedialTemplate& t) {
+                const double pi = 3.14159265358979323846;
+                double worst = 0.0;
+                for (const auto& edge : t.edges) {
+                    if (edge.kind == MedialTemplate::Edge::Kind::Boundary) {
+                        continue;
+                    }
+                    const auto& pl = edge.polyline;
+                    for (size_t k = 1; k + 1 < pl.size(); ++k) {
+                        const Geometry::Vector2D u = pl[k] - pl[k - 1], w = pl[k + 1] - pl[k];
+                        if (u.norm() < 1e-9 || w.norm() < 1e-9) {
+                            continue;
+                        }
+                        worst = std::max(worst, std::abs(std::atan2(u[0] * w[1] - u[1] * w[0],
+                                                                    u[0] * w[0] + u[1] * w[1])) *
+                                                    180.0 / pi);
+                    }
+                }
+                return worst;
+            };
+            check(triangles(*bspline) == triangles(*bezier) + (odd ? three_side_edges : 0),
+                  label + ": the side-edge columns of the B-spline type make no triangles (" +
+                      std::to_string(triangles(*bspline)) + " against " +
+                      std::to_string(triangles(*bezier)) + " and " +
+                      std::to_string(three_side_edges) + ")");
+            checkBelow(std::max(sharpestBend(*bezier), sharpestBend(*bspline)), 20.0,
+                       label + ": no corner inside an edge (degrees)");
 
             // The Bezier type has the structure of the dual refinement
             // (which is available without holes).
