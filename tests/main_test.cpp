@@ -59,8 +59,13 @@ void printUsage(const char* prog) {
         << "                          _template_net.obj and _template_surf.obj\n"
         << "  --hybrid | --nohybrid   the Hybrid GBS patch (the ribbons interpolated)\n"
         << "                          instead of the template patch; sets the\n"
-        << "                          cross-degree to the depth and --basemu\n"
+        << "                          cross-degree to the depth, and --basemu\n"
+        << "                          unless --cornermu is given\n"
         << "                          [nohybrid]\n"
+        << "  --interior-mu | --no-interior-mu\n"
+        << "                          whether the interior rows of the template's\n"
+        << "                          blending functions carry the weights mu\n"
+        << "                          [interior-mu]\n"
         << "  --subdivision           the Catmull-Clark subdivision of the template's\n"
         << "                          control net instead (depth 5 or more)\n"
         << "  --template-type <t>     auto, bezier or bspline [auto]\n"
@@ -138,6 +143,7 @@ int main(int argc, char* argv[]) {
     double uniform_drawback = 0.0; // used if params.drawback is empty
     libcdgbs::TemplatePatchOptions template_options; // used with --template
     bool use_template = false;
+    bool mu_given = false; // --basemu or --cornermu on the command line
 
     struct Flag {
         const char* on;
@@ -179,6 +185,9 @@ int main(int argc, char* argv[]) {
         for (const Flag& f : flags) {
             if (arg == f.on || arg == f.off) {
                 *f.target = (arg == f.on);
+                if (f.target == &params.base_refined_mu) {
+                    mu_given = true;
+                }
                 matched = true;
             }
         }
@@ -210,6 +219,10 @@ int main(int argc, char* argv[]) {
             template_options.depth = int(depth);
             use_template = true;
             ++i;
+            continue;
+        }
+        if (arg == "--interior-mu" || arg == "--no-interior-mu") {
+            template_options.interior_mu = arg == "--interior-mu";
             continue;
         }
         if (arg == "--subdivision") {
@@ -317,9 +330,15 @@ int main(int argc, char* argv[]) {
         // The Hybrid GBS patch keeps the GBS exterior at the depth as
         // cross-degree, with weights that add up like the template's.
         params.cross_degree = size_t(template_options.depth);
-        if (!params.displacement) {
+        if (!params.displacement && !mu_given) {
             params.base_refined_mu = true;
         }
+    }
+    if (use_template && mu_given) {
+        // The template's own blending functions follow the weights asked for.
+        template_options.mu = params.base_refined_mu
+                                  ? libcdgbs::TemplateBlendOptions::Mu::BaseRefined
+                                  : libcdgbs::TemplateBlendOptions::Mu::Corner;
     }
     if (use_template) {
         std::cout << "  template       depth " << template_options.depth

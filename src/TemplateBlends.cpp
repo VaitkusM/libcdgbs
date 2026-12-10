@@ -325,6 +325,15 @@ templateBlendFunctions(const MedialTemplate &tpl, const TemplateLayers &layers,
     out.exterior_sum.assign(np, 0.0);
     out.interior_sum.assign(np, 0.0);
 
+    // The rule of the weights mu: alpha_share (filled per side below) for
+    // the weights refined from the cubic base, empty for the corner rule.
+    const bool base_refined =
+        options.mu == TemplateBlendOptions::Mu::BaseRefined ||
+        (options.mu == TemplateBlendOptions::Mu::Default && bspline);
+    out.mu = base_refined ? TemplateBlendOptions::Mu::BaseRefined
+                          : TemplateBlendOptions::Mu::Corner;
+    out.interior_mu = options.interior_mu;
+
     // Per side: the basis along s, the split of the corner weights between
     // the columns, and the h of every vertex (for the reparameterization).
     std::vector<std::vector<double>> alpha_share(n);
@@ -380,9 +389,28 @@ templateBlendFunctions(const MedialTemplate &tpl, const TemplateLayers &layers,
             // blossom at the three interior knots of the basis function
             // (the control points [1, 1, 0, 0] after knot insertion).
             const auto &u = out.knots[i];
-            for (size_t j = 0; j < cols; ++j) {
+            for (size_t j = 0; base_refined && j < cols; ++j) {
                 const double a = u[j + 1], b = u[j + 2], c = u[j + 3];
                 alpha_share[i].push_back(1.0 - (a * b + a * c + b * c) + 2.0 * a * b * c);
+            }
+        }
+        if (!periodic[i] && !bspline && base_refined && cols >= 4) {
+            // Bezier type: the same cubic, [1, 1, 0, 0], degree-elevated to
+            // the degree of the side: sum_i C(3, i) C(d - 3, j - i) c_i
+            // / C(d, j).
+            const size_t d = cols - 1;
+            const auto binomial = [](size_t n, size_t k) {
+                double value = 1.0;
+                for (size_t q = 0; q < k; ++q)
+                    value *= double(n - q) / double(q + 1);
+                return value;
+            };
+            for (size_t j = 0; j < cols; ++j) {
+                double share = 0.0;
+                for (size_t q = 0; q <= 1 && q <= j; ++q) // c_0 = c_1 = 1
+                    if (j - q <= d - 3)
+                        share += binomial(3, q) * binomial(d - 3, j - q);
+                alpha_share[i].push_back(share / binomial(d, j));
             }
         }
         out.exterior[i].assign(2, std::vector<std::vector<double>>(
@@ -433,8 +461,8 @@ templateBlendFunctions(const MedialTemplate &tpl, const TemplateLayers &layers,
                     if (!wanted || basis[j] == 0.0)
                         continue;
                     double mu = 1.0;
-                    if (!periodic[i]) {
-                        if (bspline)
+                    if (!periodic[i] && (exterior || options.interior_mu)) {
+                        if (j < alpha_share[i].size())
                             mu = alpha_share[i][j] * alpha + (1.0 - alpha_share[i][j]) * beta;
                         else if (j < 2)
                             mu = alpha;

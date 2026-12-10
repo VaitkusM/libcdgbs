@@ -86,6 +86,8 @@ bool evaluateTemplatePatchMesh(SurfGBS &surf, const TemplatePatchOptions &option
     out.layers = std::move(*layers);
     TemplateBlendOptions blend_options;
     blend_options.type = out.type;
+    blend_options.mu = options.mu;
+    blend_options.interior_mu = options.interior_mu;
     auto blends = templateBlendFunctions(out.tpl, out.layers, out.domain, blend_options, &why);
     if (!blends)
         return fail("blending functions: " + why);

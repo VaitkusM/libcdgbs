@@ -3339,6 +3339,144 @@ void testPatchCall() {
     }
 }
 
+// The rule of the weights mu of the template's blending functions, and mu
+// on the interior rows (TemplateBlendOptions::mu, interior_mu).
+void testBlendWeights() {
+    using Mu = libcdgbs::TemplateBlendOptions::Mu;
+    SurfGBS surf;
+    check(prepare(surf, {polygonLoop(regularPolygon(5, 8.0))}, 0.5), "blend weights: prepare");
+    for (int bspline = 0; bspline < 2; ++bspline) {
+        for (int depth = 5; depth <= 6; ++depth) {
+            const std::string label = std::string("blend weights, ") +
+                                      (bspline ? "B-spline" : "Bezier") + " depth " +
+                                      std::to_string(depth);
+            Pipeline pl;
+            buildPipeline(pl, surf, depth, bspline == 1, label);
+            if (!pl.ok) {
+                continue;
+            }
+            const size_t np = pl.domain.points.size(), n = pl.layers.rows.size();
+            const auto build = [&](Mu mu, bool interior_mu) {
+                libcdgbs::TemplateBlendOptions options;
+                options.type = latticeOptions(depth, bspline == 1).type;
+                options.mu = mu;
+                options.interior_mu = interior_mu;
+                std::string error;
+                auto blends =
+                    libcdgbs::templateBlendFunctions(pl.tpl, pl.layers, pl.domain, options, &error);
+                check(bool(blends), label + ": " + error);
+                return blends ? *blends : libcdgbs::TemplateBlendFunctions();
+            };
+            const auto fallback = build(Mu::Default, true);
+            const auto corner = build(Mu::Corner, true);
+            const auto refined = build(Mu::BaseRefined, true);
+            const auto bare = build(Mu::BaseRefined, false);
+            if (fallback.exterior.size() != n || corner.exterior.size() != n ||
+                refined.exterior.size() != n || bare.exterior.size() != n) {
+                continue;
+            }
+            // The default: the corner rule for the Bezier type, the
+            // base-refined one for the B-spline type.
+            const auto& natural = bspline ? refined : corner;
+            check(fallback.mu == (bspline ? Mu::BaseRefined : Mu::Corner) &&
+                      corner.mu == Mu::Corner && refined.mu == Mu::BaseRefined &&
+                      !bare.interior_mu && refined.interior_mu,
+                  label + ": the rule as resolved");
+            double same = 0.0;
+            for (size_t p = 0; p < np; ++p) {
+                same = std::max(same, std::abs(fallback.exterior_sum[p] - natural.exterior_sum[p]) +
+                                          std::abs(fallback.interior_sum[p] - natural.interior_sum[p]));
+            }
+            checkBelow(same, 0.0, label + ": the default is the type's own rule");
+
+            // Base-refined: the columns of a row add up to what the four of
+            // the cubic Bezier base would, (alpha (B0 + B1) + beta (B2 + B3))
+            // (s) B^D_k(h). Corner: more inside the side.
+            double base_error = 0.0, excess = 0.0;
+            const double eps = 1e-10;
+            for (size_t p = 0; p < np; ++p) {
+                for (size_t i = 0; i < n; ++i) {
+                    const auto clamp = [](double x) { return std::min(1.0, std::max(0.0, x)); };
+                    const double s = clamp(pl.domain.s[i][p]), h = clamp(pl.domain.h[i][p]);
+                    const double hm = clamp(pl.domain.h[(i + n - 1) % n][p]);
+                    const double hp = clamp(pl.domain.h[(i + 1) % n][p]);
+                    const double alpha = (hm < eps && h < eps) ? 0.5 : hm * hm / (hm * hm + h * h);
+                    const double beta = (hp < eps && h < eps) ? 0.5 : hp * hp / (hp * hp + h * h);
+                    const double first = (1 - s) * (1 - s) * (1 - s) + 3 * s * (1 - s) * (1 - s);
+                    for (size_t k = 0; k < 2; ++k) {
+                        double sum_refined = 0.0, sum_corner = 0.0;
+                        for (size_t j = 0; j < refined.exterior[i][k].size(); ++j) {
+                            sum_refined += refined.exterior[i][k][j][p];
+                            sum_corner += corner.exterior[i][k][j][p];
+                        }
+                        // B^D_k(h), k = 0 or 1.
+                        const double across = k == 0 ? std::pow(1 - h, depth)
+                                                     : depth * h * std::pow(1 - h, depth - 1);
+                        const double expected = (alpha * first + beta * (1.0 - first)) * across;
+                        base_error = std::max(base_error, std::abs(sum_refined - expected));
+                        excess = std::max(excess, sum_corner - expected);
+                    }
+                }
+            }
+            checkBelow(base_error, 1e-12, label + ": base-refined columns add up to the base's");
+            check(excess > 0.05, label + ": the corner rule gives more inside a side");
+            double refined_max = 0.0, corner_max = 0.0;
+            for (size_t p = 0; p < np; ++p) {
+                refined_max = std::max(refined_max, refined.exterior_sum[p]);
+                corner_max = std::max(corner_max, corner.exterior_sum[p]);
+            }
+            checkBelow(refined_max, 1.0 + 1e-9, label + ": base-refined exterior sum within 1");
+            // (In total the corner rule stays close to 1 here, 1.01 at
+            // most: rows 0 and 1 of a template of this depth decay fast
+            // in h. The excess is within the rows, as checked above.)
+            check(corner_max >= refined_max, label + ": corner exterior sum not below the base-refined one");
+
+            // mu on the interior rows: without it the exterior functions
+            // are the same, the interior ones not, and they still vanish on
+            // the boundary of the domain.
+            double exterior_change = 0.0, interior_change = 0.0, on_boundary = 0.0;
+            for (size_t p = 0; p < np; ++p) {
+                exterior_change = std::max(exterior_change,
+                                           std::abs(bare.exterior_sum[p] - refined.exterior_sum[p]));
+                interior_change = std::max(interior_change,
+                                           std::abs(bare.interior_sum[p] - refined.interior_sum[p]));
+                bool boundary = false;
+                for (size_t i = 0; i < n; ++i) {
+                    boundary = boundary || pl.domain.h[i][p] < 1e-9;
+                }
+                if (boundary) {
+                    on_boundary = std::max(on_boundary, std::abs(bare.interior_sum[p]));
+                }
+            }
+            checkBelow(exterior_change, 0.0, label + ": interior mu leaves the exterior alone");
+            check(interior_change > 1e-3, label + ": interior mu changes the interior functions");
+            checkBelow(on_boundary, 1e-12, label + ": interior functions vanish on the boundary");
+        }
+    }
+    // Through the one-call pipeline.
+    {
+        check(surf.compute_blend_functions(), "blend weights, patch call: blends");
+        libcdgbs::TemplatePatchOptions options;
+        options.depth = 5;
+        options.type = libcdgbs::TemplatePatchOptions::Type::BSpline;
+        libcdgbs::Mesh mesh_default, mesh_corner, mesh_bare;
+        libcdgbs::TemplatePatch patch_default, patch_corner, patch_bare;
+        std::string error;
+        bool ok = libcdgbs::evaluateTemplatePatchMesh(surf, options, mesh_default, &patch_default, &error);
+        options.mu = Mu::Corner;
+        ok = ok && libcdgbs::evaluateTemplatePatchMesh(surf, options, mesh_corner, &patch_corner, &error);
+        options.mu = Mu::Default;
+        options.interior_mu = false;
+        ok = ok && libcdgbs::evaluateTemplatePatchMesh(surf, options, mesh_bare, &patch_bare, &error);
+        check(ok, "blend weights, patch call: " + error);
+        if (ok) {
+            check(patch_default.blends.mu == Mu::BaseRefined && patch_corner.blends.mu == Mu::Corner &&
+                      !patch_bare.blends.interior_mu,
+                  "blend weights, patch call: options reach the blending functions");
+        }
+    }
+}
+
 // Catmull-Clark subdivision of the control net (TemplateSubdivision.cpp).
 void testSubdivision() {
     using Geometry::Point3D;
@@ -4008,6 +4146,7 @@ int main() {
     testPatchCall();
     testDualOrientation();
     testDualOnLattice();
+    testBlendWeights();
     testSubdivision();
 
     if (failures == 0) {

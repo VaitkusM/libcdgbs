@@ -357,7 +357,19 @@ along the cross derivative of the ribbon, so the surface approximates the
 ribbons in position and tangent plane. `fitSubdivisionNet` and
 `subdivideTemplateNet` (`src/TemplateSubdivision.cpp`) are the two steps.
 
-`--hybrid` sets the cross-degree to the depth and turns `--basemu` on;
+The weights µ of the template's own blending functions follow
+`TemplateBlendOptions::mu`: `Corner` (α on the first two columns of a side,
+β on the last two, 1 between), `BaseRefined` (the weights [α, α, β, β] of
+the side's cubic Bézier base refined to its columns, by knot insertion for
+the B-spline type and by degree elevation for the Bézier type), or
+`Default`, the rule of the papers (corner for the Bézier type,
+base-refined for the B-spline type). `interior_mu` (default on) says
+whether the interior rows carry µ as well. In the driver `--cornermu` and
+`--basemu` select the rule for the template too, and `--no-interior-mu`
+turns the interior weights off.
+
+`--hybrid` sets the cross-degree to the depth and turns `--basemu` on
+(unless `--cornermu` is given);
 `--template-type auto|bezier|bspline` and
 `--template-interior smooth|elevate|gbs|biharmonic` select the type and how
 the interior control points are set.

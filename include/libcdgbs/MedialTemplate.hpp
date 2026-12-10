@@ -500,6 +500,30 @@ struct TemplateBlendOptions {
     /// Applied to the interior rows (2 and deeper) only: rows 0 and 1 keep
     /// h, so the exterior functions are GBS blends of cross-degree `depth`.
     bool reparameterize_h = true;
+    /// The weights mu of the columns of a side with corners (they remove
+    /// the side's contribution on its two neighbours):
+    ///  - Corner: alpha for the first two columns, beta for the last two,
+    ///    1 between;
+    ///  - BaseRefined: the weights [alpha, alpha, beta, beta] of the cubic
+    ///    Bezier base of the side, refined to its columns — by knot
+    ///    insertion (B-spline type) or by degree elevation (Bezier type) —
+    ///    so that the columns add up to what the four of the base would,
+    ///    whatever their number;
+    ///  - Default: Corner for the Bezier type (2024), BaseRefined for the
+    ///    B-spline type (2025).
+    /// With Corner the columns of a row add up to more than those of the
+    /// base inside a side with more than four columns; where the sum of all
+    /// exterior functions thereby exceeds 1, the interior functions, which
+    /// share out what is missing from 1, are negative. For the template's
+    /// own rows 0 and 1 (cross-degree = depth) the excess is small (about
+    /// 1% in the tests); it matters for the GBS exterior of a Hybrid patch
+    /// over ribbons with many columns.
+    enum class Mu { Default, Corner, BaseRefined };
+    Mu mu = Mu::Default;
+    /// Whether the interior rows (2 and deeper) carry mu as well. They
+    /// vanish to first order on the neighbouring sides without it (their
+    /// columns start at 2), so the boundary behaviour does not depend on it.
+    bool interior_mu = true;
 };
 
 /// The blending functions of a template, sampled at the vertices of the
@@ -512,14 +536,12 @@ struct TemplateBlendOptions {
 /// and the cross derivative D * sum_j N_j(s) (E_j1 - E_j0) with respect
 /// to h.
 ///  - B-spline type, side with corners: cubic and clamped, the interior
-///    knots being the s of the columns 2 .. last - 2 of row 0; mu_ij is the
-///    j-th coefficient of [alpha, alpha, beta, beta] after inserting these
-///    knots, with alpha = h_prev^2 / (h_prev^2 + h_i^2), beta likewise with
-///    the next side.
+///    knots being the s of the columns 2 .. last - 2 of row 0.
 ///  - B-spline type, periodic side: cubic and periodic, one knot per
 ///    column at its s (the basis function of column j centred on knot j).
-///  - Bezier type: mu is alpha for the first two columns, beta for the last
-///    two and 1 in between.
+///  - Bezier type: Bernstein polynomials of degree columns - 1.
+/// mu is built from alpha = h_prev^2 / (h_prev^2 + h_i^2) and beta, likewise
+/// with the next side, by the rule of TemplateBlendOptions::mu.
 /// The patch they define, with exterior control points E and interior
 /// control points C, is
 ///     S = sum E_ijk exterior_ijk + (1 - exterior_sum) / interior_sum
@@ -545,6 +567,10 @@ struct TemplateBlendFunctions {
     MedialTemplateOptions::Type type = MedialTemplateOptions::Type::Bezier;
     int depth = 0;
     std::vector<char> periodic; ///< per side
+    /// The weights as resolved (never Default), and whether the interior
+    /// rows carry them.
+    TemplateBlendOptions::Mu mu = TemplateBlendOptions::Mu::Corner;
+    bool interior_mu = true;
 };
 /// The basis functions N_j along a side at s (one value per column), as
 /// used by the blending functions.

@@ -46,6 +46,12 @@ struct TemplatePatchOptions {
     Interior interior = Interior::Smoothing;
     int smoothing_order = 3;
     double guide_regularization = 0.02;
+    /// The weights mu of the template's own blending functions and whether
+    /// its interior rows carry them (TemplateBlendOptions). The exterior of
+    /// the Hybrid kind is the GBS blend, whose weights are those the ribbons
+    /// were loaded with (InputParams::base_refined_mu).
+    TemplateBlendOptions::Mu mu = TemplateBlendOptions::Mu::Default;
+    bool interior_mu = true;
     /// Interior control points that are given (template vertex, position),
     /// e.g. moved by a user: the smoothing and the guide fit keep them
     /// where they are and let the others follow; after a depth elevation
