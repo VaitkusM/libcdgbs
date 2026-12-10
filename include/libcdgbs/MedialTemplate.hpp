@@ -702,4 +702,53 @@ Geometry::PointVector evaluateTemplatePatch(const TemplateLayers &layers,
                                             const TemplateBlendFunctions &blends,
                                             const TemplateControlPoints &cps);
 
+// --- Catmull-Clark subdivision of the control net ------------------------------
+
+/// Catmull-Clark subdivision of a template's control net, with one control
+/// point per template vertex (src/TemplateSubdivision.cpp). In the interior
+/// the standard smooth rules apply; a side evolves as the uniform cubic
+/// B-spline of its row-0 polygon, clamped with the corners interpolated
+/// between two corners and closed on a periodic side, and the tangent plane
+/// along it comes from row 1 - row 0.
+struct TemplateSubdivisionOptions {
+    /// Rounds of subdivision; 0: as many as keep the number of quads within
+    /// `max_quads`, at least two and at most six.
+    int rounds = 0;
+    size_t max_quads = 25000;
+    /// The smoothing of rows >= 2 (TemplateInteriorOptions::order), and the
+    /// control points of such rows that are given (kept fixed).
+    int smoothing_order = 3;
+    std::vector<std::pair<size_t, Geometry::Point3D>> fixed;
+};
+struct TemplateSubdivision {
+    Geometry::PointVector points;             ///< the refined mesh
+    std::vector<std::array<size_t, 4>> quads; ///< in the direction of the template's faces
+    /// Per side: its boundary vertices in `points`, in the order of the
+    /// row-0 columns (closed, without repetition, on a periodic side).
+    std::vector<std::vector<size_t>> side_points;
+    int rounds = 0;
+};
+/// The control net for the subdivision: row 0 of every side fitted to its
+/// boundary curve as that side's cubic B-spline (uniform; one Bezier curve
+/// below five columns; corners exact), row 1 from row 0 along the cross
+/// derivative at half the distance between rows 0 and 2, the rows from 2 by
+/// placeTemplateInterior. Needs three rows on every side, i.e. a template
+/// of depth 5 or more; @p blends are those of the template (their type
+/// does not matter to the result beyond the smoothing weights).
+bool fitSubdivisionNet(const MedialTemplate &tpl, const TemplateLayers &layers,
+                       const TemplateBlendFunctions &blends, const TemplateDomain &domain,
+                       const TemplateBoundary &boundary,
+                       const TemplateSubdivisionOptions &options, Geometry::PointVector &net,
+                       std::string *error);
+/// Subdivides the control net @p net (one point per template vertex).
+bool subdivideTemplateNet(const MedialTemplate &tpl, const TemplateLayers &layers,
+                          const TemplateDomain &domain, const Geometry::PointVector &net,
+                          const TemplateSubdivisionOptions &options,
+                          TemplateSubdivision &out, std::string *error);
+/// The largest distance of a boundary vertex of the refined mesh from the
+/// boundary curve of its side (sampled as a polyline).
+double subdivisionBoundaryError(const TemplateSubdivision &subdivision,
+                                const TemplateBoundary &boundary,
+                                size_t samples_per_side = 400);
+
 } // namespace libcdgbs

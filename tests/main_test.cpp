@@ -61,6 +61,8 @@ void printUsage(const char* prog) {
         << "                          instead of the template patch; sets the\n"
         << "                          cross-degree to the depth and --basemu\n"
         << "                          [nohybrid]\n"
+        << "  --subdivision           the Catmull-Clark subdivision of the template's\n"
+        << "                          control net instead (depth 5 or more)\n"
         << "  --template-type <t>     auto, bezier or bspline [auto]\n"
         << "  --template-interior <m> interior control points: smooth, elevate\n"
         << "                          (Bezier type), gbs or biharmonic (fit to that\n"
@@ -210,6 +212,10 @@ int main(int argc, char* argv[]) {
             ++i;
             continue;
         }
+        if (arg == "--subdivision") {
+            template_options.kind = libcdgbs::TemplatePatchOptions::Kind::Subdivision;
+            continue;
+        }
         if (arg == "--hybrid" || arg == "--nohybrid") {
             template_options.kind = arg == "--hybrid" ? libcdgbs::TemplatePatchOptions::Kind::Hybrid
                                                       : libcdgbs::TemplatePatchOptions::Kind::Template;
@@ -318,7 +324,12 @@ int main(int argc, char* argv[]) {
     if (use_template) {
         std::cout << "  template       depth " << template_options.depth
                   << (template_options.kind == libcdgbs::TemplatePatchOptions::Kind::Hybrid
-                          ? ", Hybrid GBS" : ", template patch") << std::endl;
+                          ? ", Hybrid GBS"
+                          : template_options.kind ==
+                                    libcdgbs::TemplatePatchOptions::Kind::Subdivision
+                                ? ", Catmull-Clark subdivision"
+                                : ", template patch")
+                  << std::endl;
     }
 
     libcdgbs::Example example;

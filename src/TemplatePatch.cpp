@@ -45,6 +45,9 @@ bool evaluateTemplatePatchMesh(SurfGBS &surf, const TemplatePatchOptions &option
                          : MedialTemplateOptions::Type::BSpline;
     if (options.depth < 4)
         return fail("a template patch needs a depth of 4 or more");
+    const bool subdivide = options.kind == TemplatePatchOptions::Kind::Subdivision;
+    if (subdivide && options.depth < 5)
+        return fail("the subdivision of the control net needs a depth of 5 or more");
     if (options.interior == TemplatePatchOptions::Interior::Elevation &&
         out.type != MedialTemplateOptions::Type::Bezier)
         return fail("the depth elevation of control points is for the Bezier type");
@@ -87,6 +90,65 @@ bool evaluateTemplatePatchMesh(SurfGBS &surf, const TemplatePatchOptions &option
 
     // Control points.
     const TemplateBoundary boundary = surf.template_boundary();
+    if (subdivide) {
+        // One control point per vertex, fitted for the subdivision surface.
+        TemplateSubdivisionOptions sub;
+        sub.smoothing_order = options.smoothing_order;
+        sub.fixed = options.fixed_interior;
+        if (!fitSubdivisionNet(out.tpl, out.layers, out.blends, out.domain, boundary, sub,
+                               out.net, &why))
+            return fail("subdivision net: " + why);
+        if (!subdivideTemplateNet(out.tpl, out.layers, out.domain, out.net, sub,
+                                  out.subdivision, &why))
+            return fail(why);
+        out.subdivision_boundary_error = subdivisionBoundaryError(out.subdivision, boundary);
+        // The same net as a template patch: the lift of the domain.
+        out.cps.interior = out.net;
+        out.cps.exterior.resize(out.layers.rows.size());
+        for (size_t i = 0; i < out.layers.rows.size(); ++i) {
+            out.cps.exterior[i].resize(2);
+            for (size_t k = 0; k < 2; ++k)
+                for (size_t v : out.layers.rows[i][k])
+                    out.cps.exterior[i][k].push_back(out.net[v]);
+        }
+        out.exterior = templateExteriorPart(out.layers, out.blends, out.cps);
+        out.points = evaluateHybridPatch(out.blends, out.cps.interior, out.exterior);
+        if (out.points.size() != np)
+            return fail("the lift of the domain could not be evaluated");
+        out.domain.world = out.points;
+        const DomainLocator sub_locator(out.domain.points, out.domain.tris);
+        for (auto &vertex : out.tpl.vertices)
+            vertex.world = sub_locator.lift(out.domain.world, vertex.uv);
+        for (auto &edge : out.tpl.edges) {
+            edge.world.clear();
+            for (const auto &p : edge.polyline)
+                edge.world.push_back(sub_locator.lift(out.domain.world, p));
+        }
+        // The refined net as a triangle mesh, the quads cut along their
+        // shorter diagonals.
+        Mesh refined;
+        std::vector<Mesh::VertexHandle> handles;
+        for (const auto &p : out.subdivision.points)
+            handles.push_back(refined.add_vertex(Mesh::Point(p[0], p[1], p[2])));
+        for (const auto &q : out.subdivision.quads) {
+            const auto &pts = out.subdivision.points;
+            if ((pts[q[0]] - pts[q[2]]).norm() <= (pts[q[1]] - pts[q[3]]).norm()) {
+                refined.add_face(handles[q[0]], handles[q[1]], handles[q[2]]);
+                refined.add_face(handles[q[0]], handles[q[2]], handles[q[3]]);
+            } else {
+                refined.add_face(handles[q[0]], handles[q[1]], handles[q[3]]);
+                refined.add_face(handles[q[1]], handles[q[2]], handles[q[3]]);
+            }
+        }
+        refined.request_face_normals();
+        refined.update_face_normals();
+        refined.request_vertex_normals();
+        refined.update_vertex_normals();
+        mesh = std::move(refined);
+        if (patch)
+            *patch = std::move(out);
+        return true;
+    }
     if (!fitTemplateExterior(out.layers, out.blends, boundary, out.cps, &out.exterior_fit, &why))
         return fail("exterior control points: " + why);
     if (options.interior == TemplatePatchOptions::Interior::Elevation) {

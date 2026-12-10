@@ -28,7 +28,13 @@ struct TemplatePatchOptions {
     /// interpolates them; the ribbons must have been loaded with
     /// InputParams::cross_degree equal to `depth` (and should have been
     /// with base_refined_mu or displacement, see README).
-    enum class Kind { Template, Hybrid };
+    /// Subdivision: the Catmull-Clark subdivision of the template's control
+    /// net (fitSubdivisionNet, subdivideTemplateNet), which approximates the
+    /// ribbons with cubic B-spline boundaries. Needs a depth of 5 or more;
+    /// the interior control points are set by smoothing (the `interior`
+    /// option is not used). The mesh written is the refined control net,
+    /// not the domain mesh.
+    enum class Kind { Template, Hybrid, Subdivision };
     Kind kind = Kind::Template;
     /// How the interior control points are set:
     ///  - Smoothing: placeTemplateInterior (order `smoothing_order`);
@@ -64,7 +70,16 @@ struct TemplatePatch {
     /// that of the GBS patch.
     TemplateExteriorPart exterior;
     MedialTemplateOptions::Type type = MedialTemplateOptions::Type::Bezier; ///< as resolved
-    Geometry::PointVector points; ///< the patch at the domain mesh vertices
+    /// The patch at the domain mesh vertices. (Subdivision: the template
+    /// patch of the same control net, an approximate lift of the domain
+    /// onto the subdivision surface, for drawing the template on it.)
+    Geometry::PointVector points;
+    /// Subdivision kind: the control point of every template vertex, the
+    /// refined mesh, and the largest distance of its boundary from the
+    /// boundary curves.
+    Geometry::PointVector net;
+    TemplateSubdivision subdivision;
+    double subdivision_boundary_error = 0.0;
 };
 
 /// Runs the pipeline on a SurfGBS whose domain and local parameters are

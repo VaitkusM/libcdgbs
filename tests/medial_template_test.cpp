@@ -3339,6 +3339,508 @@ void testPatchCall() {
     }
 }
 
+// Catmull-Clark subdivision of the control net (TemplateSubdivision.cpp).
+void testSubdivision() {
+    using Geometry::Point3D;
+    using Geometry::Vector3D;
+    // A polygon lifted to z = f(x, y): cubic Bezier ribbons whose two rows
+    // lie on the graph of f (the second row 0.3 inwards).
+    const auto lifted = [](const std::vector<std::array<double, 2>>& pts, double bend) {
+        const auto f = [bend](double x, double y) { return bend * (x * x - y * y) + 0.05 * bend * x * y; };
+        std::vector<SurfGBS::Ribbon> loop;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            const auto& a = pts[i];
+            const auto& b = pts[(i + 1) % pts.size()];
+            const double dx = b[0] - a[0], dy = b[1] - a[1];
+            const double len = std::sqrt(dx * dx + dy * dy);
+            const double nx = -dy / len, ny = dx / len;
+            Geometry::PointVector cpts;
+            for (size_t c = 0; c < 4; ++c) {
+                const double u = double(c) / 3.0;
+                const double x = a[0] + u * dx, y = a[1] + u * dy;
+                cpts.push_back({x, y, f(x, y)});
+                cpts.push_back({x + 0.3 * nx, y + 0.3 * ny, f(x + 0.3 * nx, y + 0.3 * ny)});
+            }
+            loop.push_back(SurfGBS::Ribbon(3, 1, Geometry::DoubleVector{0, 0, 0, 0, 1, 1, 1, 1},
+                                           Geometry::DoubleVector{0, 0, 1, 1}, cpts));
+        }
+        return loop;
+    };
+    // The refined mesh is a manifold of quads all turning the same way,
+    // whose one-quad edges are exactly the steps of the side chains.
+    const auto checkMesh = [](const libcdgbs::TemplateSubdivision& sub,
+                              const std::vector<char>& closed, const std::string& label) {
+        std::map<std::pair<size_t, size_t>, int> undirected;
+        std::set<std::pair<size_t, size_t>> directed;
+        bool oriented = true;
+        for (const auto& q : sub.quads) {
+            for (size_t k = 0; k < 4; ++k) {
+                const size_t u = q[k], v = q[(k + 1) % 4];
+                oriented = directed.insert({u, v}).second && oriented;
+                undirected[std::minmax(u, v)]++;
+            }
+        }
+        check(oriented, label + ": the quads turn the same way round");
+        std::set<std::pair<size_t, size_t>> rim;
+        for (size_t side = 0; side < sub.side_points.size(); ++side) {
+            const auto& chain = sub.side_points[side];
+            const size_t steps = closed[side] ? chain.size() : chain.size() - 1;
+            for (size_t k = 0; k < steps; ++k) {
+                rim.insert(std::minmax(chain[k], chain[(k + 1) % chain.size()]));
+            }
+        }
+        bool manifold = true;
+        size_t one = 0;
+        for (const auto& e : undirected) {
+            manifold = manifold && e.second <= 2 && (e.second == 2) != (rim.count(e.first) > 0);
+            one += e.second == 1 ? 1 : 0;
+        }
+        check(manifold && one == rim.size(), label + ": a manifold whose rim is the side chains");
+    };
+
+    // A flat pentagon: straight sides and the plane are reproduced.
+    {
+        SurfGBS surf;
+        check(prepare(surf, {polygonLoop(regularPolygon(5, 8.0))}, 0.5), "subdivision, flat: prepare");
+        for (int bspline = 0; bspline < 2; ++bspline) {
+            for (int depth = 5; depth <= 6; ++depth) {
+                const std::string label = std::string("subdivision, flat ") +
+                                          (bspline ? "B-spline" : "Bezier") + " depth " +
+                                          std::to_string(depth);
+                Pipeline pl;
+                buildPipeline(pl, surf, depth, bspline == 1, label);
+                if (!pl.ok) {
+                    continue;
+                }
+                const auto boundary = surf.template_boundary();
+                Geometry::PointVector net;
+                libcdgbs::TemplateSubdivision sub;
+                std::string error;
+                const libcdgbs::TemplateSubdivisionOptions options;
+                const bool ok = libcdgbs::fitSubdivisionNet(pl.tpl, pl.layers, pl.blends, pl.domain,
+                                                            boundary, options, net, &error) &&
+                                libcdgbs::subdivideTemplateNet(pl.tpl, pl.layers, pl.domain, net,
+                                                               options, sub, &error);
+                check(ok, label + ": " + error);
+                if (!ok) {
+                    continue;
+                }
+                double off_plane = 0.0;
+                for (const auto& p : sub.points) {
+                    off_plane = std::max(off_plane, std::abs(p[2]));
+                }
+                checkBelow(off_plane, 1e-9, label + ": planar");
+                checkBelow(libcdgbs::subdivisionBoundaryError(sub, boundary), 1e-9,
+                           label + ": straight sides reproduced");
+                checkMesh(sub, std::vector<char>(5, 0), label);
+                // The first round makes one quad per corner of every face,
+                // every further one four of each.
+                size_t corners = 0;
+                for (const auto& face : pl.tpl.faces) {
+                    corners += face.verts.size();
+                }
+                size_t expected = corners;
+                for (int r = 1; r < sub.rounds; ++r) {
+                    expected *= 4;
+                }
+                check(sub.rounds >= 2 && sub.quads.size() == expected, label + ": number of quads");
+                // The corners of the domain are interpolated.
+                for (size_t side = 0; side < 5; ++side) {
+                    const Point3D corner = boundary.point(side, 0.0);
+                    checkBelow((sub.points[sub.side_points[side].front()] - corner).norm(), 1e-12,
+                               label + ": corner interpolated");
+                    check(sub.side_points[side].back() ==
+                              sub.side_points[(side + 1) % 5].front(),
+                          label + ": the sides share their corners");
+                }
+            }
+        }
+    }
+
+    // A curved pentagon: the boundary is approximated, the better the more
+    // columns the template has; the mesh converges; the tangent plane along
+    // the boundary is that of the ribbons; given control points are kept.
+    {
+        SurfGBS surf;
+        check(prepare(surf, {lifted(regularPolygon(5, 8.0), 0.03)}, 0.5), "subdivision, curved: prepare");
+        const auto boundary = surf.template_boundary();
+        double previous_error = 1e30, size = 0.0;
+        for (int depth = 5; depth <= 7; ++depth) {
+            const std::string label = "subdivision, curved depth " + std::to_string(depth);
+            Pipeline pl;
+            buildPipeline(pl, surf, depth, false, label);
+            if (!pl.ok) {
+                continue;
+            }
+            Geometry::PointVector net;
+            libcdgbs::TemplateSubdivision sub;
+            std::string error;
+            libcdgbs::TemplateSubdivisionOptions options;
+            const bool ok = libcdgbs::fitSubdivisionNet(pl.tpl, pl.layers, pl.blends, pl.domain,
+                                                        boundary, options, net, &error) &&
+                            libcdgbs::subdivideTemplateNet(pl.tpl, pl.layers, pl.domain, net,
+                                                           options, sub, &error);
+            check(ok, label + ": " + error);
+            if (!ok) {
+                continue;
+            }
+            for (const auto& p : sub.points) {
+                size = std::max(size, (p - sub.points.front()).norm());
+            }
+            checkMesh(sub, std::vector<char>(5, 0), label);
+            const double boundary_error = libcdgbs::subdivisionBoundaryError(sub, boundary);
+            checkBelow(boundary_error, 2e-3 * size, label + ": boundary close to the curves");
+            check(boundary_error < previous_error, label + ": closer than at the depth before");
+            previous_error = boundary_error;
+
+            // The net: corners exact; row 1 leaves row 0 along the cross
+            // derivative, halfway to row 2.
+            double corner_error = 0.0, direction = 0.0, spacing = 0.0;
+            size_t strips = 0;
+            for (size_t side = 0; side < 5; ++side) {
+                const auto& row0 = pl.layers.rows[side][0];
+                corner_error = std::max({corner_error,
+                                         (net[row0.front()] - boundary.point(side, 0.0)).norm(),
+                                         (net[row0.back()] - boundary.point(side, 1.0)).norm()});
+                const auto& row1 = pl.layers.rows[side][1];
+                const auto& row2 = pl.layers.rows[side][2];
+                if (row1.size() != row0.size() || row2.size() != row0.size()) {
+                    continue;
+                }
+                for (size_t j = 2; j + 2 < row0.size(); ++j) {
+                    const Vector3D step = net[row1[j]] - net[row0[j]];
+                    const double t = double(j) / double(row0.size() - 1);
+                    Vector3D cross = boundary.cross(side, t);
+                    // (The parameter of the column is its Greville abscissa,
+                    // close to j / (m - 1): compare directions loosely.)
+                    direction = std::max(direction,
+                                         std::acos(std::min(1.0, (step * cross) /
+                                                                     (step.norm() * cross.norm()))));
+                    spacing = std::max(spacing,
+                                       std::abs(step.norm() -
+                                                (net[row2[j]] - net[row0[j]]).norm() / 2.0) /
+                                           step.norm());
+                    ++strips;
+                }
+            }
+            checkBelow(corner_error, 1e-12, label + ": corners of the net exact");
+            check(strips > 0, label + ": rows of equal length to compare");
+            checkBelow(direction, 0.05, label + ": row 1 along the cross derivative");
+            // (Approximately: the last smoothing moves row 2 once more.)
+            checkBelow(spacing, 0.25, label + ": row 1 about halfway to row 2");
+
+            // One more round moves the boundary vertices only a little: the
+            // refined chains converge.
+            libcdgbs::TemplateSubdivision finer;
+            options.rounds = sub.rounds + 1;
+            check(libcdgbs::subdivideTemplateNet(pl.tpl, pl.layers, pl.domain, net, options, finer,
+                                                 &error),
+                  label + ": one more round: " + error);
+            double moved = 0.0;
+            for (size_t side = 0; side < 5; ++side) {
+                const auto& coarse = sub.side_points[side];
+                const auto& fine = finer.side_points[side];
+                check(fine.size() == 2 * coarse.size() - 1, label + ": refined chain length");
+                for (size_t k = 0; k < coarse.size() && 2 * k < fine.size(); ++k) {
+                    moved = std::max(moved, (sub.points[coarse[k]] - finer.points[fine[2 * k]]).norm());
+                }
+            }
+            checkBelow(moved, 1e-3 * size, label + ": boundary vertices settle");
+
+            // The tangent plane along the boundary: the normals of the quads
+            // at the boundary against those of the ribbons there.
+            if (depth == 6) {
+                std::map<std::pair<size_t, size_t>, size_t> quad_of;
+                for (size_t q = 0; q < sub.quads.size(); ++q) {
+                    for (size_t k = 0; k < 4; ++k) {
+                        quad_of[std::minmax(sub.quads[q][k], sub.quads[q][(k + 1) % 4])] = q;
+                    }
+                }
+                std::vector<double> angles;
+                for (size_t side = 0; side < 5; ++side) {
+                    const auto& chain = sub.side_points[side];
+                    for (size_t k = chain.size() / 8; k + 1 < chain.size() - chain.size() / 8; ++k) {
+                        const auto& q = sub.quads[quad_of.at(std::minmax(chain[k], chain[k + 1]))];
+                        const Vector3D normal = (sub.points[q[2]] - sub.points[q[0]]) ^
+                                                (sub.points[q[3]] - sub.points[q[1]]);
+                        // The ribbon's normal at the nearest of many samples.
+                        const Point3D mid = (sub.points[chain[k]] + sub.points[chain[k + 1]]) / 2.0;
+                        double best = 1e30, best_t = 0.0;
+                        for (int i = 0; i <= 400; ++i) {
+                            const double d = (boundary.point(side, i / 400.0) - mid).norm();
+                            if (d < best) {
+                                best = d;
+                                best_t = i / 400.0;
+                            }
+                        }
+                        const Vector3D tangent = boundary.point(side, std::min(1.0, best_t + 1e-4)) -
+                                                 boundary.point(side, std::max(0.0, best_t - 1e-4));
+                        const Vector3D ribbon = tangent ^ boundary.cross(side, best_t);
+                        const double c = std::abs(normal * ribbon) / (normal.norm() * ribbon.norm());
+                        angles.push_back(std::acos(std::min(1.0, c)) * 180.0 / kPi);
+                    }
+                }
+                std::sort(angles.begin(), angles.end());
+                check(!angles.empty(), label + ": boundary quads found");
+                if (!angles.empty()) {
+                    checkBelow(angles[angles.size() / 2], 1.0,
+                               label + ": median angle to the ribbon planes (degrees)");
+                    checkBelow(angles.back(), 6.0,
+                               label + ": largest angle to the ribbon planes (degrees)");
+                }
+
+                // A given control point of row >= 2 is kept, and the surface
+                // follows it.
+                size_t inner = pl.tpl.vertices.size();
+                for (size_t v = 0; v < pl.tpl.vertices.size(); ++v) {
+                    if (pl.layers.layer[v] >= 2) {
+                        inner = v;
+                    }
+                }
+                libcdgbs::TemplateSubdivisionOptions given;
+                const Point3D target = net[inner] + Vector3D(0, 0, 1.5);
+                given.fixed = {{inner, target}};
+                Geometry::PointVector moved_net;
+                libcdgbs::TemplateSubdivision moved_sub;
+                const bool moved_ok =
+                    libcdgbs::fitSubdivisionNet(pl.tpl, pl.layers, pl.blends, pl.domain, boundary,
+                                                given, moved_net, &error) &&
+                    libcdgbs::subdivideTemplateNet(pl.tpl, pl.layers, pl.domain, moved_net, given,
+                                                   moved_sub, &error);
+                check(moved_ok, label + ": given point: " + error);
+                if (moved_ok) {
+                    checkBelow((moved_net[inner] - target).norm(), 0.0, label + ": given point kept");
+                    double change = 0.0;
+                    for (size_t p = 0; p < sub.points.size() && p < moved_sub.points.size(); ++p) {
+                        change = std::max(change, (sub.points[p] - moved_sub.points[p]).norm());
+                    }
+                    check(change > 0.1, label + ": the surface follows a given point");
+                    checkBelow(std::abs(libcdgbs::subdivisionBoundaryError(moved_sub, boundary) -
+                                        boundary_error),
+                               1e-9, label + ": the boundary does not");
+                }
+            }
+        }
+        // A template that is too shallow is refused.
+        Pipeline shallow;
+        buildPipeline(shallow, surf, 4, false, "subdivision, depth 4");
+        if (shallow.ok) {
+            Geometry::PointVector net;
+            std::string error;
+            check(!libcdgbs::fitSubdivisionNet(shallow.tpl, shallow.layers, shallow.blends,
+                                               shallow.domain, boundary,
+                                               libcdgbs::TemplateSubdivisionOptions(), net, &error) &&
+                      !error.empty(),
+                  "subdivision: depth 4 refused");
+        }
+    }
+
+    // A square with a round hole: the hole is a closed chain, a closed
+    // cubic B-spline.
+    {
+        HoledDomain hd;
+        holedDomain(hd, {polygonLoop({{0, 0}, {10, 0}, {10, 10}, {0, 10}}),
+                         {circleRibbon(8, 5, 5, 2, true)}},
+                    {false, true});
+        check(hd.ok, "subdivision, hole: domain");
+        if (hd.ok) {
+            for (int depth = 5; depth <= 6; ++depth) {
+                const std::string label = "subdivision, hole depth " + std::to_string(depth);
+                Pipeline pl;
+                buildPipeline(pl, hd.surf, depth, true, label);
+                if (!pl.ok) {
+                    continue;
+                }
+                const auto boundary = hd.surf.template_boundary();
+                Geometry::PointVector net;
+                libcdgbs::TemplateSubdivision sub;
+                std::string error;
+                const libcdgbs::TemplateSubdivisionOptions options;
+                const bool ok = libcdgbs::fitSubdivisionNet(pl.tpl, pl.layers, pl.blends, pl.domain,
+                                                            boundary, options, net, &error) &&
+                                libcdgbs::subdivideTemplateNet(pl.tpl, pl.layers, pl.domain, net,
+                                                               options, sub, &error);
+                check(ok, label + ": " + error);
+                if (!ok) {
+                    continue;
+                }
+                checkMesh(sub, {0, 0, 0, 0, 1}, label);
+                double off_plane = 0.0;
+                for (const auto& p : sub.points) {
+                    off_plane = std::max(off_plane, std::abs(p[2]));
+                }
+                checkBelow(off_plane, 1e-9, label + ": planar");
+                // The hole's chain: closed, every column doubled per round.
+                size_t expected = pl.layers.rows[4][0].size();
+                for (int r = 0; r < sub.rounds; ++r) {
+                    expected *= 2;
+                }
+                check(sub.side_points[4].size() == expected, label + ": closed chain length");
+                // On the hole's curve (the closed B-spline of eight points
+                // on the circle of radius 2 about (5, 5)), nearly.
+                double lo = 1e30, hi = 0.0, radius_error = 0.0;
+                for (int k = 0; k < 400; ++k) {
+                    const auto q = boundary.point(4, k / 400.0);
+                    lo = std::min(lo, std::hypot(q[0] - 5.0, q[1] - 5.0));
+                    hi = std::max(hi, std::hypot(q[0] - 5.0, q[1] - 5.0));
+                }
+                for (size_t v : sub.side_points[4]) {
+                    const auto& p = sub.points[v];
+                    const double r = std::hypot(p[0] - 5.0, p[1] - 5.0);
+                    radius_error = std::max({radius_error, lo - r, r - hi});
+                }
+                // (Eight columns, whose knots are not those of the ribbon:
+                // an approximation, to about half a percent of the radius.)
+                checkBelow(radius_error, 0.02, label + ": the hole is its curve");
+                checkBelow(libcdgbs::subdivisionBoundaryError(sub, boundary), 0.03,
+                           label + ": boundary close to the curves");
+                // The straight sides are exact as before.
+                double straight = 0.0;
+                for (size_t side = 0; side < 4; ++side) {
+                    for (size_t v : sub.side_points[side]) {
+                        const auto& p = sub.points[v];
+                        straight = std::max(straight,
+                                            std::min({std::abs(p[0]), std::abs(p[1]),
+                                                      std::abs(p[0] - 10.0), std::abs(p[1] - 10.0)}));
+                    }
+                }
+                checkBelow(straight, 1e-9, label + ": straight sides reproduced");
+            }
+        }
+    }
+
+    // The rules themselves, on a regular 5 x 5 grid with arbitrary heights
+    // after one round: the masks of the uniform bicubic B-spline in the
+    // interior, those of the cubic B-spline along a side, the corners kept.
+    {
+        const size_t n = 5;
+        MedialTemplate grid;
+        grid.depth = 5;
+        grid.sides = 4;
+        Geometry::PointVector net;
+        const auto id = [n](size_t i, size_t j) { return i * n + j; };
+        for (size_t i = 0; i < n; ++i) {
+            for (size_t j = 0; j < n; ++j) {
+                MedialTemplate::Vertex vertex;
+                vertex.uv = Geometry::Point2D(double(i), double(j));
+                if ((i == 0 || i == n - 1) && (j == 0 || j == n - 1)) {
+                    vertex.kind = MedialTemplate::Vertex::Kind::Corner;
+                }
+                grid.vertices.push_back(vertex);
+                net.push_back(Point3D(double(i) + 0.1 * std::sin(1.7 * double(j)),
+                                      double(j) + 0.1 * std::cos(2.3 * double(i)),
+                                      std::sin(1.3 * double(i) + 0.7) * std::cos(0.9 * double(j))));
+            }
+        }
+        for (size_t i = 0; i + 1 < n; ++i) {
+            for (size_t j = 0; j + 1 < n; ++j) {
+                MedialTemplate::Face face;
+                face.verts = {id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1)};
+                grid.faces.push_back(face);
+            }
+        }
+        libcdgbs::TemplateLayers layers;
+        layers.rows.resize(4);
+        for (size_t k = 0; k < n; ++k) {
+            layers.rows[0].resize(1);
+            layers.rows[1].resize(1);
+            layers.rows[2].resize(1);
+            layers.rows[3].resize(1);
+            layers.rows[0][0].push_back(id(k, 0));
+            layers.rows[1][0].push_back(id(n - 1, k));
+            layers.rows[2][0].push_back(id(n - 1 - k, n - 1));
+            layers.rows[3][0].push_back(id(0, n - 1 - k));
+        }
+        TemplateDomain domain; // one loop of all the sides
+        libcdgbs::TemplateSubdivisionOptions options;
+        options.rounds = 1;
+        libcdgbs::TemplateSubdivision sub;
+        std::string error;
+        const bool ok = libcdgbs::subdivideTemplateNet(grid, layers, domain, net, options, sub, &error);
+        check(ok, "subdivision rules: " + error);
+        if (ok) {
+            const auto nearest = [&](const Point3D& p) {
+                double best = 1e30;
+                for (const auto& q : sub.points) {
+                    best = std::min(best, (q - p).norm());
+                }
+                return best;
+            };
+            const auto at = [&](size_t i, size_t j) { return net[id(i, j)]; };
+            // Interior vertex (2, 2): (36 P + 6 edge neighbours + diagonal ones) / 64.
+            const Point3D vertex =
+                (at(2, 2) * 36.0 + (at(1, 2) + at(3, 2) + at(2, 1) + at(2, 3)) * 6.0 +
+                 (at(1, 1) + at(3, 1) + at(1, 3) + at(3, 3))) /
+                64.0;
+            checkBelow(nearest(vertex), 1e-13, "subdivision rules: interior vertex mask");
+            // Interior edge (2, 2)-(3, 2): (6 ends + the four beside) / 16.
+            const Point3D edge = ((at(2, 2) + at(3, 2)) * 6.0 + at(2, 1) + at(3, 1) + at(2, 3) +
+                                  at(3, 3)) /
+                                 16.0;
+            checkBelow(nearest(edge), 1e-13, "subdivision rules: interior edge mask");
+            // Face (1, 1): the mean of its four vertices.
+            checkBelow(nearest((at(1, 1) + at(2, 1) + at(2, 2) + at(1, 2)) / 4.0), 1e-13,
+                       "subdivision rules: face point");
+            // Along side 0 (j = 0): the cubic B-spline of the boundary
+            // polygon, whatever the interior.
+            checkBelow(nearest((at(1, 0) + at(2, 0) * 6.0 + at(3, 0)) / 8.0), 1e-13,
+                       "subdivision rules: boundary vertex mask");
+            checkBelow(nearest((at(2, 0) + at(3, 0)) / 2.0), 1e-13,
+                       "subdivision rules: boundary edge mask");
+            checkBelow(nearest(at(0, 0)), 0.0, "subdivision rules: corner kept");
+            check(sub.quads.size() == 4 * 16 && sub.side_points[0].size() == 2 * n - 1,
+                  "subdivision rules: sizes");
+            // An edge next to the boundary, (2, 1)-(3, 1): an interior mask
+            // too (the phantom row is not involved).
+            checkBelow(nearest(((at(2, 1) + at(3, 1)) * 6.0 + at(2, 0) + at(3, 0) + at(2, 2) +
+                                at(3, 2)) /
+                               16.0),
+                       1e-13, "subdivision rules: edge next to the boundary");
+        }
+    }
+
+    // Through the one-call pipeline.
+    {
+        SurfGBS surf;
+        check(prepare(surf, {lifted(regularPolygon(5, 8.0), 0.03)}, 0.5) &&
+                  surf.compute_blend_functions(),
+              "subdivision, patch call: prepare");
+        libcdgbs::TemplatePatchOptions options;
+        options.kind = libcdgbs::TemplatePatchOptions::Kind::Subdivision;
+        options.depth = 6;
+        libcdgbs::Mesh mesh;
+        libcdgbs::TemplatePatch patch;
+        std::string error;
+        const bool ok = libcdgbs::evaluateTemplatePatchMesh(surf, options, mesh, &patch, &error);
+        check(ok, "subdivision, patch call: " + error);
+        if (ok) {
+            check(mesh.n_vertices() == patch.subdivision.points.size() &&
+                      mesh.n_faces() == 2 * patch.subdivision.quads.size(),
+                  "subdivision, patch call: the mesh is the refined net");
+            check(patch.net.size() == patch.tpl.vertices.size() &&
+                      patch.points.size() == surf.meshDomain.n_vertices(),
+                  "subdivision, patch call: net and lift of the domain");
+            check(patch.subdivision_boundary_error > 0.0 &&
+                      patch.subdivision_boundary_error < 0.05,
+                  "subdivision, patch call: boundary error reported");
+            // The interior control points are those of the net.
+            double same = 0.0;
+            for (size_t v = 0; v < patch.net.size(); ++v) {
+                if (patch.layers.layer[v] >= 2) {
+                    same = std::max(same, (patch.cps.interior[v] - patch.net[v]).norm());
+                }
+            }
+            checkBelow(same, 0.0, "subdivision, patch call: control points");
+        }
+        options.depth = 4;
+        libcdgbs::Mesh untouched;
+        untouched.add_vertex(libcdgbs::Mesh::Point(1, 2, 3));
+        check(!libcdgbs::evaluateTemplatePatchMesh(surf, options, untouched, nullptr, &error) &&
+                  untouched.n_vertices() == 1,
+              "subdivision, patch call: depth 4 refused");
+    }
+}
+
 // Inputs that are refused.
 void testRejections() {
     // Fewer than three sides, or missing fields.
@@ -3479,6 +3981,7 @@ int main() {
     testPatchCall();
     testDualOrientation();
     testDualOnLattice();
+    testSubdivision();
 
     if (failures == 0) {
         std::cout << "medial_template_test: all checks passed" << std::endl;

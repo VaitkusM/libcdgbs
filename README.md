@@ -341,6 +341,21 @@ writes `<name>_template.obj` (the template drawn on the patch),
 ./libcdgbs_test Palack_V3.mgbs --template 4 --hybrid --template-interior gbs
 ```
 
+`--subdivision` writes the Catmull-Clark subdivision of the template's
+control net instead (depth 5 or more):
+
+```sh
+./libcdgbs_test VShape_hole.mgbs --template 6 --subdivision
+```
+
+The control net then has one point per template vertex. In the interior
+the standard Catmull-Clark rules apply; every side is the uniform cubic
+B-spline of its boundary row (clamped between corners, closed around a
+periodic hole), fitted to the boundary curve, and the second row is placed
+along the cross derivative of the ribbon, so the surface approximates the
+ribbons in position and tangent plane. `fitSubdivisionNet` and
+`subdivideTemplateNet` (`src/TemplateSubdivision.cpp`) are the two steps.
+
 `--hybrid` sets the cross-degree to the depth and turns `--basemu` on;
 `--template-type auto|bezier|bspline` and
 `--template-interior smooth|elevate|gbs|biharmonic` select the type and how

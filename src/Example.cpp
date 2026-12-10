@@ -165,7 +165,14 @@ namespace libcdgbs {
                 << " interior), " << patch.tpl.faces.size() << " faces" << std::endl;
       double fit = 0.0;
       for (double e : patch.exterior_fit.position_error) { fit = std::max(fit, e); }
-      std::cout << "Template exterior: largest deviation from the boundary curves " << fit << std::endl;
+      if (template_options->kind == TemplatePatchOptions::Kind::Subdivision) {
+        std::cout << "Subdivision: " << patch.subdivision.rounds << " rounds, "
+                  << patch.subdivision.quads.size() << " quads, largest distance of the boundary from the curves "
+                  << patch.subdivision_boundary_error << std::endl;
+      }
+      else {
+        std::cout << "Template exterior: largest deviation from the boundary curves " << fit << std::endl;
+      }
       gbs.writeOBJ(template_mesh, filename + "_template_surf.obj");
       writeTemplateOBJ(patch, filename + "_template.obj", false);
       writeTemplateOBJ(patch, filename + "_template_net.obj", true);
