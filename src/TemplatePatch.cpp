@@ -99,9 +99,20 @@ bool evaluateTemplatePatchMesh(SurfGBS &surf, const TemplatePatchOptions &option
     } else {
         TemplateInteriorOptions interior;
         interior.order = options.smoothing_order;
+        interior.fixed = options.fixed_interior;
         if (!placeTemplateInterior(out.tpl, out.layers, out.blends, out.domain, interior, out.cps,
                                    &why))
             return fail("interior control points: " + why);
+    }
+
+    // The given interior control points (already in place after a smoothing).
+    std::vector<char> fixed(out.tpl.vertices.size(), 0);
+    for (const auto &entry : options.fixed_interior) {
+        const size_t v = entry.first;
+        if (v >= fixed.size() || out.layers.layer[v] < 2)
+            continue;
+        fixed[v] = 1;
+        out.cps.interior[v] = entry.second;
     }
 
     // The exterior part, then the guide fit and the evaluation.
@@ -125,7 +136,7 @@ bool evaluateTemplatePatchMesh(SurfGBS &surf, const TemplatePatchOptions &option
             guide.push_back(Geometry::Point3D(q[0], q[1], q[2]));
         }
         if (!fitHybridInteriorToGuide(out.blends, out.exterior, guide, options.guide_regularization,
-                                      out.cps.interior, &why))
+                                      out.cps.interior, &why, &fixed))
             return fail("guide fit: " + why);
     }
     out.points = evaluateHybridPatch(out.blends, out.cps.interior, out.exterior);

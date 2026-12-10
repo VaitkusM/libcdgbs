@@ -2841,6 +2841,88 @@ void testPatchCall() {
         check(largest(meshPoints(guided_mesh), gbs_points) < largest(expected, gbs_points),
               label + ": the guide fit brings the patch closer to the GBS surface");
 
+        // The guide fit with some control points fixed: fixing one at the
+        // place the free fit gives it must give the free fit again.
+        {
+            libcdgbs::TemplateExteriorPart exterior;
+            if (hybrid) {
+                surf.gbs_exterior_part(exterior);
+            }
+            else {
+                exterior = libcdgbs::templateExteriorPart(pl.layers, pl.blends, cps);
+            }
+            Geometry::PointVector free_fit = cps.interior, partly = cps.interior;
+            std::vector<char> flags(pl.tpl.vertices.size(), 0);
+            size_t held = 0;
+            for (size_t v = 0; v < flags.size(); ++v) {
+                if (pl.layers.layer[v] >= 2) {
+                    held = v;
+                }
+            }
+            flags[held] = 1;
+            const bool fitted =
+                libcdgbs::fitHybridInteriorToGuide(pl.blends, exterior, gbs_points, 0.02, free_fit,
+                                                   &error);
+            partly[held] = free_fit[held];
+            check(fitted && libcdgbs::fitHybridInteriorToGuide(pl.blends, exterior, gbs_points, 0.02,
+                                                              partly, &error, &flags),
+                  label + ": guide fit with a fixed point: " + error);
+            check((free_fit[held] - cps.interior[held]).norm() > 1e-6,
+                  label + ": the free guide fit moves the point");
+            checkBelow(largest(partly, free_fit), 1e-9,
+                       label + ": fixed at the free fit's place, the fit is the free one");
+            std::vector<char> wrong(flags.size() + 1, 0);
+            check(!libcdgbs::fitHybridInteriorToGuide(pl.blends, exterior, gbs_points, 0.02, partly,
+                                                      &error, &wrong),
+                  label + ": flags of another size refused");
+        }
+
+        // Given interior control points: they stay where they are put, in
+        // the smoothing and in the guide fit, and the others follow.
+        {
+            size_t moved = patch.tpl.vertices.size(), other = moved, outer = moved;
+            for (size_t v = 0; v < patch.tpl.vertices.size(); ++v) {
+                if (patch.layers.layer[v] >= 2) {
+                    (moved == patch.tpl.vertices.size() ? moved : other) = v;
+                }
+                else {
+                    outer = v;
+                }
+            }
+            const Geometry::Point3D target = patch.cps.interior[moved] + Geometry::Vector3D(0, 0, 3);
+            for (int guide = 0; guide < 2; ++guide) {
+                const std::string what = label + (guide ? ": given point, guide fit" : ": given point");
+                Options given = guide ? guided : options;
+                given.fixed_interior = {{moved, target},
+                                        {outer, Geometry::Point3D(9, 9, 9)},
+                                        {patch.tpl.vertices.size() + 7, Geometry::Point3D(1, 1, 1)}};
+                libcdgbs::Mesh given_mesh, free_mesh;
+                libcdgbs::TemplatePatch with, without;
+                const bool built =
+                    libcdgbs::evaluateTemplatePatchMesh(surf, given, given_mesh, &with, &error) &&
+                    libcdgbs::evaluateTemplatePatchMesh(surf, guide ? guided : options, free_mesh,
+                                                        &without, &error);
+                check(built, what + ": " + error);
+                if (!built) {
+                    continue;
+                }
+                checkBelow((with.cps.interior[moved] - target).norm(), 0.0, what + ": kept");
+                check((with.cps.interior[other] - without.cps.interior[other]).norm() > 1e-3,
+                      what + ": the others follow");
+                check(largest(with.points, without.points) > 1e-2, what + ": the patch follows");
+                // Entries of exterior or missing vertices change nothing.
+                double exterior_change = 0.0;
+                for (size_t side = 0; side < with.cps.exterior.size(); ++side) {
+                    for (size_t row = 0; row < with.cps.exterior[side].size(); ++row) {
+                        exterior_change = std::max(exterior_change,
+                                                   largest(with.cps.exterior[side][row],
+                                                           without.cps.exterior[side][row]));
+                    }
+                }
+                checkBelow(exterior_change, 0.0, what + ": exterior untouched");
+            }
+        }
+
         // The two files of the template: polylines, and the control net.
         const std::string lines = "medial_template_test_lines.obj";
         const std::string net = "medial_template_test_net.obj";

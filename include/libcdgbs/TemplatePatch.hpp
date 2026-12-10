@@ -40,6 +40,12 @@ struct TemplatePatchOptions {
     Interior interior = Interior::Smoothing;
     int smoothing_order = 3;
     double guide_regularization = 0.02;
+    /// Interior control points that are given (template vertex, position),
+    /// e.g. moved by a user: the smoothing and the guide fit keep them
+    /// where they are and let the others follow; after a depth elevation
+    /// they replace the elevated ones. Entries of vertices that are not
+    /// interior (or do not exist) are ignored.
+    std::vector<std::pair<size_t, Geometry::Point3D>> fixed_interior;
     /// Simplification of the medial axis and manual edits; `depth`, `type`
     /// and `refinement` in here are overridden (the lattice refinement is
     /// always used), and the Euclidean variant is not available.

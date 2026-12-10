@@ -304,6 +304,23 @@ bool placeTemplateInterior(const MedialTemplate &tpl, const TemplateLayers &laye
             }
         position.row(long(v)) /= double(std::max<size_t>(count, 1));
     }
+    // Given interior control points are fixed data as well.
+    std::vector<char> given(nv, 0);
+    for (const auto &entry : options.fixed) {
+        const size_t v = entry.first;
+        if (v >= nv || layers.layer[v] < 2)
+            continue;
+        interior[v] = 0;
+        given[v] = 1;
+        for (int c = 0; c < 3; ++c)
+            position(long(v), c) = entry.second[c];
+    }
+    const auto writeGiven = [&]() {
+        for (size_t v = 0; v < nv; ++v)
+            if (given[v])
+                cps.interior[v] = Point3D(position(long(v), 0), position(long(v), 1),
+                                          position(long(v), 2));
+    };
 
     // The Laplacian: row v is x_v - sum_u w_u x_u, with the mean value
     // coordinates of the vertex in the polygon of the vertices of its
@@ -348,8 +365,10 @@ bool placeTemplateInterior(const MedialTemplate &tpl, const TemplateLayers &laye
     for (size_t v = 0; v < nv; ++v)
         if (interior[v])
             unknown[v] = count++;
-    if (count == 0)
+    if (count == 0) {
+        writeGiven();
         return true;
+    }
     Eigen::MatrixXd a = Eigen::MatrixXd::Zero(count, count);
     Eigen::MatrixXd b = Eigen::MatrixXd::Zero(count, 3);
     for (size_t v = 0; v < nv; ++v) {
@@ -374,6 +393,7 @@ bool placeTemplateInterior(const MedialTemplate &tpl, const TemplateLayers &laye
     for (size_t v = 0; v < nv; ++v)
         if (interior[v])
             cps.interior[v] = Point3D(x(unknown[v], 0), x(unknown[v], 1), x(unknown[v], 2));
+    writeGiven();
     return true;
 }
 
@@ -432,7 +452,7 @@ PointVector evaluateTemplatePatch(const TemplateLayers &layers,
 bool fitHybridInteriorToGuide(const TemplateBlendFunctions &blends,
                               const TemplateExteriorPart &exterior, const PointVector &guide,
                               double regularization, PointVector &interior_points,
-                              std::string *error) {
+                              std::string *error, const std::vector<char> *fixed) {
     const auto fail = [&](const std::string &why) {
         if (error)
             *error = why;
@@ -446,10 +466,12 @@ bool fitHybridInteriorToGuide(const TemplateBlendFunctions &blends,
         return fail("the guide surface needs one point per vertex of the domain mesh");
     if (regularization < 0.0)
         return fail("the regularization weight is negative");
-    std::vector<size_t> interior;
+    if (fixed && fixed->size() != blends.interior.size())
+        return fail("the flags of the fixed control points do not belong to the template");
+    std::vector<size_t> interior, kept; // those that move, those that are fixed
     for (size_t v = 0; v < blends.interior.size(); ++v)
         if (blends.interior[v].size() == np)
-            interior.push_back(v);
+            (fixed && (*fixed)[v] ? kept : interior).push_back(v);
     if (interior.empty())
         return true;
 
@@ -464,12 +486,19 @@ bool fitHybridInteriorToGuide(const TemplateBlendFunctions &blends,
             a(long(p), l) = blends.interior[interior[size_t(l)]][p] * share;
         for (int c = 0; c < 3; ++c)
             b(long(p), c) = guide[p][c] - exterior.points[p][c];
+        // The fixed interior control points are part of what is given.
+        for (size_t v : kept) {
+            const double f = blends.interior[v][p] * share;
+            for (int c = 0; c < 3; ++c)
+                b(long(p), c) -= f * interior_points[v][c];
+        }
     }
     // Mean squared deviation from the guide + regularization * mean squared
     // displacement of the control points from where they are.
     Eigen::MatrixXd normal = a.transpose() * a / double(np);
     Eigen::MatrixXd rhs = a.transpose() * b / double(np);
-    const double weight = regularization / double(ni);
+    // (the mean is over all interior control points; the fixed ones do not move)
+    const double weight = regularization / double(interior.size() + kept.size());
     for (long l = 0; l < ni; ++l) {
         normal(l, l) += weight;
         for (int c = 0; c < 3; ++c)
@@ -494,14 +523,14 @@ bool fitHybridInteriorToGuide(const TemplateBlendFunctions &blends,
 bool fitTemplateInteriorToGuide(const TemplateLayers &layers,
                                 const TemplateBlendFunctions &blends, const PointVector &guide,
                                 double regularization, TemplateControlPoints &cps,
-                                std::string *error) {
+                                std::string *error, const std::vector<char> *fixed) {
     if (!consistent(layers, blends) || !sized(layers, cps)) {
         if (error)
             *error = "the control points do not belong to the template";
         return false;
     }
     return fitHybridInteriorToGuide(blends, templateExteriorPart(layers, blends, cps), guide,
-                                    regularization, cps.interior, error);
+                                    regularization, cps.interior, error, fixed);
 }
 
 bool elevateTemplateControlPoints(const MedialTemplate &depth2, const MedialTemplate &tpl,

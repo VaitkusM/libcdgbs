@@ -578,6 +578,12 @@ struct TemplateInteriorOptions {
     /// Compute the weights with every interior vertex at the maximum of its
     /// blending function; else at its position in the template.
     bool at_maxima = true;
+    /// Interior control points that are given (template vertex, position):
+    /// they are fixed data of the smoothing, like the exterior ones, and the
+    /// other interior control points follow. Entries of vertices that are
+    /// not interior (or do not exist) are ignored; of two entries for one
+    /// vertex the later counts.
+    std::vector<std::pair<size_t, Geometry::Point3D>> fixed;
 };
 /// Sets the interior control points by smoothing the control net with the
 /// exterior ones fixed (2025, Section 6.2): L^order x = 0 in the rows of
@@ -627,11 +633,13 @@ bool elevateTemplateControlPoints(const MedialTemplate &depth2, const MedialTemp
 /// the value (interior control points) / (mesh vertices), typically 0.01
 /// to 0.05, and 1 keeps the control points close to where they are.
 /// Without regularization the fit can be singular (more control points
-/// than the mesh resolves).
+/// than the mesh resolves). @p fixed, if given, has one flag per template
+/// vertex: the interior control points flagged in it stay as they are too.
 bool fitTemplateInteriorToGuide(const TemplateLayers &layers,
                                 const TemplateBlendFunctions &blends,
                                 const Geometry::PointVector &guide, double regularization,
-                                TemplateControlPoints &cps, std::string *error);
+                                TemplateControlPoints &cps, std::string *error,
+                                const std::vector<char> *fixed = nullptr);
 
 /// The exterior part of a patch at the vertices of the domain mesh: the sum
 /// of its exterior control points times their blending functions, and the
@@ -662,7 +670,8 @@ Geometry::PointVector evaluateHybridPatch(const TemplateBlendFunctions &blends,
 bool fitHybridInteriorToGuide(const TemplateBlendFunctions &blends,
                               const TemplateExteriorPart &exterior,
                               const Geometry::PointVector &guide, double regularization,
-                              Geometry::PointVector &interior, std::string *error);
+                              Geometry::PointVector &interior, std::string *error,
+                              const std::vector<char> *fixed = nullptr);
 
 /// The template patch at the vertices of the domain mesh:
 ///     S = sum E exterior + (1 - exterior_sum) / interior_sum * sum C interior.
