@@ -35,6 +35,10 @@ add_subdirectory(${TRIANGLE_SOURCE_DIR} ${TRIANGLE_BINARY_DIR})
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU")
   # Make the pointer→unsigned long casts only warnings
   target_compile_options(triangle PRIVATE -fpermissive)
+  # Shewchuk's exact predicates need plain IEEE arithmetic: with fused
+  # multiply-adds (GCC contracts to them by default where the target has
+  # them, e.g. arm64) the triangulation does not terminate.
+  target_compile_options(triangle PRIVATE -ffp-contract=off)
 endif()
 
 
