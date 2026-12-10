@@ -229,7 +229,7 @@ bool SurfGBS::template_domain(TemplateDomain& domain, const Mesh* surface) const
       const bool deformed = loop < side_deformed.size() && side < side_deformed[loop].size() &&
                             side_deformed[loop][side] && h_coords_deformed.size() == nv;
       for (size_t v = 0; v < nv; ++v) {
-        domain.s.back()[v] = s_coords[v][loop][side];
+        domain.s.back()[v] = blend_s(v, loop, side);
         domain.h.back()[v] = deformed ? h_coords_deformed[v][loop][side] : h_coords[v][loop][side];
       }
     }

@@ -183,6 +183,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
 
   SurfGBS::target_length = params.target_length;
   SurfGBS::deform_value = params.deform_value;
+  SurfGBS::deform_centers = params.deform_centers;
   SurfGBS::restrict_params = params.restrict_params;
   SurfGBS::c1_merge = params.c1_merge;
   SurfGBS::global_inner_loop_scale = params.global_inner_loop_scale;
@@ -567,16 +568,16 @@ void SurfGBS::init_data()
       const size_t deg_v = 2;
       const Geometry::DoubleVector knots {0.0, 0.0, 0.0, 1.0, 1.0, 1.0};
 
+      // The identity: control point (a, b) of the lattice, a along s and
+      // b along h, is (h, s) = (b / 2, a / 2). Component 0 is the deformed
+      // h and component 1 the deformed s; the centre (1, 1) is set by
+      // compute_deformed_parameters.
       Geometry::VectorVector cps;
-      cps.push_back({ 0.0, 0.0, 0.0 });
-      cps.push_back({ 0.5, 0.5, 0.5 });
-      cps.push_back({ 1.0, 1.0, 1.0 });
-      cps.push_back({ 0.0, 0.0, 0.0 });
-      cps.push_back({ 0.5, 0.5, 0.5 });
-      cps.push_back({ 1.0, 1.0, 1.0 });
-      cps.push_back({ 0.0, 0.0, 0.0 });
-      cps.push_back({ 0.5, 0.5, 0.5 });
-      cps.push_back({ 1.0, 1.0, 1.0 });
+      for (size_t a = 0; a < 3; ++a) {
+        for (size_t b = 0; b < 3; ++b) {
+          cps.push_back({ 0.5 * double(b), 0.5 * double(a), 0.0 });
+        }
+      }
       
       deform_splines[loop].push_back(Geometry::BSSurface(deg_u, deg_v, knots, knots, cps));
       side_deformed[loop].push_back(false);
@@ -1014,7 +1015,7 @@ bool SurfGBS::compute_blend_functions()
 
         const auto &hs = side_deformed[loop][side] ? h_coords_deformed : h_coords;
 
-        const auto s = std::min(std::max(s_coords[v.idx()][loop][side], 0.0), 1.0);
+        const auto s = std::min(std::max(blend_s(size_t(v.idx()), loop, side), 0.0), 1.0);
         // The blends are evaluated at h rescaled by the drawback of the
         // side, so that they reach zero at h = drawback.
         const auto h = blend_h(loop, side, hs[v.idx()][loop][side]);

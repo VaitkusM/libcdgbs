@@ -89,7 +89,7 @@ bool SurfGBS::evaluate_mesh_biharmonic(Mesh& mesh, bool reset)
         return hs[vh.idx()][loop][side];
       };
       auto f_s = [this, loop, side](Mesh::VertexHandle vh) {
-        return s_coords[vh.idx()][loop][side];
+        return blend_s(size_t(vh.idx()), loop, side);
       };
       meshDomain.computeFaceGradientofFunction(f_h, grad_h);
       if (!periodic[loop]) {

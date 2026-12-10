@@ -654,6 +654,24 @@ bool SurfGBS::compute_deformed_parameters()
 {
   auto& mesh = meshDomain;
 
+  // Given centres must match the sides (after merging).
+  bool centers_given = !deform_centers.empty();
+  if (centers_given) {
+    bool matching = deform_centers.size() == num_loops;
+    for (size_t li = 0; matching && li < num_loops; ++li) {
+      matching = deform_centers[li].size() == num_sides[li];
+    }
+    if (!matching) {
+      std::cerr << "Warning: the given deformation centres do not match the sides; using the defaults" << std::endl;
+      centers_given = false;
+    }
+  }
+  auto& deform_s = side_s_deformed;
+  deform_s.assign(num_loops, std::vector<bool>());
+  for (size_t li = 0; li < num_loops; ++li) {
+    deform_s[li].assign(num_sides[li], false);
+  }
+
   // Detecting sides to deform based on turning angles (integrated curvature)
   for (size_t li = 0; li < num_loops; ++li) {
     for (size_t si = 0; si < num_sides[li]; ++si) {
@@ -670,34 +688,39 @@ bool SurfGBS::compute_deformed_parameters()
       //   side_deformed[li][si] = false;
       // }
 
-      // For now, just deform ribbons with more than deg + 1 control points in u direction
+      // The centre of the side's deformation: the given one, else
+      // (1/2, deform_value) on ribbons with more than deg + 1 control
+      // points in u direction and the identity elsewhere.
       // Periodic loops are never deformed: the deformation is built on
       // s * (1 - s), which vanishes at the (arbitrary) seam of a periodic s.
-      if (!periodic[li] &&
-          ribbons[li][si].numControlPoints()[0] > ribbons[li][si].basisU().degree() + 1) {
+      const bool multi_span =
+        ribbons[li][si].numControlPoints()[0] > ribbons[li][si].basisU().degree() + 1;
+      std::array<double, 2> center = { 0.5, multi_span ? deform_value : 0.5 };
+      bool moved = false;
+      if (centers_given) {
+        center = { std::min(std::max(deform_centers[li][si][0], 0.0), 1.0),
+                   std::min(std::max(deform_centers[li][si][1], 0.0), 1.0) };
+        moved = center[0] != 0.5 || center[1] != 0.5;
+      }
+      if (!periodic[li] && (multi_span || moved)) {
         side_deformed[li][si] = true;
-        deform_splines[li][si].controlPoint(1,1) = { deform_value, deform_value, deform_value }; //pull down the middle coefficient
+        deform_splines[li][si].controlPoint(1,1) = { center[1], center[0], 0.0 };
+        deform_s[li][si] = center[0] != 0.5;
         if (debug_outputs) std::cout << "Deforming side " << si << " of loop " << li << std::endl;
-      } 
+      }
       else {
         side_deformed[li][si] = false;
+        deform_s[li][si] = false;
+        if (periodic[li] && moved) {
+          std::cerr << "Warning: loop " << li << " is periodic; its deformation centre is ignored" << std::endl;
+        }
       }
 
     }
   }
 
   h_coords_deformed = h_coords;
-
-  // h_coords_deformed.clear();
-  // h_coords_deformed.resize(meshDomain.n_vertices());
-  // for (const auto v : meshDomain.vertices()) {
-  //   auto& h = h_coords_deformed[v.idx()];
-  //   h.resize(num_loops);
-  //   for (size_t loop = 0; loop < num_loops; ++loop) {
-  //     h[loop].resize(num_sides[loop]);
-  //   }
-  // }
-
+  s_coords_deformed = s_coords;
 
   for (auto v : mesh.vertices()) {
     for (size_t li = 0; li < num_loops; ++li) {
@@ -705,12 +728,29 @@ bool SurfGBS::compute_deformed_parameters()
         if (side_deformed[li][si]) {
           const double s = s_coords[v.idx()][li][si];
           const double h = h_coords[v.idx()][li][si];
-          const double h_def = deform_splines[li][si].eval(s, h)[0];
-          h_coords_deformed[v.idx()][li][si] = h_def;
+          const auto deformed = deform_splines[li][si].eval(s, h);
+          h_coords_deformed[v.idx()][li][si] = deformed[0];
+          // (Only where the centre moves s: elsewhere s stays as it is,
+          // to the last bit.)
+          if (deform_s[li][si]) {
+            s_coords_deformed[v.idx()][li][si] = deformed[1];
+          }
         }
       }
     }
   }
 
   return true;
+}
+std::array<double, 2> SurfGBS::deform_parameters(const std::array<double, 2>& center, double s, double h)
+{
+  const double bump = 4.0 * s * (1.0 - s) * h * (1.0 - h);
+  return { s + (center[0] - 0.5) * bump, h + (center[1] - 0.5) * bump };
+}
+
+double SurfGBS::blend_s(size_t vertex, size_t loop, size_t side) const
+{
+  const bool deformed = loop < side_s_deformed.size() && side < side_s_deformed[loop].size() &&
+                        side_s_deformed[loop][side] && vertex < s_coords_deformed.size();
+  return deformed ? s_coords_deformed[vertex][loop][side] : s_coords[vertex][loop][side];
 }

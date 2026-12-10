@@ -146,6 +146,27 @@ first. Details: `src/BaseRefinement.cpp`; `ctest` runs
 Neither option changes a patch of Bézier ribbons of degree 2L−1, and both
 are off by default.
 
+### Deformation of the local parameters
+
+After the parameters (s, h) of a side are solved, they can be deformed by a
+bi-quadratic map of the unit square whose control points are those of the
+identity except the centre (x, y):
+
+    s -> s + 4 (x - 1/2) s (1 - s) h (1 - h)
+    h -> h + 4 (y - 1/2) s (1 - s) h (1 - h)
+
+The map keeps the four edges of the square, so the patch keeps its boundary
+curves and the tangent planes along them; y changes how fast h leaves the
+boundary, x slides the parameter lines along the side (the cross-derivative
+of the ribbon then gains a component along the boundary). The blends, the
+biharmonic surface and the template all use the deformed parameters.
+
+By default a side with more control columns than its degree plus one has
+the centre (1/2, `deform_value`) (`--deform`, default 0) and the other
+sides are not deformed. `InputParams::deform_centers` gives a centre per
+side instead ([loop][side], values in [0, 1]); (1/2, 1/2) is the identity.
+Periodic sides are never deformed. `ctest` runs `tests/deformation_test.cpp`.
+
 ### Hole loops
 
 An inner loop can be given in three ways:

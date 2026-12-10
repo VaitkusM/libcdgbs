@@ -74,6 +74,24 @@ namespace libcdgbs {
         /// control columns than twice their layers are degree-elevated by
         /// load_ribbons. See src/BaseRefinement.cpp.
         bool displacement;
+        /// Free-form deformation of the local parameters, per side: the
+        /// centre (x, y) of the bi-quadratic map of the unit square whose
+        /// other eight control points are those of the identity,
+        ///     s -> s + 4 (x - 1/2) s (1 - s) h (1 - h)
+        ///     h -> h + 4 (y - 1/2) s (1 - s) h (1 - h),
+        /// [loop][side], x and y in [0, 1]; (1/2, 1/2) is the identity. The
+        /// map keeps the four edges of the square, so the boundary curve and
+        /// the tangent plane along it stay; x slides the parameter lines
+        /// along the side, y changes how fast h leaves the boundary. The
+        /// blends, the biharmonic surface and the template all use the
+        /// deformed parameters. A given centre replaces the default one of
+        /// the side, which is (1/2, deform_value) on a side with more
+        /// control columns than its degree plus one and the identity
+        /// elsewhere. Empty: the defaults. Centres that do not match the
+        /// sides (after merging) are ignored with a warning; periodic sides
+        /// are never deformed (s (1 - s) has no meaning on them). See
+        /// compute_deformed_parameters.
+        std::vector<std::vector<std::array<double, 2> > > deform_centers;
 
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
@@ -172,13 +190,29 @@ namespace libcdgbs {
     std::vector<std::vector<std::vector<double> > > s_coords;
     std::vector<std::vector<std::vector<double> > > h_coords;
     std::vector<std::vector<std::vector<double> > > h_coords_deformed;
+    /// As h_coords_deformed, for s: differs from s_coords only on sides
+    /// whose deformation centre has x != 1/2.
+    std::vector<std::vector<std::vector<double> > > s_coords_deformed;
     std::vector<std::vector<std::vector<std::vector<std::vector<double> > > > > blend_functions;
 
     bool restrict_params = true;
 
     std::vector<std::vector<Ribbon> > deform_splines;
     std::vector<std::vector<bool > > side_deformed;
+    /// Sides whose deformation also moves s (centre x != 1/2); filled by
+    /// compute_deformed_parameters.
+    std::vector<std::vector<bool > > side_s_deformed;
     double deform_value = 0.0;
+    /// See InputParams::deform_centers; may be changed until
+    /// compute_deformed_parameters runs (compute_local_parameters calls it).
+    std::vector<std::vector<std::array<double, 2> > > deform_centers;
+    /// The deformation with centre @p center at (s, h), in closed form:
+    /// {s', h'}. What compute_deformed_parameters applies through the
+    /// side's deformation spline.
+    static std::array<double, 2> deform_parameters(const std::array<double, 2>& center, double s, double h);
+    /// The s that the blends of a side use at a vertex of the domain mesh:
+    /// the deformed one on a deformed side.
+    double blend_s(size_t vertex, size_t loop, size_t side) const;
 
     double global_inner_loop_scale = 1.0;
 
