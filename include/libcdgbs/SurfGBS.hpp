@@ -61,9 +61,9 @@ namespace libcdgbs {
         /// kept only for comparison with earlier results.
         bool legacy_periodic_cut;
         /// Weights of the control columns refined from those of the base
-        /// patch instead of the corner weights applied to the ribbon's own
-        /// columns: the blend sum then does not depend on the knots of the
-        /// ribbons. See src/BaseRefinement.cpp.
+        /// patch (the default) instead of the corner weights applied to the
+        /// ribbon's own columns: the blend sum then does not depend on the
+        /// knots of the ribbons. See src/BaseRefinement.cpp.
         bool base_refined_mu;
         /// The base of a side by least-squares approximation (end points
         /// kept) instead of by its end derivatives.
@@ -106,7 +106,7 @@ namespace libcdgbs {
           cross_degree(0),
           drawback(),
           legacy_periodic_cut(false),
-          base_refined_mu(false),
+          base_refined_mu(true),
           base_least_squares(false),
           displacement(false){
         };
@@ -136,7 +136,7 @@ namespace libcdgbs {
           cross_degree(cross_degree_),
           drawback(drawback_),
           legacy_periodic_cut(false),
-          base_refined_mu(false),
+          base_refined_mu(true),
           base_least_squares(false),
           displacement(false){
         };
@@ -247,7 +247,7 @@ namespace libcdgbs {
 
     // ---- Base patch and refinement: see src/BaseRefinement.cpp ----
 
-    bool base_refined_mu = false;    ///< see InputParams::base_refined_mu
+    bool base_refined_mu = true;     ///< see InputParams::base_refined_mu
     bool base_least_squares = false; ///< see InputParams::base_least_squares
     bool displacement = false;       ///< see InputParams::displacement
 

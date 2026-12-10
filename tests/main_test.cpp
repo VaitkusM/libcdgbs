@@ -47,7 +47,7 @@ void printUsage(const char* prog) {
         << "                          loops, for comparison only [nolegacycut]\n"
         << "  --basemu | --cornermu   weights of the control columns refined from\n"
         << "                          the base patch, or the corner weights on\n"
-        << "                          the ribbon's own columns [cornermu]\n"
+        << "                          the ribbon's own columns [basemu]\n"
         << "  --lsqbase | --jetbase   base of a side by least squares, or by its\n"
         << "                          end derivatives [jetbase]\n"
         << "  --displacement | --nodisplacement\n"

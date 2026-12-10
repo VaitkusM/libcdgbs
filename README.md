@@ -117,14 +117,15 @@ drawback parameters run with `ctest` in the build directory.
 ### Corner weights, base patch and Displacement GBS
 
 The blend of a control column is weighted so that a ribbon does not
-contribute on its two neighbouring sides. By default these *corner weights*
-go to the ribbon's own columns: the first ones (as many as the previous
-side has layers) get α, the last ones β, the rest 1. On a side with several
-spans the middle columns then carry the full weight and the blend sum of
-the patch rises well above 1.
+contribute on its two neighbouring sides. The *corner weights*
+(`--cornermu`, `InputParams::base_refined_mu = false`) go to the ribbon's
+own columns: the first ones (as many as the previous side has layers) get
+α, the last ones β, the rest 1. On a side with several spans the middle
+columns then carry the full weight and the blend sum of the patch rises
+well above 1.
 
-`--basemu` (`InputParams::base_refined_mu`) takes the weights from the
-**base patch** instead. The base of a side with L layers has 2L control
+By default (`--basemu`, `InputParams::base_refined_mu`) the weights are
+taken from the **base patch** instead. The base of a side with L layers has 2L control
 columns: one Bézier span of degree 2L−1 (cubic for two layers) with the
 ribbon's end points and end derivatives (`--lsqbase`: by least squares), or,
 for a ribbon of lower degree, the ribbon with knots removed until 2L
@@ -143,8 +144,10 @@ base-refined option. Ribbons with fewer than 2L columns are degree-elevated
 first. Details: `src/BaseRefinement.cpp`; `ctest` runs
 `tests/base_refinement_test.cpp`.
 
-Neither option changes a patch of Bézier ribbons of degree 2L−1, and both
-are off by default.
+Neither option changes a patch of Bézier ribbons of degree 2L−1. The
+base-refined weights are the default (they were opt-in at first; results
+for ribbons with more columns than 2L differ from earlier versions unless
+`--cornermu` is given); the Displacement GBS patch is off by default.
 
 ### Deformation of the local parameters
 

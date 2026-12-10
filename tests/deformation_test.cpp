@@ -84,6 +84,9 @@ void build(Built& b, const Centers& centers, double deform_value = 0.0) {
     SurfGBS::InputParams params;
     params.target_length = 0.5;
     params.deform_value = deform_value;
+    // (The check of the blends below uses the corner weights, which are 1
+    // on the middle columns.)
+    params.base_refined_mu = false;
     params.deform_centers = centers;
     const std::vector<std::vector<SurfGBS::Ribbon>> loops{
         {splineSide(), straightRibbon(10, 0, 10, 10), straightRibbon(10, 10, 0, 10),
