@@ -72,6 +72,29 @@ void printUsage(const char* prog) {
         << "  --template-interior <m> interior control points: smooth, elevate\n"
         << "                          (Bezier type), gbs or biharmonic (fit to that\n"
         << "                          surface) [smooth]\n"
+        << "  --init-placement | --no-init-placement\n"
+        << "                          constrained ribbons: take the input ribbons\n"
+        << "                          as direction blends and set their scaling\n"
+        << "                          and shearing from the h = 1 / cross-degree\n"
+        << "                          isolines of the domain [no-init-placement]\n"
+        << "  --placement <m>         what the initial placement sets: alphabeta\n"
+        << "                          or alpha (the scaling only) [alphabeta]\n"
+        << "  --g1 | --ng1            constrained ribbons as the exact product\n"
+        << "                          (degree raised, G1) or approximated with\n"
+        << "                          the degree of the input (numerical G1) [g1]\n"
+        << "  --ng1-tolerance <deg>   largest deviation of the tangent plane of an\n"
+        << "                          approximate ribbon, in degrees [0.1]\n"
+        << "  --ng1-refinements <n>   how often its knots may be refined to meet\n"
+        << "                          the tolerance [3]\n"
+        << "  --alpha <x>, --beta <x> constant scaling / shearing of the cross\n"
+        << "                          derivative on every side [1, 0]\n"
+        << "  --cv <l>,<s>,<u>,<a>,<b>\n"
+        << "                          control vector on side <s> of loop <l> at\n"
+        << "                          parameter <u>: make alpha = <a>, beta = <b>\n"
+        << "                          there. With six numbers, <l>,<s>,<u>,<x>,\n"
+        << "                          <y>,<z>: the cross derivative wanted there\n"
+        << "                          (its part in the tangent plane is used).\n"
+        << "                          May be repeated\n"
         << "  -h, --help              print this message\n"
         << "\n"
         << "For compatibility, up to three bare numbers are also accepted and\n"
@@ -144,6 +167,9 @@ int main(int argc, char* argv[]) {
     libcdgbs::TemplatePatchOptions template_options; // used with --template
     bool use_template = false;
     bool mu_given = false; // --basemu or --cornermu on the command line
+    libcdgbs::ExampleConstraints constraints; // --alpha, --beta, --cv
+    bool use_constraints = false;
+    bool approximate = false; // --ng1
 
     struct Flag {
         const char* on;
@@ -161,6 +187,8 @@ int main(int argc, char* argv[]) {
         {"--basemu", "--cornermu", &params.base_refined_mu},
         {"--lsqbase", "--jetbase", &params.base_least_squares},
         {"--displacement", "--nodisplacement", &params.displacement},
+        {"--init-placement", "--no-init-placement", &params.ribbon_init_placement},
+        {"--ng1", "--g1", &approximate},
     };
     struct Value {
         const char* name;
@@ -170,6 +198,12 @@ int main(int argc, char* argv[]) {
         {"--target-length", &params.target_length},
         {"--deform", &params.deform_value},
         {"--inner-scale", &params.global_inner_loop_scale},
+    };
+    // As `values`, but not settable by bare numbers.
+    const Value named_values[] = {
+        {"--ng1-tolerance", &params.ng1_tolerance},
+        {"--alpha", &constraints.alpha},
+        {"--beta", &constraints.beta},
     };
     const size_t num_values = sizeof(values) / sizeof(values[0]);
 
@@ -200,6 +234,82 @@ int main(int argc, char* argv[]) {
                 ++i;
                 matched = true;
             }
+        }
+        for (const Value& v : named_values) {
+            if (arg == v.name) {
+                if (i + 1 >= argc || !parseNumber(argv[i + 1], *v.target)) {
+                    std::cerr << "Error: " << arg << " needs a number" << std::endl;
+                    return 1;
+                }
+                if (v.target == &constraints.alpha && !(constraints.alpha > 0.0)) {
+                    std::cerr << "Error: --alpha must be positive (the ribbon would turn over)" << std::endl;
+                    return 1;
+                }
+                if (v.target != &params.ng1_tolerance) {
+                    constraints.constant = true;
+                    use_constraints = true;
+                }
+                ++i;
+                matched = true;
+            }
+        }
+        if (arg == "--ng1-refinements") {
+            if (i + 1 >= argc || !parseCount(argv[i + 1], params.ng1_max_refinements)) {
+                std::cerr << "Error: " << arg << " needs a non-negative integer" << std::endl;
+                return 1;
+            }
+            ++i;
+            continue;
+        }
+        if (arg == "--placement") {
+            const std::string value = i + 1 < argc ? argv[i + 1] : "";
+            if (value != "alphabeta" && value != "alpha") {
+                std::cerr << "Error: " << arg << " needs alphabeta or alpha" << std::endl;
+                return 1;
+            }
+            params.init_placement_alpha_only = value == "alpha";
+            ++i;
+            continue;
+        }
+        if (arg == "--cv") {
+            // loop,side,s,alpha,beta or loop,side,s,x,y,z
+            std::vector<double> numbers;
+            std::string token;
+            bool valid = i + 1 < argc;
+            const std::string list = valid ? std::string(argv[i + 1]) + "," : "";
+            for (const char c : list) {
+                if (c == ',') {
+                    double number = 0.0;
+                    valid = valid && parseNumber(token, number);
+                    numbers.push_back(number);
+                    token.clear();
+                }
+                else {
+                    token += c;
+                }
+            }
+            valid = valid && (numbers.size() == 5 || numbers.size() == 6) && numbers[0] >= 0.0 &&
+                    numbers[1] >= 0.0 && numbers[0] == std::floor(numbers[0]) && numbers[1] == std::floor(numbers[1]);
+            if (!valid) {
+                std::cerr << "Error: " << arg << " needs loop,side,s,alpha,beta or loop,side,s,x,y,z" << std::endl;
+                return 1;
+            }
+            libcdgbs::ExampleConstraints::Edit edit;
+            edit.loop = size_t(numbers[0]);
+            edit.side = size_t(numbers[1]);
+            edit.s = numbers[2];
+            edit.as_vector = numbers.size() == 6;
+            if (edit.as_vector) {
+                edit.vector = Geometry::Vector3D(numbers[3], numbers[4], numbers[5]);
+            }
+            else {
+                edit.alpha = numbers[3];
+                edit.beta = numbers[4];
+            }
+            constraints.edits.push_back(edit);
+            use_constraints = true;
+            ++i;
+            continue;
         }
         // Not part of `values`: these are not settable by bare numbers.
         if (arg == "--cross-degree") {
@@ -324,7 +434,14 @@ int main(int argc, char* argv[]) {
               << "  legacy cut     " << params.legacy_periodic_cut << "\n"
               << "  base mu        " << params.base_refined_mu << "\n"
               << "  lsq base       " << params.base_least_squares << "\n"
-              << "  displacement   " << params.displacement << std::endl;
+              << "  displacement   " << params.displacement << "\n"
+              << "  init placement " << params.ribbon_init_placement
+              << (params.ribbon_init_placement ? (params.init_placement_alpha_only ? " (alpha)" : " (alpha, beta)") : "")
+              << "\n"
+              << "  ribbon form    "
+              << (approximate ? "approximate (NG1)" : "exact (G1)") << std::endl;
+    params.constraint_form = approximate ? libcdgbs::ConstrainedRibbonOptions::Form::ApproxNG1
+                                         : libcdgbs::ConstrainedRibbonOptions::Form::ExactG1;
 
     if (use_template && template_options.kind == libcdgbs::TemplatePatchOptions::Kind::Hybrid) {
         // The Hybrid GBS patch keeps the GBS exterior at the depth as
@@ -353,5 +470,6 @@ int main(int argc, char* argv[]) {
 
     libcdgbs::Example example;
     return example.say_hello(filename, params, uniform_drawback,
-                             use_template ? &template_options : nullptr) ? 0 : 1;
+                             use_template ? &template_options : nullptr,
+                             use_constraints ? &constraints : nullptr) ? 0 : 1;
 }

@@ -170,6 +170,123 @@ sides are not deformed. `InputParams::deform_centers` gives a centre per
 side instead ([loop][side], values in [0, 1]); (1/2, 1/2) is the identity.
 Periodic sides are never deformed. `ctest` runs `tests/deformation_test.cpp`.
 
+### Constrained ribbons
+
+`libcdgbs/ConstrainedRibbon.hpp` and the matching functions of `SurfGBS`
+implement the constrained modeling of Salvi, Vaitkus and Várady (2023, see
+the references).
+
+**Direction blends.** A ribbon with two control rows is read as a
+*direction blend*: with `d` the cross-degree of the side, its cross
+derivative `D(s) = d (row1 - row0)` only fixes the tangent plane along the
+boundary, which it spans together with the derivative `R_s(s)` of the
+boundary curve. The ribbon that is blended has the cross derivative
+
+    R_h(s) = alpha(s) D(s) + beta(s) R_s(s)
+
+with two scalar B-spline functions per side (`RibbonScalars`): `alpha`
+scales the cross derivative and `beta` shears it. Whatever their values,
+the tangent plane stays, so the patch keeps its G1 connection to the
+surface that `D` came from. `alpha = 1, beta = 0` is the input ribbon, and
+that is what a patch without constraints uses, unchanged. The scalars do
+not depend on the cross-degree. By default they are cubic over the
+breakpoints of the ribbon (Bézier functions for a Bézier ribbon), periodic
+for a closed ribbon; `elevateScalarDegree` and `insertScalarKnot` add
+freedom without changing the functions.
+
+**Two forms** of the constrained ribbon (`InputParams::constraint_form`,
+`--g1` / `--ng1`):
+
+- *Exact (G1, default).* The product is represented exactly: scalars of
+  degree `a` on a ribbon of degree `p` give a ribbon of degree `p + a`
+  (6 for cubics) over the knots of both, with multiplicities raised (a
+  simple knot of a cubic ribbon becomes five-fold). The boundary curve is
+  degree-elevated, not changed.
+- *Approximate (NG1).* Degree, knots and the boundary row of the input are
+  kept, and the second row is the least-squares approximation of the exact
+  one, with its end points kept. The angle between the tangent planes of
+  the result and of the direction blend is measured along the side
+  (`ConstrainedRibbonReport`); if it exceeds `ng1_tolerance` (0.1°), every
+  knot span is halved and the fit repeated, at most `ng1_max_refinements`
+  (3) times.
+
+**Control vectors.** The control vector of a side at parameter `s` is the
+cross derivative `R_h(s)`; drawn from the boundary point and divided by `d`
+it ends on the second control row. Prescribing it fixes `alpha(s)` and
+`beta(s)`, its components in the basis `(D(s), R_s(s))`; a component out of
+the tangent plane is dropped, so an edit can never break G1. The scalars
+follow by moving the one or two coefficients whose Greville abscissae
+surround `s` (`setControlVector`, after Piegl and Tiller, Section 11.2), or,
+for several vectors at once, by the smallest change of all coefficients
+(`setControlVectors`). The values at the corners of a side are pinned by
+default.
+
+**Initial placement** (`InputParams::ribbon_init_placement`,
+`--init-placement`; Section 4.1 of the paper). With cross-degree `d`, the
+second control row of a ribbon stands for the `h = 1/d` isoline of the
+patch. For sampled `s`, the point of the domain with the side's blend
+parameters `(s, 1/d)` is located in the domain mesh, and the vector to it
+from the boundary point is lifted into the tangent plane (tangential
+component to the tangent, inward component to the inward direction of the
+plane, scaled by the ratio of the 3D to the 2D boundary length). By default
+this vector becomes the first cross difference, which sets both `alpha` and
+`beta`; at a corner it then runs along the adjacent side, as the
+parameterization says. `init_placement_alpha_only` (`--placement alpha`) is
+the rule of the paper: `alpha` is the length of the lifted vector divided
+by that of the direction blend's, and `beta` stays. The sampled values are
+approximated by the scalars of the side; if the fit is poor (more than 5%
+of the mean `alpha` off a sample), the knot spans of the scalars are
+halved, at most twice (`InitialPlacementOptions`). Two special places:
+next to a reflex corner of the domain the isoline turns around the corner,
+and the samples there take the values of the nearest sample whose vector
+still points into the domain; and where the boundary curve of a side merged
+from several ribbons is only C0, `beta` is made to vanish, because `R_s`
+jumps there (`sharpKnots`). The flag places the ribbons once per
+`load_ribbons`: computing the parameters again does not undo later edits.
+
+```cpp
+libcdgbs::SurfGBS surf;
+params.ribbon_init_placement = true;          // or call compute_initial_placement
+surf.load_ribbons(ribbons, params);           // the ribbons are the direction blends
+surf.compute_domain_boundary();
+surf.compute_domain_mesh();
+surf.compute_local_parameters();              // places the ribbons, if asked to
+
+// Editing: a control vector on side 2 of loop 0 at s = 0.5.
+Geometry::Point3D base;
+Geometry::Vector3D cv = surf.control_vector(0, 2, 0.5, &base);
+surf.set_control_vector(0, 2, 0.5, cv * 1.3);
+surf.apply_constraints();                     // rebuilds the ribbons
+surf.compute_blend_functions();
+surf.evaluate_mesh(mesh);
+```
+
+`set_constraint` sets the scalars of a side directly; `constraints`,
+`direction_ribbons` and `constraint_reports` hold the state. The domain and
+the local parameters are not recomputed by `apply_constraints`. `alpha`
+should stay positive (a negative value turns the ribbon to the other side
+of the boundary), and on a merged side `beta` must vanish at the joints for
+the exact form to exist; a side whose ribbon cannot be built keeps its
+input ribbon, and `apply_constraints` reports it. Closed
+ribbons are supported in both forms (the exact form has multiple knots,
+which `makePeriodicRibbon` and the `.mgbs` files accept); a C1 loop of
+Bézier ribbons (`--mergeinnerc1`) and ribbons with more than two rows
+cannot be constrained. The ribbons of `.ngbs` files are direction blends:
+the reader applies the `alpha`/`beta` splines stored with them (where smooth
+corners were merged, the functions of the pieces are joined).
+
+In the driver, `--alpha <x>` and `--beta <x>` set constant scalars on every
+side and `--cv <loop>,<side>,<s>,<alpha>,<beta>` (or
+`<loop>,<side>,<s>,<x>,<y>,<z>` for the vector itself) edits a control
+vector; the scalars and the resulting ribbons are printed. `ctest` runs
+`tests/constrained_ribbon_test.cpp`.
+
+```sh
+./libcdgbs_test VShape_hole.mgbs --init-placement
+./libcdgbs_test VShape_hole.mgbs --init-placement --ng1 --placement alpha
+./libcdgbs_test Pocket.cgb --alpha 0.7 --cv 0,2,0.5,1.2,0
+```
+
 ### Hole loops
 
 An inner loop can be given in three ways:
@@ -422,7 +539,7 @@ libcdgbs/
 - [ ] Interior control point
 - [ ] Ribbon control points
 - [x] MAT-based interior control
-- [ ] Control vectors
+- [x] Control vectors (constrained ribbons, G1 and NG1, initial placement)
 - [ ] Domain types:
   - [x] Curved
   - [ ] Polygonal
@@ -451,6 +568,17 @@ MIT License. See [LICENSE](LICENSE) for full details.
   publisher = {Elsevier},
   doi = {10.1016/j.cagd.2021.102019},
   url = {https://doi.org/10.1016/j.cagd.2021.102019}
+}
+
+@article{salvi2023constrained,
+  author = {P{\'e}ter Salvi and M{\'a}rton Vaitkus and Tam{\'a}s V{\'a}rady},
+  title = {Constrained modeling of multi-sided patches},
+  journal = {Computers \& Graphics},
+  volume = {114},
+  pages = {86--95},
+  year = {2023},
+  doi = {10.1016/j.cag.2023.05.020},
+  url = {https://doi.org/10.1016/j.cag.2023.05.020}
 }
 
 @article{vaitkus2024interior,

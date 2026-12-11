@@ -16,7 +16,8 @@ MedialTemplateOptions::Type templateTypeFor(const SurfGBS &surf) {
         return MedialTemplateOptions::Type::BSpline;
     for (size_t loop = 0; loop < surf.ribbons.size(); ++loop)
         for (size_t side = 0; side < surf.ribbons[loop].size(); ++side) {
-            const auto &ribbon = surf.ribbons[loop][side];
+            // The ribbon as loaded: a constrained side may have refined knots.
+            const auto &ribbon = surf.direction_ribbon(loop, side);
             const bool merged = loop < surf.num_segments.size() &&
                                 side < surf.num_segments[loop].size() &&
                                 surf.num_segments[loop][side] > 1;

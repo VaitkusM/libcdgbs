@@ -693,8 +693,11 @@ bool SurfGBS::compute_deformed_parameters()
       // points in u direction and the identity elsewhere.
       // Periodic loops are never deformed: the deformation is built on
       // s * (1 - s), which vanishes at the (arbitrary) seam of a periodic s.
-      const bool multi_span =
-        ribbons[li][si].numControlPoints()[0] > ribbons[li][si].basisU().degree() + 1;
+      // (Judged on the ribbon as loaded, so that constraining a side --
+      // which may raise its degree or refine its knots -- does not change
+      // how its parameters are deformed.)
+      const Ribbon& loaded = direction_ribbon(li, si);
+      const bool multi_span = loaded.numControlPoints()[0] > loaded.basisU().degree() + 1;
       std::array<double, 2> center = { 0.5, multi_span ? deform_value : 0.5 };
       bool moved = false;
       if (centers_given) {

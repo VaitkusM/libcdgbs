@@ -1,7 +1,9 @@
 #pragma once
 #include <geometry.hh>
 #include "Mesh.hpp"
+#include "ConstrainedRibbon.hpp"
 #include <Eigen/Eigen>
+#include <string>
 
 namespace libcdgbs {
   struct TemplateDomain;   // MedialTemplate.hpp
@@ -37,6 +39,11 @@ namespace libcdgbs {
         bool use_h_widths;
         bool arclength_sampling;
         bool merge_inner_c1;
+        /// Initial placement of the ribbons (see compute_initial_placement):
+        /// the input ribbons are taken as direction blends, and once the
+        /// local parameters exist (compute_local_parameters) the scalar
+        /// functions of every side are set from the h = 1 / cross-degree
+        /// isolines of the domain and the constrained ribbons are built.
         bool ribbon_init_placement;
         // Bezier degree of the blend functions in the cross (h) direction.
         // 0: use the cross-degree of the input -- the h-degree given for
@@ -92,6 +99,16 @@ namespace libcdgbs {
         /// are never deformed (s (1 - s) has no meaning on them). See
         /// compute_deformed_parameters.
         std::vector<std::vector<std::array<double, 2> > > deform_centers;
+        /// Initial placement: set only the scaling alpha, as in the paper,
+        /// and leave the shearing beta as it is. Default: both.
+        bool init_placement_alpha_only = false;
+        /// Form of the constrained ribbons (apply_constraints): the exact,
+        /// degree-elevated product (G1), or the approximation that keeps
+        /// the degree of the input (NG1) within ng1_tolerance degrees,
+        /// refining the knots at most ng1_max_refinements times.
+        ConstrainedRibbonOptions::Form constraint_form = ConstrainedRibbonOptions::Form::ExactG1;
+        double ng1_tolerance = 0.1;
+        size_t ng1_max_refinements = 3;
 
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
@@ -216,6 +233,7 @@ namespace libcdgbs {
 
     double global_inner_loop_scale = 1.0;
 
+    /// Mean alpha of every side after compute_initial_placement (1 before).
     std::vector<std::vector<double> > init_placement_scales;
 
     bool use_h_widths = true;
@@ -276,6 +294,161 @@ namespace libcdgbs {
     /// The same ribbon with the degree in U raised by one.
     static Ribbon elevate_ribbon_degree(const Ribbon& ribbon);
 
+    // ---- Constrained ribbons: see ConstrainedRibbon.hpp, src/RibbonConstraints.cpp ----
+    //
+    // The ribbons of the sides, as loaded, are DIRECTION BLENDS: each fixes
+    // the tangent plane along its side. A side can be given scalar
+    // functions alpha and beta (its constraint); apply_constraints then
+    // replaces its ribbon by the one with the cross derivative
+    // alpha D + beta R_s, which keeps that tangent plane. Without
+    // constraints nothing changes: `ribbons` are the input ribbons.
+    //
+    //   load_ribbons / read*            the sides and their direction blends
+    //   set_constraint(s), set_control_vector, compute_initial_placement
+    //                                   change the scalars only
+    //   apply_constraints               rebuilds `ribbons` from them
+    //   compute_blend_functions, evaluate_mesh
+    //
+    // apply_constraints may be called at any time after loading. The domain
+    // and the local parameters are not recomputed by it: they are those of
+    // the ribbons in effect when compute_domain_boundary ran. (For a patch
+    // without holes the domain depends on the tangent planes only, so it is
+    // the same for any constraints.)
+
+    /// See InputParams; may be changed before apply_constraints.
+    ConstrainedRibbonOptions::Form constraint_form = ConstrainedRibbonOptions::Form::ExactG1;
+    double ng1_tolerance = 0.1;
+    size_t ng1_max_refinements = 3;
+    bool init_placement_alpha_only = false;
+    /// compute_local_parameters has run the initial placement asked for by
+    /// ribbon_init_placement (it does so once per load_ribbons).
+    bool init_placement_done = false;
+
+    /// The direction blends, [loop][side]: the ribbons as loaded (after
+    /// merging and rescaling to the cross-degree). Empty until the first
+    /// apply_constraints; `ribbons` are then the constrained ones.
+    std::vector<std::vector<Ribbon> > direction_ribbons;
+    /// The scalar functions of every side, [loop][side]; empty scalars (and
+    /// an empty table) mean alpha = 1, beta = 0. Change them through
+    /// set_constraint, or directly and consistently (RibbonScalars::check).
+    std::vector<std::vector<RibbonScalars> > constraints;
+    /// What apply_constraints did, [loop][side].
+    std::vector<std::vector<ConstrainedRibbonReport> > constraint_reports;
+    /// The input ribbons that make up every side, in order, [loop][side]:
+    /// more than one where smooth corners were merged.
+    std::vector<std::vector<std::vector<size_t> > > side_inputs;
+    /// Data of .ngbs files that is kept but not interpreted: the "control
+    /// vector mode", and the control vectors listed with every input
+    /// ribbon, [loop][input ribbon].
+    int input_control_vector_mode = 0;
+    std::vector<std::vector<std::vector<ControlVector> > > input_control_vectors;
+
+    /// The direction blend of a side: its ribbon as loaded.
+    const Ribbon& direction_ribbon(size_t loop, size_t side) const;
+    /// Whether the side is a closed ribbon (periodic scalars).
+    bool closed_side(size_t loop) const;
+    /// The scalars of a side as they are in effect: those set, else the
+    /// identity in the default basis (RibbonScalars::identity, cubic).
+    RibbonScalars side_scalars(size_t loop, size_t side) const;
+    /// Sets the scalars of a side (empty: back to the identity). False,
+    /// with the side unchanged, if they are invalid or do not fit the side:
+    /// periodic scalars belong to closed ribbons and only to them; the
+    /// ribbon needs two control rows; a C1 loop of Bezier ribbons
+    /// (merge_inner_c1) cannot be constrained.
+    bool set_constraint(size_t loop, size_t side, const RibbonScalars& scalars, std::string* error = nullptr);
+    /// The same for every side ([loop][side], as the sides are after
+    /// merging); nothing is changed unless all of them are accepted.
+    bool set_constraints(const std::vector<std::vector<RibbonScalars> >& scalars, std::string* error = nullptr);
+    /// Rebuilds `ribbons` from the direction blends and the scalars, in the
+    /// form constraint_form (sides with the identity get their input ribbon
+    /// back, to the last bit), and brings the data that depends on the
+    /// control points up to date: num_cols and the sampled boundary cross
+    /// derivatives. The blend functions are kept if no ribbon changed its
+    /// degree or knots (and the patch is not a Displacement GBS), otherwise
+    /// they are cleared: call compute_blend_functions if blend_functions is
+    /// empty (calling it always is correct too), then evaluate. A side
+    /// whose ribbon cannot be built keeps its direction blend; the result
+    /// is then false and @p error names the side.
+    bool apply_constraints(std::string* error = nullptr);
+    /// The control vector of a side at s: the cross derivative
+    /// alpha D + beta R_s with respect to the h of the blends (before any
+    /// drawback), from the scalars as they are set, whether applied or not.
+    /// @p base (optional) receives the boundary point. For display, draw
+    /// base + vector / deg_h[loop][side]: the point of the second control
+    /// row.
+    Geometry::Vector3D control_vector(size_t loop, size_t side, double s, Geometry::Point3D* base = nullptr) const;
+    /// Changes the scalars of the side so that its control vector at s
+    /// becomes @p vector (its component in the tangent plane), by the local
+    /// edit of setScalarValues. With @p pin_ends the cross derivatives at
+    /// the corners of the side stay. Call apply_constraints afterwards.
+    bool set_control_vector(size_t loop, size_t side, double s, const Geometry::Vector3D& vector,
+                            bool pin_ends = true, std::string* error = nullptr);
+
+    /// Options of the initial placement.
+    struct InitialPlacementOptions {
+      /// Set only alpha (the paper's rule), not beta.
+      bool alpha_only = false;
+      /// Degree of the scalars of sides that have none yet.
+      size_t scalar_degree = 3;
+      /// Samples per side: at least min_samples, and samples_per_coefficient
+      /// for every coefficient of the scalars.
+      size_t min_samples = 33;
+      size_t samples_per_coefficient = 8;
+      /// If the fitted scalars deviate from a sample by more than this
+      /// fraction of the mean alpha, every knot span of the scalars is
+      /// halved and the fit repeated, at most max_refinements times.
+      double fit_tolerance = 0.05;
+      size_t max_refinements = 2;
+      /// Smallest angle, in degrees, that the vector to the isoline point
+      /// may make with the boundary (not used with alpha_only). Samples
+      /// below it -- next to a reflex corner, or in a very sharp one --
+      /// take the values of the nearest sample that meets it.
+      double min_angle = 15.0;
+    };
+    /// What the initial placement found for a side.
+    struct InitialPlacementSide {
+      bool placed = false;        ///< the scalars of the side were set
+      size_t samples = 0;         ///< isoline points found
+      size_t extended = 0;        ///< samples that took the values of a neighbour (reflex corners)
+      double fit_error = 0.0;     ///< largest deviation of the scalars from a sample
+      double mean_alpha = 1.0, min_alpha = 1.0, max_alpha = 1.0;
+      std::string note;           ///< why the side was left alone, if it was
+    };
+    /// [loop][side]; filled by compute_initial_placement.
+    std::vector<std::vector<InitialPlacementSide> > init_placement_report;
+
+    /// Initial placement after Section 4.1 of the paper. With d the
+    /// cross-degree of a side, the second control row of its ribbon stands
+    /// for the h = 1 / d isoline of the patch. For sampled parameters s the
+    /// domain point with the blend parameters (s, 1 / d) of the side is
+    /// located in the domain mesh, and the vector to it from the boundary
+    /// point (s, 0) is lifted to the tangent plane of the direction blend:
+    /// its component along the boundary goes to the unit tangent, its
+    /// inward normal component to the inward direction of the plane, and
+    /// its length is scaled by the ratio of the 3D to the 2D boundary
+    /// length there (the domain being a development of the boundary).
+    ///  - default: the lifted vector IS the first cross difference, so
+    ///    alpha and beta are its components in the basis (D, R_s). At a
+    ///    corner it runs along the adjacent side, as far as that side's
+    ///    parameterization says.
+    ///  - alpha_only: alpha = length of the lifted vector / length of the
+    ///    first cross difference of the direction blend (the paper's
+    ///    l_i / |D(s_i)|); beta is left as it is.
+    /// The samples are approximated by the scalars of the side (those set,
+    /// else the default basis), which become its constraint; alpha must
+    /// come out positive. Two special places: next to a reflex corner of
+    /// the domain the isoline turns around the corner, and the samples
+    /// there take the values of the nearest sample whose vector still
+    /// points into the domain (InitialPlacementOptions::min_angle); and where the
+    /// boundary curve of a merged side is only C0, beta is made to vanish
+    /// (sharpKnots), since the derivative R_s jumps there. To be called after compute_local_parameters (it
+    /// uses the parameters the blends use: deformed, with the drawback),
+    /// and to be followed by apply_constraints. Sides that cannot be placed
+    /// (see the report) keep their scalars and make the result false.
+    /// init_placement_scales receives the mean alpha of every side.
+    bool compute_initial_placement(const InitialPlacementOptions& options, std::string* error = nullptr);
+    bool compute_initial_placement(std::string* error = nullptr);
+
     bool debug_outputs = false;
 
     SurfGBS();
@@ -322,8 +495,8 @@ namespace libcdgbs {
     // ---- Closed (periodic) ribbons: see src/PeriodicRibbon.cpp ----
 
     /// Builds a closed ribbon, periodic in u, from m control columns and
-    /// m + 1 strictly increasing knots t_0 < ... < t_m (period t_m - t_0;
-    /// any offset and scale). @p cpts holds the columns one after the
+    /// m + 1 knots t_0 <= ... <= t_(m-1) < t_m (period t_m - t_0; any
+    /// offset and scale; a knot may repeat up to `degree` times). @p cpts holds the columns one after the
     /// other, @p rows points each (row 0 = the boundary curve); the v
     /// direction is a single Bezier span of degree rows - 1.
     /// CONVENTION: the basis function of column j is centred on knot t_j;
@@ -416,6 +589,8 @@ namespace libcdgbs {
     void resolve_self_intersections(size_t max_iter = 4);
     void position_inner_loops();
 
+    /// Runs compute_initial_placement with the default options; kept for
+    /// its name. The scales are the mean alpha of every side.
     void find_init_placement_scales();
 
     void merge_smooth_corners();

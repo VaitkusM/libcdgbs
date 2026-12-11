@@ -60,7 +60,7 @@ namespace libcdgbs {
 
 
   bool Example::say_hello(const std::string& input, const SurfGBS::InputParams& input_params, double uniform_drawback,
-                          const TemplatePatchOptions* template_options) {
+                          const TemplatePatchOptions* template_options, const ExampleConstraints* constraints) {
     // The drawbacks are applied after reading, when the sides are known,
     // so that a list that does not fit them is an error here rather than
     // a warning of the library.
@@ -97,6 +97,23 @@ namespace libcdgbs {
     if (!(gbs.*(format->reader))(path, params)) {
       std::cerr << "Error: could not read " << path << std::endl;
       return false;
+    }
+    if (constraints && constraints->constant) {
+      // Constant scalars on every side, before the domain is built.
+      for (size_t loop = 0; loop < gbs.num_loops; ++loop) {
+        for (size_t side = 0; side < gbs.num_sides[loop]; ++side) {
+          std::string problem;
+          const RibbonScalars scalars = RibbonScalars::constant(
+            gbs.direction_ribbon(loop, side), constraints->alpha, constraints->beta, 3, gbs.closed_side(loop));
+          if (!gbs.set_constraint(loop, side, scalars, &problem)) {
+            std::cerr << "Warning: " << problem << std::endl;
+          }
+        }
+      }
+      std::string problem;
+      if (!gbs.apply_constraints(&problem)) {
+        std::cerr << "Warning: constrained ribbons: " << problem << std::endl;
+      }
     }
     if (!input_params.drawback.empty()) {
       if (!gbs.set_drawback(input_params.drawback)) {
@@ -138,6 +155,74 @@ namespace libcdgbs {
     }
     for (auto v : gbs.meshDomain.vertices()) {
       gbs.meshDomain.point(v)[2] = 0.0;
+    }
+
+    // Control-vector edits, after the initial placement (which
+    // compute_local_parameters ran if it was asked for).
+    if (constraints && !constraints->edits.empty()) {
+      for (const auto& edit : constraints->edits) {
+        std::string problem;
+        bool ok = false;
+        if (edit.as_vector) {
+          ok = gbs.set_control_vector(edit.loop, edit.side, edit.s, edit.vector, true, &problem);
+        }
+        else if (edit.loop < gbs.num_loops && edit.side < gbs.num_sides[edit.loop]) {
+          RibbonScalars scalars = gbs.side_scalars(edit.loop, edit.side);
+          ScalarValue value;
+          value.s = edit.s;
+          value.alpha = edit.alpha;
+          value.beta = edit.beta;
+          ok = setScalarValues(scalars, value, true, &problem) &&
+               gbs.set_constraint(edit.loop, edit.side, scalars, &problem);
+        }
+        else {
+          problem = "no such side";
+        }
+        if (!ok) {
+          std::cerr << "Error: control vector on loop " << edit.loop << " side " << edit.side << ": "
+                    << problem << std::endl;
+          return false;
+        }
+      }
+      std::string problem;
+      if (!gbs.apply_constraints(&problem)) {
+        std::cerr << "Warning: constrained ribbons: " << problem << std::endl;
+      }
+    }
+    if (!gbs.direction_ribbons.empty()) {
+      // What the sides are blended with.
+      std::cout << "Constrained ribbons ("
+                << (gbs.constraint_form == ConstrainedRibbonOptions::Form::ExactG1 ? "exact, G1" : "approximate, NG1")
+                << "):" << std::endl;
+      for (size_t loop = 0; loop < gbs.num_loops; ++loop) {
+        for (size_t side = 0; side < gbs.num_sides[loop]; ++side) {
+          const RibbonScalars scalars = gbs.side_scalars(loop, side);
+          double a_min = 1e300, a_max = -1e300, b_min = 1e300, b_max = -1e300;
+          for (size_t i = 0; i <= 64; ++i) {
+            const double t = double(i) / 64.0;
+            a_min = std::min(a_min, scalars.alphaAt(t));
+            a_max = std::max(a_max, scalars.alphaAt(t));
+            b_min = std::min(b_min, scalars.betaAt(t));
+            b_max = std::max(b_max, scalars.betaAt(t));
+          }
+          const auto& rib = gbs.ribbons[loop][side];
+          std::cout << "  loop " << loop << " side " << side << ": alpha in [" << a_min << ", " << a_max
+                    << "], beta in [" << b_min << ", " << b_max << "]; ribbon of degree "
+                    << rib.basisU().degree() << " with " << rib.numControlPoints()[0] << " columns";
+          if (loop < gbs.constraint_reports.size() && side < gbs.constraint_reports[loop].size() &&
+              !gbs.constraint_reports[loop][side].built) {
+            std::cout << " -- NOT BUILT, the input ribbon is used";
+          }
+          else if (loop < gbs.constraint_reports.size() && side < gbs.constraint_reports[loop].size() &&
+              !gbs.constraint_reports[loop][side].exact) {
+            const auto& report = gbs.constraint_reports[loop][side];
+            std::cout << ", tangent plane off by at most " << report.max_angle << " degrees (mean "
+                      << report.mean_angle << ", " << report.refinements << " refinement(s)"
+                      << (report.within_tolerance ? "" : ", TOLERANCE NOT MET") << ")";
+          }
+          std::cout << std::endl;
+        }
+      }
     }
 
     gbs.compute_blend_functions();

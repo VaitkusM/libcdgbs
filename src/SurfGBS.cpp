@@ -83,6 +83,23 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
 {
   ribbons = ribbon_surfs;
 
+  // Constrained ribbons start afresh: the ribbons given are the direction
+  // blends, without scalar functions (see RibbonConstraints.cpp).
+  direction_ribbons.clear();
+  constraints.clear();
+  constraint_reports.clear();
+  init_placement_report.clear();
+  init_placement_scales.clear();
+  init_placement_done = false;
+  input_control_vector_mode = 0;
+  input_control_vectors.clear();
+  side_inputs.assign(ribbons.size(), {});
+  for (size_t loop = 0; loop < ribbons.size(); ++loop) {
+    for (size_t side = 0; side < ribbons[loop].size(); ++side) {
+      side_inputs[loop].push_back({ side });
+    }
+  }
+
   // Closed-ribbon loops: only single-sided inner loops qualify, and the
   // ribbon must be in the wrapped form of makePeriodicRibbon (domain
   // [0, 1], closed there).
@@ -191,6 +208,10 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::arclength_sampling = params.arclength_sampling;
   SurfGBS::merge_inner_c1 = params.merge_inner_c1;
   SurfGBS::ribbon_init_placement = params.ribbon_init_placement;
+  SurfGBS::init_placement_alpha_only = params.init_placement_alpha_only;
+  SurfGBS::constraint_form = params.constraint_form;
+  SurfGBS::ng1_tolerance = params.ng1_tolerance;
+  SurfGBS::ng1_max_refinements = params.ng1_max_refinements;
   SurfGBS::legacy_periodic_cut = params.legacy_periodic_cut;
   SurfGBS::base_refined_mu = params.base_refined_mu;
   SurfGBS::base_least_squares = params.base_least_squares;
@@ -538,8 +559,17 @@ void SurfGBS::init_data()
           // A closed ribbon is the whole loop: keep at least four samples
           // per knot span, however coarse the target length (the +1 is
           // the closing sample, which repeats the first).
-          side_res[loop][side] = std::max(side_res[loop][side],
-                                          4 * periodicRibbonColumns(rib) + 1);
+          // (Spans, not columns: a knot repeated in a ribbon of raised
+          // degree adds columns but no span.)
+          size_t spans = 0;
+          {
+            const auto& knots = rib.basisU().knots();
+            const size_t p = rib.basisU().degree();
+            for (size_t k = p; k < p + periodicRibbonColumns(rib); ++k) {
+              spans += knots[k + 1] > knots[k] ? 1 : 0;
+            }
+          }
+          side_res[loop][side] = std::max(side_res[loop][side], 4 * spans + 1);
         }
         //side_res[loop][side] = 200; //forcing 200 for now
         side_segment_res[loop][side][0] = side_res[loop][side];
@@ -974,6 +1004,22 @@ bool SurfGBS::compute_local_parameters()
   if(!compute_deformed_parameters()) {
     std::cerr << "Error computing deformed parameters" << std::endl;
     return false;
+  }
+
+  // Initial placement of the ribbons, now that the parameters exist: the
+  // scalar functions from the isolines, then the constrained ribbons. A
+  // side that cannot be placed keeps its ribbon. Once per loaded patch:
+  // computing the parameters again must not undo later edits of the
+  // scalars (call compute_initial_placement to place again).
+  if (ribbon_init_placement && !init_placement_done) {
+    init_placement_done = true;
+    std::string problem;
+    if (!compute_initial_placement(&problem)) {
+      std::cerr << "Warning: initial placement: " << problem << std::endl;
+    }
+    if (!apply_constraints(&problem)) {
+      std::cerr << "Warning: constrained ribbons: " << problem << std::endl;
+    }
   }
 
   return true;
@@ -1740,6 +1786,8 @@ void SurfGBS::merge_smooth_corners() {
     new_ribbons[loop].clear();
     new_ribbons[loop].push_back(ribbons[loop].front());
     std::vector<size_t> num_merged_sides(1, 1);
+    // The input ribbons of every merged side, in order (side_inputs).
+    std::vector<std::vector<size_t> > groups(1, std::vector<size_t>(1, 0));
     for(size_t side = 1; side < num_sides[loop]; ++side) {
       const auto side_m1 = prev(loop, side);
       // const auto side_p1 = next(loop, side);
@@ -1790,16 +1838,20 @@ void SurfGBS::merge_smooth_corners() {
         Geometry::BSSurface new_rib(deg_u1, deg_v, knots_u, knots_v, cpts);
         new_ribbons[loop].back() = new_rib;
         ++num_merged_sides.back();
+        groups.back().push_back(side);
       }
       else {
         new_ribbons[loop].push_back(ribbons[loop][side]);
         num_merged_sides.push_back(1);
+        groups.push_back(std::vector<size_t>(1, side));
         if (have_degrees) { new_degrees.push_back(input_deg_h[loop][side]); }
       }
     }
 
     // In step with new_ribbons also if the block below bails out.
     if (have_degrees) { input_deg_h[loop] = new_degrees; }
+    num_segments[loop] = num_merged_sides;
+    if (loop < side_inputs.size()) { side_inputs[loop] = groups; }
 
     {// Merge last and first ribbons if needed
       size_t side = 0;
@@ -1855,6 +1907,9 @@ void SurfGBS::merge_smooth_corners() {
         new_ribbons[loop].pop_back();
         num_merged_sides.front() += num_merged_sides.back();
         num_merged_sides.pop_back();
+        groups.back().insert(groups.back().end(), groups.front().begin(), groups.front().end());
+        groups.front() = groups.back();
+        groups.pop_back();
         if (have_degrees) {
           new_degrees.front() = new_degrees.back();
           new_degrees.pop_back();
@@ -1863,6 +1918,7 @@ void SurfGBS::merge_smooth_corners() {
     }
     num_segments[loop] = num_merged_sides;
     if (have_degrees) { input_deg_h[loop] = new_degrees; }
+    if (loop < side_inputs.size()) { side_inputs[loop] = groups; }
   }
   ribbons = new_ribbons;
   init_data();
@@ -2016,18 +2072,6 @@ void SurfGBS::compute_auto_h_widths(double turning_angle, double length_ratio)
       std::cout << "  " << windowed << " side(s) windowed" << std::endl;
     }
   }
-}
-
-void SurfGBS::find_init_placement_scales()
-{
-  init_placement_scales.clear();
-  init_placement_scales.resize(num_loops);
-  for(size_t loop = 0; loop < num_loops; ++loop) {
-    init_placement_scales[loop].resize(num_sides[loop], 1.0);
-  }
-
-  // TODO: Implement constant initial scaling based on distance of h = 0.33 points from closest pts on boundary
-  
 }
 
 inline size_t circular_index(size_t i, int offset, size_t n) {

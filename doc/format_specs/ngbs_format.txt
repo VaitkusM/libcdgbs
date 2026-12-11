@@ -40,3 +40,26 @@
 <ICP^{0} : double x 3>
 ...
 <ICP^{ni-1} : double x 3>
+
+
+Constrained ribbons
+-------------------
+
+The ribbons of an .ngbs file are direction blends: the two control rows of
+a ribbon give the boundary curve and, with the h-degree d, the direction
+D(s) = d (row 1 - row 0). The cross derivative of the side is
+
+    R_h(s) = alpha(s) D(s) + beta(s) R_s(s),
+
+R_s being the derivative of the boundary curve and alpha, beta the scalar
+B-splines stored after the ribbon (one degree and one knot vector for both,
+over [0, 1]; the third number of every coefficient line is 0). alpha = 1,
+beta = 0 is the stored ribbon itself. The reader applies other values as
+constraints of the side (libcdgbs/ConstrainedRibbon.hpp); where ribbons are
+merged at smooth corners, their alpha/beta must be Bezier functions of one
+degree, and are joined.
+
+The "control vector mode" and the list of control vectors (parameter and
+vector) are read and kept (SurfGBS::input_control_vector_mode,
+input_control_vectors) but not interpreted, and neither are the ribbon
+control points (ribCPs).

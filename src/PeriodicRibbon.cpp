@@ -1,8 +1,10 @@
 // Closed (periodic) ribbons and their periodic s-coordinate.
 //
 // A hole loop without corners is given as ONE ribbon that is periodic in
-// u: m control columns P_0 .. P_(m-1) and m + 1 knots t_0 < ... < t_m, the
-// last knot closing the period. Convention (fixed here; the .mgbs files do
+// u: m control columns P_0 .. P_(m-1) and m + 1 knots t_0 <= ... < t_m, the
+// last knot closing the period. (Knots may repeat, up to the degree; the
+// input files have simple knots, the degree-elevated constrained ribbons of
+// ConstrainedRibbon.hpp multiple ones.) Convention (fixed here; the .mgbs files do
 // not state one): the basis function of column j is centred on knot t_j.
 // With the normalized, periodically extended knots
 //     tau_j = (t_(j mod m) - t_0) / (t_m - t_0) + floor(j / m),
@@ -143,10 +145,22 @@ SurfGBS::Ribbon SurfGBS::makePeriodicRibbon(size_t degree, const Geometry::Doubl
   if (cpts.size() != m * rows) {
     throw std::invalid_argument("makePeriodicRibbon: expected (knots - 1) x rows control points");
   }
+  // Knots may repeat (up to `degree` times: the ribbon is then less smooth
+  // there, as the degree-elevated ribbons of ConstrainedRibbon.hpp are),
+  // but the period must be positive and close with a new knot, so that t_0
+  // is the first knot of its value in the periodic sequence.
+  size_t run = 1;
   for (size_t j = 0; j < m; ++j) {
-    if (!(knots[j] < knots[j + 1])) {
-      throw std::invalid_argument("makePeriodicRibbon: knots must increase strictly");
+    if (!(knots[j] <= knots[j + 1])) {
+      throw std::invalid_argument("makePeriodicRibbon: knots must not decrease");
     }
+    run = (j > 0 && knots[j] == knots[j - 1]) ? run + 1 : 1;
+    if (run > degree) {
+      throw std::invalid_argument("makePeriodicRibbon: a knot is repeated more often than the degree");
+    }
+  }
+  if (!(knots[m - 1] < knots[m])) {
+    throw std::invalid_argument("makePeriodicRibbon: the last knot must be greater than the one before");
   }
   const long long p = static_cast<long long>(degree);
 

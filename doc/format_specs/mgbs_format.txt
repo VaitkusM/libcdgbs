@@ -32,12 +32,15 @@ Closed (periodic) ribbons
 An inner loop without corners is given as ONE side whose ribbon is periodic
 in s. Such a side is recognized by its knot line: it does not start with
 <s-degree> + 1 equal knots (as every clamped ribbon does), but lists K
-strictly increasing knots
+knots
 
 <t_0> <t_1> ... <t_{K-1}>
 
-of one period; any offset and scale are allowed (the period t_{K-1} - t_0
-is normalized to 1). Each layer then has K control points, the last one
+of one period, usually strictly increasing; any offset and scale are
+allowed (the period t_{K-1} - t_0 is normalized to 1). A knot may be
+repeated, at most <s-degree> times, and the last knot must be greater than
+the one before it (the files written for degree-elevated constrained
+ribbons have such knots). Each layer then has K control points, the last one
 repeating the first:
 
 <C_{0,0} : double x 3>
