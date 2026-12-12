@@ -1244,10 +1244,32 @@ void testInitialPlacement() {
         Mesh mesh;
         check(build(surf, ell, quietParams(0.4), mesh), "L shape: built");
         std::string error;
+        // By default the scalars are not refined: they keep the knots of
+        // the ribbon, also on the two sides at the corner, where they fit
+        // the samples poorly.
         check(surf.compute_initial_placement(&error), "L shape: every side placed (" + error + ")");
         for (size_t side = 0; side < 6; ++side) {
             const auto& report = surf.init_placement_report[0][side];
             check(report.placed && report.min_alpha > 0.05, "L shape: positive scaling on side " + std::to_string(side));
+            check(surf.constraints[0][side].knots == RibbonScalars::identity(surf.direction_ribbon(0, side)).knots,
+                  "L shape: scalars not refined by default on side " + std::to_string(side));
+        }
+        check(surf.init_placement_report[0][2].extended + surf.init_placement_report[0][3].extended > 0,
+              "L shape: samples at the reflex corner extended");
+        const double coarse_error = surf.init_placement_report[0][2].fit_error;
+        // With refinement allowed the scalars follow the samples there.
+        for (size_t side = 0; side < 6; ++side) { surf.set_constraint(0, side, RibbonScalars()); }
+        SurfGBS::InitialPlacementOptions refining;
+        refining.max_refinements = 2;
+        check(surf.compute_initial_placement(refining, &error), "L shape: every side placed, refining (" + error + ")");
+        check(surf.constraints[0][2].size() > 4 && surf.constraints[0][3].size() > 4 &&
+                  surf.constraints[0][0].size() == 4,
+              "L shape: scalars refined at the reflex corner only");
+        checkBelow(surf.init_placement_report[0][2].fit_error, 0.6 * coarse_error, "L shape: the refined scalars fit better");
+        for (size_t side = 0; side < 6; ++side) {
+            const auto& report = surf.init_placement_report[0][side];
+            check(report.placed && report.min_alpha > 0.05,
+                  "L shape: positive scaling on side " + std::to_string(side) + ", refining");
             // No wild shear at the ends: the cross derivative keeps a clear
             // angle to the boundary.
             for (double s : {0.0, 1.0}) {

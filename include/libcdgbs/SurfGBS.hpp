@@ -397,11 +397,18 @@ namespace libcdgbs {
       /// for every coefficient of the scalars.
       size_t min_samples = 33;
       size_t samples_per_coefficient = 8;
-      /// If the fitted scalars deviate from a sample by more than this
-      /// fraction of the mean alpha, every knot span of the scalars is
-      /// halved and the fit repeated, at most max_refinements times.
+      /// How often the knots of the scalars may be refined: while the
+      /// fitted scalars deviate from a sample by more than fit_tolerance
+      /// times the mean alpha, every knot span of the scalars is halved and
+      /// the fit repeated. 0, the default: never, so that the scalars keep
+      /// the knots they have (those of the ribbon, for a side without
+      /// scalars) and InitialPlacementSide::fit_error tells how well they
+      /// fit. Refinement helps most on a side that ends in a reflex corner
+      /// of the domain, where the samples change abruptly. Refined scalars
+      /// carry more control vectors, and in the exact (G1) form their knots
+      /// become knots of the ribbon.
       double fit_tolerance = 0.05;
-      size_t max_refinements = 2;
+      size_t max_refinements = 0;
       /// Smallest angle, in degrees, that the vector to the isoline point
       /// may make with the boundary (not used with alpha_only). Samples
       /// below it -- next to a reflex corner, or in a very sharp one --

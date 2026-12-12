@@ -236,9 +236,13 @@ this vector becomes the first cross difference, which sets both `alpha` and
 parameterization says. `init_placement_alpha_only` (`--placement alpha`) is
 the rule of the paper: `alpha` is the length of the lifted vector divided
 by that of the direction blend's, and `beta` stays. The sampled values are
-approximated by the scalars of the side; if the fit is poor (more than 5%
-of the mean `alpha` off a sample), the knot spans of the scalars are
-halved, at most twice (`InitialPlacementOptions`). Two special places:
+approximated by the scalars of the side, which by default keep their knots
+(those of the ribbon, for a side without scalars); the largest deviation
+from a sample is reported (`InitialPlacementSide::fit_error`). With
+`InitialPlacementOptions::max_refinements` above its default of 0, the knot
+spans of the scalars are halved while the fit is poor (more than 5% of the
+mean `alpha` off a sample), at most that many times; this helps most on a
+side that ends in a reflex corner of the domain. Two special places:
 next to a reflex corner of the domain the isoline turns around the corner,
 and the samples there take the values of the nearest sample whose vector
 still points into the domain; and where the boundary curve of a side merged
