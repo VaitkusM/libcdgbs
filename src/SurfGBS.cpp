@@ -209,6 +209,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::merge_inner_c1 = params.merge_inner_c1;
   SurfGBS::ribbon_init_placement = params.ribbon_init_placement;
   SurfGBS::init_placement_alpha_only = params.init_placement_alpha_only;
+  SurfGBS::init_placement_pinned_ends = params.init_placement_pinned_ends;
   SurfGBS::constraint_form = params.constraint_form;
   SurfGBS::ng1_tolerance = params.ng1_tolerance;
   SurfGBS::ng1_max_refinements = params.ng1_max_refinements;

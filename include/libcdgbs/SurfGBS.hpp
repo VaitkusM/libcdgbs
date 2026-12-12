@@ -102,6 +102,8 @@ namespace libcdgbs {
         /// Initial placement: set only the scaling alpha, as in the paper,
         /// and leave the shearing beta as it is. Default: both.
         bool init_placement_alpha_only = false;
+        /// Initial placement by the flag: InitialPlacementOptions::pinned_ends.
+        size_t init_placement_pinned_ends = 0;
         /// Form of the constrained ribbons (apply_constraints): the exact,
         /// degree-elevated product (G1), or the approximation that keeps
         /// the degree of the input (NG1). By default the NG1 form keeps the
@@ -327,6 +329,7 @@ namespace libcdgbs {
     size_t ng1_max_refinements = 0;
     bool ng1_keep_end_derivatives = false;
     bool init_placement_alpha_only = false;
+    size_t init_placement_pinned_ends = 0;
     /// compute_local_parameters has run the initial placement asked for by
     /// ribbon_init_placement (it does so once per load_ribbons).
     bool init_placement_done = false;
@@ -386,10 +389,12 @@ namespace libcdgbs {
     Geometry::Vector3D control_vector(size_t loop, size_t side, double s, Geometry::Point3D* base = nullptr) const;
     /// Changes the scalars of the side so that its control vector at s
     /// becomes @p vector (its component in the tangent plane), by the local
-    /// edit of setScalarValues. With @p pin_ends the cross derivatives at
-    /// the corners of the side stay. Call apply_constraints afterwards.
+    /// edit of setScalarValues. @p pinned_ends: how many coefficients of
+    /// the scalars at each end of the side are left alone (1: the cross
+    /// derivatives at the corners stay; 2: the twists as well; see PINNED
+    /// ENDS in ConstrainedRibbon.hpp). Call apply_constraints afterwards.
     bool set_control_vector(size_t loop, size_t side, double s, const Geometry::Vector3D& vector,
-                            bool pin_ends = true, std::string* error = nullptr);
+                            size_t pinned_ends = 1, std::string* error = nullptr);
 
     /// Options of the initial placement.
     struct InitialPlacementOptions {
@@ -413,6 +418,15 @@ namespace libcdgbs {
       /// become knots of the ribbon.
       double fit_tolerance = 0.05;
       size_t max_refinements = 0;
+      /// How many coefficients of the scalars at each end of an open side
+      /// the placement leaves as they are (PINNED ENDS in
+      /// ConstrainedRibbon.hpp): 0, the default, none -- the cross
+      /// derivatives at the corners are placed like the rest; 1 keeps
+      /// them; 2 keeps the twists at the corners as well. A side whose
+      /// scalars then have no free coefficient (cubic scalars without
+      /// interior knots, with 2) is not placed, unless max_refinements
+      /// lets it gain knots.
+      size_t pinned_ends = 0;
       /// Smallest angle, in degrees, that the vector to the isoline point
       /// may make with the boundary (not used with alpha_only). Samples
       /// below it -- next to a reflex corner, or in a very sharp one --

@@ -579,6 +579,29 @@ void testScalars() {
         samples.resize(20); // only the first third of the side
         fitted = RibbonScalars::identity(base, 3, periodic);
         check(fitScalars(fitted, samples) && fitted.check().empty(), name + "fit with a gap in the data");
+        // Pinned ends: those coefficients keep the values they have.
+        if (!periodic) {
+            for (size_t pins : {size_t(1), size_t(2)}) {
+                RibbonScalars basis = RibbonScalars::identity(base, 3, false);
+                refineScalars(basis); // room between the pinned ends
+                const RibbonScalars before = basis;
+                double error = 0.0;
+                check(fitScalars(basis, samples, true, true, 1e-8, &error, {}, pins),
+                      name + "fit with " + std::to_string(pins) + " pinned coefficient(s) per end");
+                bool kept = true, changed = false;
+                for (size_t i = 0; i < basis.size(); ++i) {
+                    const bool pinned = i < pins || i + pins >= basis.size();
+                    if (pinned) { kept = kept && basis.alpha[i] == before.alpha[i] && basis.beta[i] == before.beta[i]; }
+                    else { changed = changed || basis.alpha[i] != before.alpha[i]; }
+                }
+                check(kept && changed, name + "pinned coefficients kept, the others fitted");
+            }
+            RibbonScalars all = RibbonScalars::identity(wavyRibbon(3, bezierKnots(3)), 3, false);
+            const RibbonScalars before = all;
+            check(fitScalars(all, samples, true, true, 1e-8, nullptr, {}, 2) && all.alpha == before.alpha &&
+                      all.beta == before.beta,
+                  name + "every coefficient pinned: nothing changes");
+        }
     }
 
     // Merged sides: two Bezier pieces become one C0 spline over halves.
@@ -761,12 +784,133 @@ void testControlVectors() {
         value.s = 0.0;
         std::string error;
         const RibbonScalars before = edited;
-        check(!setScalarValues(edited, value, true, &error) && !error.empty() && edited.alpha == before.alpha,
+        check(!setScalarValues(edited, value, 1, &error) && !error.empty() && edited.alpha == before.alpha,
               "scalar edit at a pinned end is refused");
-        check(setScalarValues(edited, value, false), "scalar edit at a free end");
+        check(setScalarValues(edited, value, 0), "scalar edit at a free end");
         checkNear(edited.alphaAt(0.0), 2.0, 1e-12, "scalar edit at a free end: alpha");
         value.s = 1.5;
-        check(!setScalarValues(edited, value, false), "scalar edit outside [0, 1] is refused");
+        check(!setScalarValues(edited, value, 0), "scalar edit outside [0, 1] is refused");
+    }
+
+    // Two coefficients pinned at each end: the end values and the end
+    // derivatives of the scalars stay, and with them the 2 x 2 corner
+    // control points of the ribbon -- the cross derivatives and the twists
+    // at the corners of the patch.
+    {
+        const auto endJet = [](const RibbonScalars& f, double s, double out[4]) {
+            const double h = 1e-7, t = s == 0.0 ? h : 1.0 - h;
+            out[0] = f.alphaAt(s);
+            out[1] = f.betaAt(s);
+            out[2] = (f.alphaAt(t) - f.alphaAt(s)) / (t - s);
+            out[3] = (f.betaAt(t) - f.betaAt(s)) / (t - s);
+        };
+        RibbonScalars edited = start; // knots at 0.2, 0.45, 0.7: seven coefficients
+        const std::vector<double> g = edited.greville();
+        ScalarValue value;
+        value.s = g[3];
+        value.alpha = 2.2;
+        value.beta = -0.4;
+        check(setScalarValues(edited, value, 2), "pinned twists: an interior coefficient is edited");
+        checkNear(edited.alphaAt(g[3]), 2.2, 1e-12, "pinned twists: its value");
+        bool ends = true;
+        for (size_t i : {size_t(0), size_t(1), edited.size() - 2, edited.size() - 1}) {
+            ends = ends && edited.alpha[i] == start.alpha[i] && edited.beta[i] == start.beta[i];
+        }
+        check(ends, "pinned twists: two coefficients at each end untouched");
+        for (double s : {0.0, 1.0}) {
+            double a[4], b[4];
+            endJet(start, s, a);
+            endJet(edited, s, b);
+            for (int k = 0; k < 4; ++k) { checkNear(b[k], a[k], 1e-9, "pinned twists: end value and derivative stay"); }
+        }
+        // The coefficient next to an end is not available ...
+        RibbonScalars refused = start;
+        value.s = g[1];
+        std::string error;
+        check(!setScalarValues(refused, value, 2, &error) && !error.empty() && refused.alpha == start.alpha,
+              "pinned twists: the second coefficient cannot be edited");
+        check(setScalarValues(refused, value, 1), "pinned twists: it can with the end values alone pinned");
+        // ... nor is anything of a cubic without interior knots.
+        RibbonScalars bezier = wavyScalars(wavyRibbon(3, bezierKnots(3)), 3, false);
+        const RibbonScalars bezier_start = bezier;
+        value.s = 0.5;
+        check(!setScalarValues(bezier, value, 2) && !interpolateScalarValues(bezier, {value}, 2) &&
+                  bezier.alpha == bezier_start.alpha,
+              "pinned twists: a cubic without knots has no freedom left");
+        check(insertScalarKnot(bezier, 0.5) && setScalarValues(bezier, value, 2), "pinned twists: a knot gives it");
+        checkNear(bezier.alphaAt(0.5), value.alpha, 1e-12, "pinned twists: the value after the knot");
+        check(bezier.alpha[0] == bezier_start.alpha[0] && bezier.alpha.back() == bezier_start.alpha.back(),
+              "pinned twists: the ends after the knot");
+
+        // Several values at once.
+        RibbonScalars several = start;
+        std::vector<ScalarValue> values(2);
+        values[0].s = 0.3;
+        values[0].alpha = 1.9;
+        values[0].beta = 0.2;
+        values[1].s = 0.62;
+        values[1].alpha = 0.7;
+        values[1].beta = -0.3;
+        check(interpolateScalarValues(several, values, 2), "pinned twists: several values");
+        checkNear(several.alphaAt(0.3), 1.9, 1e-10, "pinned twists: several values met");
+        checkNear(several.betaAt(0.62), -0.3, 1e-10, "pinned twists: several values met (beta)");
+        ends = true;
+        for (size_t i : {size_t(0), size_t(1), several.size() - 2, several.size() - 1}) {
+            ends = ends && several.alpha[i] == start.alpha[i] && several.beta[i] == start.beta[i];
+        }
+        check(ends, "pinned twists: several values leave the ends");
+
+        // The ribbon: starting from the direction blend itself (the
+        // identity), an edit with pinned twists leaves the 2 x 2 corner
+        // control points of the input where they are, in the fitted form
+        // with its end derivatives kept, and the end value and derivative
+        // of the second row in the exact form.
+        RibbonScalars free = RibbonScalars::identity(ribbon);
+        ControlVector cv;
+        cv.s = free.greville()[3];
+        cv.vector = controlVector(ribbon, free, 3, cv.s) * 1.6 + frameAt(ribbon, cv.s).rs * 0.3;
+        RibbonScalars one_pinned = free;
+        check(setControlVector(ribbon, free, 3, cv, 2), "pinned twists: control vector set");
+        ConstrainedRibbonOptions options;
+        options.form = Form::ApproxNG1;
+        options.ng1_keep_end_derivatives = true;
+        options.ng1_tolerance = 180.0;
+        Ribbon built;
+        ConstrainedRibbonReport report;
+        check(buildConstrainedRibbon(ribbon, free, options, built, &report) && report.end_derivatives_kept,
+              "pinned twists: fitted ribbon built");
+        const size_t last = ribbon.numControlPoints()[0] - 1;
+        double corner = 0.0, interior = 0.0;
+        for (size_t c = 0; c <= last; ++c) {
+            const double moved = (built.controlPoint(c, 1) - ribbon.controlPoint(c, 1)).norm();
+            (c <= 1 || c + 1 >= last ? corner : interior) = std::max(c <= 1 || c + 1 >= last ? corner : interior, moved);
+        }
+        checkBelow(corner, 1e-12, "pinned twists: the corner control points of the input stay");
+        check(interior > 1e-3, "pinned twists: the interior follows the control vector");
+        options.form = Form::ExactG1;
+        check(buildConstrainedRibbon(ribbon, free, options, built), "pinned twists: exact ribbon built");
+        for (double s : {0.0, 1.0}) {
+            const double h = 1e-6, t = s == 0.0 ? h : 1.0 - h;
+            const auto row1 = [](const Ribbon& r, double u) {
+                const Frame f = frameAt(r, u);
+                return f.c + f.dv;
+            };
+            checkBelow((row1(built, s) - row1(ribbon, s)).norm(), 1e-12, "pinned twists: exact end value");
+            checkBelow(((row1(built, t) - row1(built, s)) - (row1(ribbon, t) - row1(ribbon, s))).norm() / h, 1e-5,
+                       "pinned twists: exact end derivative");
+        }
+        // With the end values alone pinned, an edit next to the corner
+        // changes the twist there: the second corner column moves.
+        cv.s = one_pinned.greville()[1];
+        cv.vector = controlVector(ribbon, one_pinned, 3, cv.s) * 1.6;
+        options.form = Form::ApproxNG1;
+        check(setControlVector(ribbon, one_pinned, 3, cv, 1) &&
+                  buildConstrainedRibbon(ribbon, one_pinned, options, built),
+              "pinned end values: an edit next to the corner");
+        checkBelow((built.controlPoint(0, 1) - ribbon.controlPoint(0, 1)).norm(), 1e-12,
+                   "pinned end values: the corner cross derivative stays");
+        check((built.controlPoint(1, 1) - ribbon.controlPoint(1, 1)).norm() > 1e-3,
+              "pinned end values: the twist does not");
     }
 
     // Several control vectors at once.
@@ -1285,6 +1429,46 @@ void testBookkeeping() {
 void testInitialPlacement() {
     const double depth = 1.5, shear = 0.6;
     const double inside[4] = {2.0, 4.0, 2.0, 4.0};
+    // Pinned ends: the placement leaves the corner values (1) or the
+    // corner values and derivatives (2) of the scalars as they are.
+    for (size_t pins : {size_t(1), size_t(2)}) {
+        const std::string name = "placement, " + std::to_string(pins) + " pinned: ";
+        SurfGBS surf;
+        Mesh mesh;
+        SurfGBS::InputParams params = quietParams(0.3);
+        params.use_h_widths = false;
+        check(build(surf, rectangle(depth, shear), params, mesh), name + "built");
+        SurfGBS::InitialPlacementOptions options;
+        options.pinned_ends = pins;
+        std::string error;
+        // The sides are cubics without knots: four coefficients each.
+        const bool all = surf.compute_initial_placement(options, &error);
+        if (pins == 2) {
+            check(!all && !error.empty() && !surf.init_placement_report[0][0].placed &&
+                      (surf.constraints.empty() || surf.constraints[0][0].empty()),
+                  name + "no free coefficient, not placed");
+            options.max_refinements = 1; // a knot in the middle: one free coefficient
+            check(surf.compute_initial_placement(options, &error), name + "placed with a refinement (" + error + ")");
+        }
+        else {
+            check(all, name + "placed (" + error + ")");
+        }
+        for (size_t side = 0; side < 4; ++side) {
+            const RibbonScalars& scalars = surf.constraints[0][side];
+            check(surf.init_placement_report[0][side].placed && scalars.size() == (pins == 2 ? 5u : 4u),
+                  name + "side placed");
+            bool kept = !scalars.empty();
+            for (size_t i = 0; kept && i < scalars.size(); ++i) {
+                // (To rounding: a refinement recomputes the coefficients.)
+                if (i < pins || i + pins >= scalars.size()) {
+                    kept = std::abs(scalars.alpha[i] - 1.0) < 1e-12 && std::abs(scalars.beta[i]) < 1e-12;
+                }
+            }
+            check(kept, name + "the pinned coefficients are those of the input");
+            check(std::abs(scalars.alphaAt(0.5) - 1.0) > 0.05, name + "the interior is placed");
+        }
+        check(surf.apply_constraints(&error), name + "applied");
+    }
     for (bool alpha_only : {false, true}) {
         const std::string name = alpha_only ? "placement, alpha only: " : "placement: ";
         SurfGBS surf;

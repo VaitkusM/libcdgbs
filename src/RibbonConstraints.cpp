@@ -212,7 +212,7 @@ Geometry::Vector3D SurfGBS::control_vector(size_t loop, size_t side, double s, G
 }
 
 bool SurfGBS::set_control_vector(size_t loop, size_t side, double s, const Geometry::Vector3D& vector,
-                                 bool pin_ends, std::string* error)
+                                 size_t pinned_ends, std::string* error)
 {
   if (loop >= num_loops || loop >= ribbons.size() || side >= ribbons[loop].size()) {
     setError(error, "no such side: " + sideName(loop, side));
@@ -223,7 +223,7 @@ bool SurfGBS::set_control_vector(size_t loop, size_t side, double s, const Geome
   cv.s = s;
   cv.vector = vector;
   std::string problem;
-  if (!setControlVector(direction_ribbon(loop, side), scalars, deg_h[loop][side], cv, pin_ends, &problem)) {
+  if (!setControlVector(direction_ribbon(loop, side), scalars, deg_h[loop][side], cv, pinned_ends, &problem)) {
     setError(error, sideName(loop, side) + ": " + problem);
     return false;
   }
@@ -234,6 +234,7 @@ bool SurfGBS::compute_initial_placement(std::string* error)
 {
   InitialPlacementOptions options;
   options.alpha_only = init_placement_alpha_only;
+  options.pinned_ends = init_placement_pinned_ends;
   return compute_initial_placement(options, error);
 }
 
@@ -346,6 +347,13 @@ bool SurfGBS::compute_initial_placement(const InitialPlacementOptions& options, 
 
       bool placed = false;
       for (size_t round = 0; !placed; ++round) {
+        // With the ends pinned the scalars may have nothing left to place.
+        if (!closed && scalars.size() <= 2 * options.pinned_ends) {
+          if (round < options.max_refinements && refineScalars(scalars)) { continue; }
+          skip(loop, side, "the scalar functions have no free coefficient between the pinned ends "
+                           "(add knots or raise the degree)");
+          break;
+        }
         // Sample parameters: uniform, the ends included on an open side.
         const size_t count = std::max<size_t>(std::max<size_t>(options.min_samples, 2),
                                               options.samples_per_coefficient * scalars.freedom());
@@ -508,7 +516,8 @@ bool SurfGBS::compute_initial_placement(const InitialPlacementOptions& options, 
         if (!options.alpha_only) { beta_zeros = sharpKnots(direction, closed); }
         RibbonScalars fitted = scalars;
         double fit_error = 0.0;
-        if (!fitScalars(fitted, values, true, !options.alpha_only, 1e-8, &fit_error, beta_zeros)) {
+        if (!fitScalars(fitted, values, true, !options.alpha_only, 1e-8, &fit_error, beta_zeros,
+                        closed ? 0 : options.pinned_ends)) {
           skip(loop, side, beta_zeros.empty()
                                ? "the scalar functions could not be fitted"
                                : "the scalar functions could not be fitted (they need a knot of full "

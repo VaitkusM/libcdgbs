@@ -86,6 +86,9 @@ void printUsage(const char* prog) {
         << "                          approximate ribbon, in degrees [0.1]\n"
         << "  --ng1-refinements <n>   how often its knots may be refined to meet\n"
         << "                          the tolerance; 0 keeps the knots [0]\n"
+        << "  --placement-pins <n>    coefficients of alpha/beta the placement keeps at\n"
+        << "                          each end of a side: 1 the corner cross\n"
+        << "                          derivatives, 2 the corner twists as well [0]\n"
         << "  --alpha <x>, --beta <x> constant scaling / shearing of the cross\n"
         << "                          derivative on every side [1, 0]\n"
         << "  --cv <l>,<s>,<u>,<a>,<b>\n"
@@ -268,6 +271,14 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
             params.init_placement_alpha_only = value == "alpha";
+            ++i;
+            continue;
+        }
+        if (arg == "--placement-pins") {
+            if (i + 1 >= argc || !parseCount(argv[i + 1], params.init_placement_pinned_ends)) {
+                std::cerr << "Error: " << arg << " needs a count (0, 1 or 2)" << std::endl;
+                return 1;
+            }
             ++i;
             continue;
         }

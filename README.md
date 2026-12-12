@@ -226,6 +226,21 @@ for several vectors at once, by the smallest change of all coefficients
 (`setControlVectors`). The values at the corners of a side are pinned by
 default.
 
+**Pinned ends.** The edits and the initial placement can leave the corners
+of the patch alone. `pinned_ends` (an argument of `setScalarValues`,
+`interpolateScalarValues`, `setControlVector(s)`, `set_control_vector` and
+`fitScalars`; `InitialPlacementOptions::pinned_ends`,
+`InputParams::init_placement_pinned_ends`, `--placement-pins`) is the
+number of coefficients of `alpha` and `beta` kept at each end of an open
+side: 1 keeps the end values, i.e. the cross derivatives at the corners
+(the default of the edits); 2 keeps the end derivatives as well, i.e. the
+twists, so that the 2 x 2 corner control points of the ribbon stay (in the
+approximate form together with `ng1_keep_end_derivatives`); 0 keeps
+nothing (the default of the placement). Cubic scalars without interior
+knots have only four coefficients: with 2 they have no freedom left, an
+edit is refused and the placement skips the side, until knots are added
+or the degree is raised.
+
 **Initial placement** (`InputParams::ribbon_init_placement`,
 `--init-placement`; Section 4.1 of the paper). With cross-degree `d`, the
 second control row of a ribbon stands for the `h = 1/d` isoline of the

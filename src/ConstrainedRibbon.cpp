@@ -729,7 +729,7 @@ bool buildApproximate(const Ribbon& direction, const RibbonScalars& scalars,
 /// The weights of a local edit at s: which independent coefficients move,
 /// and by how much per unit change of the value (Piegl and Tiller, 11.2,
 /// with the proportion taken from the Greville abscissae).
-bool editWeights(const RibbonScalars& scalars, double s, bool pin_ends, std::vector<double>& weights,
+bool editWeights(const RibbonScalars& scalars, double s, size_t pinned_ends, std::vector<double>& weights,
                  std::string* error) {
     const Basis basis(scalars.degree, scalars.knots);
     const size_t n = basis.count();
@@ -751,7 +751,7 @@ bool editWeights(const RibbonScalars& scalars, double s, bool pin_ends, std::vec
     for (int e = 0; e < 2; ++e) {
         const size_t i = k + size_t(e);
         if (i >= n || share[e] == 0.0) { continue; }
-        if (pin_ends && !scalars.periodic && (i == 0 || i + 1 == n)) { continue; }
+        if (!scalars.periodic && (i < pinned_ends || i + pinned_ends >= n)) { continue; }
         W[own(i)] += share[e];
     }
     // The value moves by sum_j W_j N_j(s) per unit of the common factor.
@@ -986,7 +986,8 @@ std::vector<double> sharpKnots(const Ribbon& direction, bool periodic) {
 }
 
 bool fitScalars(RibbonScalars& scalars, const std::vector<ScalarValue>& samples, bool fit_alpha,
-                bool fit_beta, double smoothing, double* max_error, const std::vector<double>& beta_zeros) {
+                bool fit_beta, double smoothing, double* max_error, const std::vector<double>& beta_zeros,
+                size_t pinned_ends) {
     if (scalars.empty() || !scalars.check().empty() || samples.size() < 2 || !(smoothing >= 0.0)) {
         return false;
     }
@@ -1034,26 +1035,64 @@ bool fitScalars(RibbonScalars& scalars, const std::vector<ScalarValue>& samples,
         a(r, Eigen::Index(i1)) -= 2.0 * penalty_weight;
         a(r, Eigen::Index(i2)) += penalty_weight;
     }
-    Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(a);
-    if (size_t(qr.rank()) < distinct) { return false; }
-    Eigen::MatrixXd solution = qr.solve(rhs);
-    if (!solution.allFinite()) { return false; }
-    if (fit_beta && !beta_zeros.empty()) {
-        // beta again, without the columns of its pinned coefficients.
-        std::vector<Eigen::Index> kept;
-        for (size_t j = 0; j < distinct; ++j) {
-            if (!beta_pinned[j]) { kept.push_back(Eigen::Index(j)); }
+    // Coefficients that keep a value: those at the ends of an open side, on
+    // request (their current values), and those of beta at its zeros.
+    std::vector<bool> end_pinned(distinct, false);
+    bool any_end = false;
+    if (!scalars.periodic) {
+        for (size_t j = 0; j < n; ++j) {
+            if (j < pinned_ends || j + pinned_ends >= n) { end_pinned[j] = any_end = true; }
         }
+    }
+    Eigen::MatrixXd solution = Eigen::MatrixXd::Zero(Eigen::Index(distinct), 2);
+    // One function: the least-squares coefficients with some of them given.
+    const auto solve = [&](Eigen::Index function, const std::vector<bool>& given, const Eigen::VectorXd& values) {
+        std::vector<Eigen::Index> kept;
+        Eigen::VectorXd right = rhs.col(function);
+        for (size_t j = 0; j < distinct; ++j) {
+            if (given[j]) {
+                right -= a.col(Eigen::Index(j)) * values(Eigen::Index(j));
+                solution(Eigen::Index(j), function) = values(Eigen::Index(j));
+            }
+            else {
+                kept.push_back(Eigen::Index(j));
+            }
+        }
+        if (kept.empty()) { return true; }
         Eigen::MatrixXd reduced(a.rows(), Eigen::Index(kept.size()));
         for (size_t c = 0; c < kept.size(); ++c) { reduced.col(Eigen::Index(c)) = a.col(kept[c]); }
-        solution.col(1).setZero();
-        if (!kept.empty()) {
-            Eigen::ColPivHouseholderQR<Eigen::MatrixXd> beta_qr(reduced);
-            if (size_t(beta_qr.rank()) < kept.size()) { return false; }
-            const Eigen::VectorXd beta_solution = beta_qr.solve(rhs.col(1));
-            if (!beta_solution.allFinite()) { return false; }
-            for (size_t c = 0; c < kept.size(); ++c) { solution(kept[c], 1) = beta_solution(Eigen::Index(c)); }
+        Eigen::ColPivHouseholderQR<Eigen::MatrixXd> reduced_qr(reduced);
+        if (size_t(reduced_qr.rank()) < kept.size()) { return false; }
+        const Eigen::VectorXd part = reduced_qr.solve(right);
+        if (!part.allFinite()) { return false; }
+        for (size_t c = 0; c < kept.size(); ++c) { solution(kept[c], function) = part(Eigen::Index(c)); }
+        return true;
+    };
+    if (!any_end) {
+        // Nothing pinned at the ends: both functions from one factorization
+        // (beta again below if it has zeros).
+        Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(a);
+        if (size_t(qr.rank()) < distinct) { return false; }
+        solution = qr.solve(rhs);
+        if (!solution.allFinite()) { return false; }
+    }
+    else if (fit_alpha) {
+        Eigen::VectorXd values = Eigen::VectorXd::Zero(Eigen::Index(distinct));
+        for (size_t j = 0; j < distinct; ++j) { values(Eigen::Index(j)) = scalars.alpha[j]; }
+        if (!solve(0, end_pinned, values)) { return false; }
+    }
+    if (fit_beta && (any_end || !beta_zeros.empty())) {
+        std::vector<bool> given = end_pinned;
+        Eigen::VectorXd values = Eigen::VectorXd::Zero(Eigen::Index(distinct));
+        for (size_t j = 0; j < distinct; ++j) {
+            if (end_pinned[j]) { values(Eigen::Index(j)) = scalars.beta[j]; }
+            if (beta_pinned[j]) { // a zero of beta, also at a pinned end
+                given[j] = true;
+                values(Eigen::Index(j)) = 0.0;
+            }
         }
+        solution.col(1).setZero();
+        if (!solve(1, given, values)) { return false; }
     }
     RibbonScalars fitted = scalars;
     for (size_t i = 0; i < n; ++i) {
@@ -1104,7 +1143,7 @@ bool decomposeControlVector(const Ribbon& direction, size_t cross_degree, double
     return true;
 }
 
-bool setScalarValues(RibbonScalars& scalars, const ScalarValue& value, bool pin_ends, std::string* error) {
+bool setScalarValues(RibbonScalars& scalars, const ScalarValue& value, size_t pinned_ends, std::string* error) {
     const std::string problem = scalars.empty() ? "no scalar functions to edit" : scalars.check();
     if (!problem.empty()) {
         setError(error, problem);
@@ -1117,7 +1156,7 @@ bool setScalarValues(RibbonScalars& scalars, const ScalarValue& value, bool pin_
     }
     const double s = wrapParameter(value.s, scalars.periodic);
     std::vector<double> weights;
-    if (!editWeights(scalars, s, pin_ends, weights, error)) { return false; }
+    if (!editWeights(scalars, s, pinned_ends, weights, error)) { return false; }
     const double da = value.alpha - scalars.alphaAt(s), db = value.beta - scalars.betaAt(s);
     for (size_t i = 0; i < scalars.size(); ++i) {
         scalars.alpha[i] += weights[i] * da;
@@ -1126,7 +1165,7 @@ bool setScalarValues(RibbonScalars& scalars, const ScalarValue& value, bool pin_
     return true;
 }
 
-bool interpolateScalarValues(RibbonScalars& scalars, const std::vector<ScalarValue>& values, bool pin_ends,
+bool interpolateScalarValues(RibbonScalars& scalars, const std::vector<ScalarValue>& values, size_t pinned_ends,
                              std::string* error) {
     const std::string problem = scalars.empty() ? "no scalar functions to edit" : scalars.check();
     if (!problem.empty()) {
@@ -1142,7 +1181,7 @@ bool interpolateScalarValues(RibbonScalars& scalars, const std::vector<ScalarVal
     std::vector<long> column(distinct, -1);
     size_t unknowns = 0;
     for (size_t j = 0; j < distinct; ++j) {
-        const bool pinned = pin_ends && !scalars.periodic && (j == 0 || j + 1 == n);
+        const bool pinned = !scalars.periodic && (j < pinned_ends || j + pinned_ends >= n);
         if (!pinned) { column[j] = long(unknowns++); }
     }
     Eigen::MatrixXd a = Eigen::MatrixXd::Zero(Eigen::Index(values.size()), Eigen::Index(unknowns));
@@ -1186,12 +1225,12 @@ bool interpolateScalarValues(RibbonScalars& scalars, const std::vector<ScalarVal
 }
 
 bool setControlVector(const Ribbon& direction, RibbonScalars& scalars, size_t cross_degree,
-                      const ControlVector& cv, bool pin_ends, std::string* error) {
-    return setControlVectors(direction, scalars, cross_degree, {cv}, pin_ends, error);
+                      const ControlVector& cv, size_t pinned_ends, std::string* error) {
+    return setControlVectors(direction, scalars, cross_degree, {cv}, pinned_ends, error);
 }
 
 bool setControlVectors(const Ribbon& direction, RibbonScalars& scalars, size_t cross_degree,
-                       const std::vector<ControlVector>& cvs, bool pin_ends, std::string* error) {
+                       const std::vector<ControlVector>& cvs, size_t pinned_ends, std::string* error) {
     RibbonScalars edited = scalars.empty() ? RibbonScalars::identity(direction) : scalars;
     std::vector<ScalarValue> values;
     for (const ControlVector& cv : cvs) {
@@ -1206,8 +1245,8 @@ bool setControlVectors(const Ribbon& direction, RibbonScalars& scalars, size_t c
         values.push_back(value);
     }
     // One vector: the local edit of the paper; several: all at once.
-    const bool ok = values.size() == 1 ? setScalarValues(edited, values.front(), pin_ends, error)
-                                       : interpolateScalarValues(edited, values, pin_ends, error);
+    const bool ok = values.size() == 1 ? setScalarValues(edited, values.front(), pinned_ends, error)
+                                       : interpolateScalarValues(edited, values, pinned_ends, error);
     if (ok) { scalars = edited; }
     return ok;
 }

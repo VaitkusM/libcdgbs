@@ -48,6 +48,10 @@
 /// Section 11.2); interpolateScalarValues meets several values at once
 /// with the smallest change of the coefficients. More freedom comes from
 /// elevateScalarDegree and insertScalarKnot, which keep the functions.
+/// The edits and the initial placement can be told to leave the corners of
+/// the patch alone: the end values of the scalars (the cross derivatives at
+/// the corners), or the end values and end derivatives (the twists too);
+/// see PINNED ENDS below.
 ///
 /// CLOSED RIBBONS (periodic in s, SurfGBS::makePeriodicRibbon) are handled
 /// in their wrapped form, and so are their scalars: an ordinary B-spline
@@ -154,10 +158,13 @@ struct ScalarValue {
 /// @p beta_zeros: parameters where beta must be exactly 0; the scalars need
 /// a coefficient that is their value there (a knot of full multiplicity, as
 /// RibbonScalars::identity gives at the sharp knots of a ribbon).
+/// @p pinned_ends: the coefficients at each end of an open side that keep
+/// the values they have (see PINNED ENDS below); with every coefficient
+/// pinned the functions stay as they are.
 /// False (scalars untouched) with fewer than two samples or invalid input.
 bool fitScalars(RibbonScalars& scalars, const std::vector<ScalarValue>& samples, bool fit_alpha = true,
                 bool fit_beta = true, double smoothing = 1e-8, double* max_error = nullptr,
-                const std::vector<double>& beta_zeros = {});
+                const std::vector<double>& beta_zeros = {}, size_t pinned_ends = 0);
 
 /// The parameters inside a ribbon where its boundary curve is only C0: the
 /// knots of full multiplicity, which is what the merging of ribbons at
@@ -187,32 +194,47 @@ bool decomposeControlVector(const RibbonScalars::Ribbon& direction, size_t cross
                             const Geometry::Vector3D& vector, double& alpha, double& beta,
                             double* off_plane = nullptr);
 
+/// PINNED ENDS. The functions below that change scalars take @p pinned_ends:
+/// how many coefficients at each end of an open side they must leave as
+/// they are.
+///   0  none;
+///   1  the end coefficients, i.e. the values alpha, beta at the corners:
+///      the cross derivatives at the corners of the patch stay (the corner
+///      control points of the ribbon's second row);
+///   2  the two coefficients at each end, i.e. the end values and the end
+///      derivatives of alpha and beta: the twists at the corners stay as
+///      well (the 2 x 2 corner control points of the ribbon).
+/// Cubic scalars without interior knots have four coefficients: with 2
+/// nothing is left to change, and more freedom has to be added first
+/// (insertScalarKnot, elevateScalarDegree, refineScalars). Closed sides
+/// have no ends; the count is ignored for them. (The count converts from
+/// the former flag: false is 0, true is 1.)
+
 /// Makes alpha(s) and beta(s) take the given values by moving the one or
 /// two coefficients whose Greville abscissae surround s, in proportion to
-/// their distance from s (a single one if s is a Greville abscissa). With
-/// @p pin_ends the first and last coefficient of an open side are never
-/// moved, so the cross derivatives at the corners stay. False (scalars
-/// untouched) if no coefficient is free there -- also so close to a pinned
-/// end that the coefficient would have to move more than a hundred times
-/// as far as the value -- or s is outside [0, 1].
-bool setScalarValues(RibbonScalars& scalars, const ScalarValue& value, bool pin_ends = true,
+/// their distance from s (a single one if s is a Greville abscissa),
+/// pinned coefficients excepted. False (scalars untouched) if no
+/// coefficient is free there -- also so close to a pinned end that the
+/// coefficient would have to move more than a hundred times as far as the
+/// value -- or s is outside [0, 1].
+bool setScalarValues(RibbonScalars& scalars, const ScalarValue& value, size_t pinned_ends = 1,
                      std::string* error = nullptr);
 
 /// Makes the scalars take all the given values at once, with the smallest
-/// (least-squares) change of the coefficients. False (scalars untouched) if
-/// the values cannot all be met: add freedom with elevateScalarDegree or
-/// insertScalarKnot.
+/// (least-squares) change of the coefficients that are not pinned. False
+/// (scalars untouched) if the values cannot all be met: add freedom with
+/// elevateScalarDegree or insertScalarKnot.
 bool interpolateScalarValues(RibbonScalars& scalars, const std::vector<ScalarValue>& values,
-                             bool pin_ends = true, std::string* error = nullptr);
+                             size_t pinned_ends = 1, std::string* error = nullptr);
 
 /// setScalarValues for a control vector: the vector is decomposed at its
 /// parameter and the scalars are made to take these components. Empty
 /// scalars are first set to RibbonScalars::identity (of an open side).
 bool setControlVector(const RibbonScalars::Ribbon& direction, RibbonScalars& scalars, size_t cross_degree,
-                      const ControlVector& cv, bool pin_ends = true, std::string* error = nullptr);
+                      const ControlVector& cv, size_t pinned_ends = 1, std::string* error = nullptr);
 /// interpolateScalarValues for several control vectors.
 bool setControlVectors(const RibbonScalars::Ribbon& direction, RibbonScalars& scalars, size_t cross_degree,
-                       const std::vector<ControlVector>& cvs, bool pin_ends = true,
+                       const std::vector<ControlVector>& cvs, size_t pinned_ends = 1,
                        std::string* error = nullptr);
 
 struct ConstrainedRibbonOptions {
