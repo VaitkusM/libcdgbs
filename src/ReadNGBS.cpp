@@ -184,7 +184,7 @@ bool SurfGBS::readNGBS(const std::string& filename, const InputParams& params)
       std::string problem;
       if (pieces.size() > 1 && !joinScalars(pieces, scalars)) {
         problem = "the alpha/beta functions of its merged ribbons cannot be joined "
-                  "(Bezier functions of one degree are needed)";
+                  "(functions of one degree are needed)";
       }
       if (problem.empty() && set_constraint(loop, side, scalars, &problem)) {
         constrained = true;

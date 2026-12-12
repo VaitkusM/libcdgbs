@@ -515,6 +515,23 @@ bool buildExact(const Ribbon& direction, const RibbonScalars& scalars, const Con
 
 // ---- The approximate (NG1) form --------------------------------------------
 
+/// Derivative of a clamped B-spline function at an end of [0, 1], from its
+/// coefficients (0 for a constant, or a single coefficient).
+double endDerivative(const Basis& basis, const std::vector<double>& c, bool at_end) {
+    const size_t n = basis.count(), p = basis.p;
+    if (p == 0 || n < 2 || c.size() != n) { return 0.0; }
+    if (!at_end) { return double(p) * (c[1] - c[0]) / (basis.K[p + 1] - basis.K[1]); }
+    return double(p) * (c[n - 1] - c[n - 2]) / (basis.K[n + p - 1] - basis.K[n - 1]);
+}
+
+/// The second control point of a clamped B-spline curve from its end point
+/// and end derivative (the first two control points of an end give value
+/// and derivative there): the offset from the end control point.
+double endStep(const Basis& basis, bool at_end) {
+    const size_t n = basis.count(), p = basis.p;
+    return at_end ? -(basis.K[n + p - 1] - basis.K[n - 1]) / double(p) : (basis.K[p + 1] - basis.K[1]) / double(p);
+}
+
 /// Angle between two vectors in degrees; negative if one of them vanishes.
 double angleBetween(const Vector3D& a, const Vector3D& b) {
     const double na = a.norm(), nb = b.norm();
@@ -543,6 +560,12 @@ bool buildApproximate(const Ribbon& direction, const RibbonScalars& scalars,
     const Vector3D ends_dv[2] = {direction.controlPoint(0, 1) - ends0[0],
                                  direction.controlPoint(last_input, 1) - ends0[1]};
 
+    /// What one fit gave.
+    struct Attempt {
+        Ribbon ribbon;
+        double max_angle = 0.0, mean_angle = 0.0, row_error = 0.0;
+    };
+
     for (size_t round = 0;; ++round) {
         const size_t period = periodic ? basis.count() - basis.p : 0;
         const DoubleVector points = breakPoints(breaks, of_scalars);
@@ -555,88 +578,136 @@ bool buildApproximate(const Ribbon& direction, const RibbonScalars& scalars,
             values.block<1, 3>(Eigen::Index(r), 0) = row3(f.c - origin);
             values.block<1, 3>(Eigen::Index(r), 3) = row3(exactRow(f, alpha, beta, options.cross_degree) - origin);
         }
-        std::vector<Fixed> fixed;
-        if (!periodic) {
-            for (int end = 0; end < 2; ++end) {
-                double alpha = 1.0, beta = 0.0;
-                scalarsAt(scalars, scalar_basis, end ? 1.0 : 0.0, alpha, beta);
-                Frame f = frameAt(direction, end ? 1.0 : 0.0);
-                f.c = ends0[end];
-                f.dv = ends_dv[end];
-                Eigen::RowVectorXd value(6);
-                value << row3(f.c - origin), row3(exactRow(f, alpha, beta, options.cross_degree) - origin);
-                fixed.push_back({end ? basis.count() - 1 : 0, value});
-            }
-        }
-        Eigen::MatrixXd coeffs;
-        const double residual = fitCoefficients(basis, period, at, values, fixed, coeffs);
-        if (!std::isfinite(residual)) {
-            setError(error, "the approximate ribbon could not be fitted");
-            return false;
-        }
-        // Row 0 is the boundary curve itself: the input's control points
-        // before any refinement, and an exact refinement of them after.
-        if (round == 0) {
-            for (size_t i = 0; i < basis.count(); ++i) {
-                coeffs.block<1, 3>(Eigen::Index(i), 0) = row3(direction.controlPoint(i, 0) - origin);
-            }
-        }
-        else {
-            double boundary_residual = 0.0;
-            for (size_t r = 0; r < at.size(); ++r) {
-                size_t first = 0;
-                std::vector<double> N;
-                basis.values(at[r], first, N);
-                Eigen::RowVector3d value = Eigen::RowVector3d::Zero();
-                for (size_t k = 0; k <= basis.p; ++k) {
-                    value += N[k] * coeffs.block<1, 3>(Eigen::Index(first + k), 0);
+        // Hermite ends need room for two fixed control points at each end.
+        const bool can_keep_derivatives =
+            options.ng1_keep_end_derivatives && !periodic && basis.p >= 1 && basis.count() >= 4;
+
+        // The fit in the current basis, with or without the end derivatives
+        // of the exact row; false (with the error set) if it fails.
+        const auto fit = [&](bool keep_derivatives, Attempt& out) {
+            std::vector<Fixed> fixed;
+            if (!periodic) {
+                for (int end = 0; end < 2; ++end) {
+                    double alpha = 1.0, beta = 0.0;
+                    scalarsAt(scalars, scalar_basis, end ? 1.0 : 0.0, alpha, beta);
+                    Frame f = frameAt(direction, end ? 1.0 : 0.0);
+                    f.c = ends0[end];
+                    f.dv = ends_dv[end];
+                    Eigen::RowVectorXd value(6);
+                    value << row3(f.c - origin), row3(exactRow(f, alpha, beta, options.cross_degree) - origin);
+                    fixed.push_back({end ? basis.count() - 1 : 0, value});
+                    // On request the derivative of the exact second row at
+                    // the end as well (Hermite ends): the control point next
+                    // to the end one. For the boundary row this is the
+                    // control point it has anyway.
+                    //   E' = C' + alpha' (Q1 - Q0) + alpha (Q1 - Q0)' + (beta' C' + beta C'') / d
+                    if (keep_derivatives) {
+                        Geometry::VectorMatrix der;
+                        direction.eval(end ? 1.0 : 0.0, 0.0, 2, der);
+                        const Vector3D c1 = der[1][0], c2 = der[2][0], dv1 = der[1][1];
+                        const double alpha1 =
+                            scalars.empty() ? 0.0 : endDerivative(scalar_basis, scalars.alpha, end != 0);
+                        const double beta1 =
+                            scalars.empty() ? 0.0 : endDerivative(scalar_basis, scalars.beta, end != 0);
+                        const Vector3D row1 = c1 + f.dv * alpha1 + dv1 * alpha + (c1 * beta1 + c2 * beta) / d;
+                        const double step = endStep(basis, end != 0);
+                        Eigen::RowVectorXd next(6);
+                        next << value.head<3>() + step * row3(c1), value.tail<3>() + step * row3(row1);
+                        fixed.push_back({end ? basis.count() - 2 : 1, next});
+                    }
                 }
-                boundary_residual =
-                    std::max(boundary_residual, (value - values.block<1, 3>(Eigen::Index(r), 0)).cwiseAbs().maxCoeff());
             }
-            if (!(boundary_residual <= 1e-9 * scale)) {
-                setError(error, "the boundary curve could not be refined");
+            Eigen::MatrixXd coeffs;
+            const double residual = fitCoefficients(basis, period, at, values, fixed, coeffs);
+            if (!std::isfinite(residual)) {
+                setError(error, "the approximate ribbon could not be fitted");
                 return false;
             }
-        }
-        Ribbon candidate = makeRibbon(basis, direction, coeffs);
-        if (round == 0) { // the input's boundary row, to the last bit
-            for (size_t i = 0; i < basis.count(); ++i) { candidate.controlPoint(i, 0) = direction.controlPoint(i, 0); }
-        }
-        else if (!periodic) {
-            candidate.controlPoint(0, 0) = ends0[0];
-            candidate.controlPoint(basis.count() - 1, 0) = ends0[1];
-        }
+            // Row 0 is the boundary curve itself: the input's control points
+            // before any refinement, and an exact refinement of them after.
+            if (round == 0) {
+                for (size_t i = 0; i < basis.count(); ++i) {
+                    coeffs.block<1, 3>(Eigen::Index(i), 0) = row3(direction.controlPoint(i, 0) - origin);
+                }
+            }
+            else {
+                double boundary_residual = 0.0;
+                for (size_t r = 0; r < at.size(); ++r) {
+                    size_t first = 0;
+                    std::vector<double> N;
+                    basis.values(at[r], first, N);
+                    Eigen::RowVector3d value = Eigen::RowVector3d::Zero();
+                    for (size_t k = 0; k <= basis.p; ++k) {
+                        value += N[k] * coeffs.block<1, 3>(Eigen::Index(first + k), 0);
+                    }
+                    boundary_residual = std::max(
+                        boundary_residual, (value - values.block<1, 3>(Eigen::Index(r), 0)).cwiseAbs().maxCoeff());
+                }
+                if (!(boundary_residual <= 1e-9 * scale)) {
+                    setError(error, "the boundary curve could not be refined");
+                    return false;
+                }
+            }
+            Ribbon candidate = makeRibbon(basis, direction, coeffs);
+            if (round == 0) { // the input's boundary row, to the last bit
+                for (size_t i = 0; i < basis.count(); ++i) { candidate.controlPoint(i, 0) = direction.controlPoint(i, 0); }
+            }
+            else if (!periodic) {
+                candidate.controlPoint(0, 0) = ends0[0];
+                candidate.controlPoint(basis.count() - 1, 0) = ends0[1];
+            }
 
-        // The deviation of the tangent plane, measured between the knots of
-        // everything involved and at the ends. The error of a fit of
-        // degree p to a product of degree q oscillates within a span:
-        // 8 (q + 1) points per span resolve it.
-        std::vector<double> probes = samplePoints(points, 8 * (q + 1));
-        probes.push_back(0.0);
-        probes.push_back(1.0);
-        double max_angle = 0.0, sum_angle = 0.0, row_error = 0.0;
-        size_t measured = 0;
-        for (double s : probes) {
-            const Frame f = frameAt(direction, s);
-            double alpha = 1.0, beta = 0.0;
-            scalarsAt(scalars, scalar_basis, s, alpha, beta);
-            const Vector3D exact = f.dv * (alpha * d) + f.rs * beta;
-            const Frame g = frameAt(candidate, s);
-            row_error = std::max(row_error, (g.dv * d - exact).norm() / d);
-            const double angle = angleBetween(f.rs ^ exact, g.rs ^ (g.dv * d));
-            if (angle < 0.0) { continue; }
-            max_angle = std::max(max_angle, angle);
-            sum_angle += angle;
-            ++measured;
+            // The deviation of the tangent plane, measured between the knots
+            // of everything involved and at the ends. The error of a fit of
+            // degree p to a product of degree q oscillates within a span:
+            // 8 (q + 1) points per span resolve it.
+            std::vector<double> probes = samplePoints(points, 8 * (q + 1));
+            probes.push_back(0.0);
+            probes.push_back(1.0);
+            double sum_angle = 0.0;
+            size_t measured = 0;
+            out = Attempt();
+            for (double s : probes) {
+                const Frame f = frameAt(direction, s);
+                double alpha = 1.0, beta = 0.0;
+                scalarsAt(scalars, scalar_basis, s, alpha, beta);
+                const Vector3D exact = f.dv * (alpha * d) + f.rs * beta;
+                const Frame g = frameAt(candidate, s);
+                out.row_error = std::max(out.row_error, (g.dv * d - exact).norm() / d);
+                const double angle = angleBetween(f.rs ^ exact, g.rs ^ (g.dv * d));
+                if (angle < 0.0) { continue; }
+                out.max_angle = std::max(out.max_angle, angle);
+                sum_angle += angle;
+                ++measured;
+            }
+            out.mean_angle = measured > 0 ? sum_angle / double(measured) : 0.0;
+            out.ribbon = candidate;
+            return true;
+        };
+
+        Attempt attempt;
+        if (!fit(can_keep_derivatives, attempt)) { return false; }
+        bool kept = can_keep_derivatives;
+        const bool last = round >= options.ng1_max_refinements;
+        // Hermite ends take freedom from the fit. Where the knots can no
+        // longer be refined and the tolerance is still missed, the tangent
+        // plane comes first: the fit without them is taken if it deviates
+        // less.
+        if (kept && last && !(attempt.max_angle <= options.ng1_tolerance)) {
+            Attempt plain;
+            if (fit(false, plain) && plain.max_angle < attempt.max_angle) {
+                attempt = plain;
+                kept = false;
+            }
         }
-        report.max_angle = max_angle;
-        report.mean_angle = measured > 0 ? sum_angle / double(measured) : 0.0;
-        report.row_error = row_error;
+        report.max_angle = attempt.max_angle;
+        report.mean_angle = attempt.mean_angle;
+        report.row_error = attempt.row_error;
         report.refinements = round;
-        report.within_tolerance = max_angle <= options.ng1_tolerance;
-        result = candidate;
-        if (report.within_tolerance || round >= options.ng1_max_refinements) { break; }
+        report.within_tolerance = attempt.max_angle <= options.ng1_tolerance;
+        report.end_derivatives_kept = kept;
+        result = attempt.ribbon;
+        if (report.within_tolerance || last) { break; }
 
         // Every span halved.
         const DoubleVector current = breakPoints(breaks);
@@ -835,24 +906,73 @@ bool joinScalars(const std::vector<RibbonScalars>& pieces, RibbonScalars& merged
     if (pieces.empty()) { return false; }
     const size_t a = pieces.front().degree, n = pieces.size();
     for (const RibbonScalars& piece : pieces) {
-        if (piece.empty() || piece.periodic || piece.degree != a || piece.size() != a + 1 ||
-            !piece.check().empty()) {
-            return false;
-        }
+        if (piece.empty() || piece.periodic || piece.degree != a || !piece.check().empty()) { return false; }
     }
     if (a == 0 && n > 1) { return false; } // piecewise constants are not continuous
     RibbonScalars out;
     out.degree = a;
     out.knots.assign(a + 1, 0.0);
-    for (size_t k = 1; k < n; ++k) { out.knots.insert(out.knots.end(), a, double(k) / double(n)); }
-    out.knots.insert(out.knots.end(), a + 1, 1.0);
     for (size_t k = 0; k < n; ++k) {
-        for (size_t i = k == 0 ? 0 : 1; i <= a; ++i) {
-            out.alpha.push_back(pieces[k].alpha[i]);
-            out.beta.push_back(pieces[k].beta[i] / double(n));
+        const RibbonScalars& piece = pieces[k];
+        // The interior knots of the piece, in its part of the merged side.
+        for (size_t i = a + 1; i < piece.size(); ++i) {
+            out.knots.push_back((double(k) + piece.knots[i]) / double(n));
+        }
+        // The joint is C0: a knot of full multiplicity.
+        if (k + 1 < n) { out.knots.insert(out.knots.end(), a, double(k + 1) / double(n)); }
+        for (size_t i = k == 0 ? 0 : 1; i < piece.size(); ++i) {
+            out.alpha.push_back(piece.alpha[i]);
+            out.beta.push_back(piece.beta[i] / double(n));
         }
     }
+    out.knots.insert(out.knots.end(), a + 1, 1.0);
+    if (!out.check().empty()) { return false; }
     merged = out;
+    return true;
+}
+
+bool splitScalars(const RibbonScalars& merged, size_t count, std::vector<RibbonScalars>& pieces) {
+    if (count == 0 || merged.empty() || merged.periodic || !merged.check().empty()) { return false; }
+    const size_t a = merged.degree, n = count;
+    if (a == 0 && n > 1) { return false; }
+    // A knot of full multiplicity at every joint: the coefficient there is
+    // the value, and the functions fall apart into the pieces.
+    RibbonScalars whole = merged;
+    for (size_t k = 1; k < n; ++k) {
+        const double joint = double(k) / double(n);
+        size_t mult = 0;
+        for (double t : whole.knots) { mult += std::abs(t - joint) <= kKnotTolerance ? 1 : 0; }
+        for (; mult < a; ++mult) {
+            if (!insertScalarKnot(whole, joint)) { return false; }
+        }
+    }
+    std::vector<RibbonScalars> out(n);
+    size_t knot = a + 1; // the next interior knot of the whole
+    size_t first = 0;    // the first coefficient of the piece
+    for (size_t k = 0; k < n; ++k) {
+        RibbonScalars& piece = out[k];
+        piece.degree = a;
+        piece.knots.assign(a + 1, 0.0);
+        const double end = double(k + 1) / double(n);
+        while (knot < whole.size() && whole.knots[knot] < end - kKnotTolerance) {
+            piece.knots.push_back(std::min(std::max(whole.knots[knot] * double(n) - double(k), 0.0), 1.0));
+            ++knot;
+        }
+        piece.knots.insert(piece.knots.end(), a + 1, 1.0);
+        // Past the joint: its knots are the ones within the tolerance,
+        // as they were counted above.
+        while (knot < whole.size() && whole.knots[knot] <= end + kKnotTolerance) { ++knot; }
+        const size_t size = piece.knots.size() - a - 1;
+        if (first + size > whole.size()) { return false; }
+        for (size_t i = 0; i < size; ++i) {
+            piece.alpha.push_back(whole.alpha[first + i]);
+            piece.beta.push_back(whole.beta[first + i] * double(n));
+        }
+        first += size - 1; // the joint coefficient is shared
+        if (!piece.check().empty()) { return false; }
+    }
+    if (first + 1 != whole.size()) { return false; }
+    pieces = out;
     return true;
 }
 

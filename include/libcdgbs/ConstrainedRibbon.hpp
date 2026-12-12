@@ -31,7 +31,8 @@
 ///    is degree-elevated, not changed. Algebraic G1.
 ///  - ApproxNG1: degree and knots of the input ribbon are kept. Row 0 is the
 ///    input's, row 1 is the least-squares approximation of the exact one
-///    (end points kept). The tangent plane then deviates by a small angle,
+///    (end points kept; on request the end derivatives as well,
+///    ng1_keep_end_derivatives). The tangent plane then deviates by a small angle,
 ///    which is measured and reported. On request (ng1_max_refinements > 0;
 ///    not by default, so that the input's representation is preserved) the
 ///    knot vector is refined (every span halved) and the fit repeated while
@@ -117,13 +118,20 @@ bool refineScalars(RibbonScalars& scalars);
 
 /// The scalars of a side merged from several ribbons at smooth corners
 /// (SurfGBS::merge_smooth_corners): piece k covers [k / n, (k + 1) / n] of
-/// the merged side. The pieces must have the same degree and no interior
-/// knots, like the ribbons that can be merged; their beta is divided by n,
+/// the merged side. The pieces must have the same degree (they may have
+/// interior knots, unlike the ribbons that can be merged); their beta is divided by n,
 /// because the derivative R_s of the merged side is n times that of the
 /// piece. The joints are C0: where two pieces disagree at a joint, the
 /// value of the earlier one is kept (as for the control points of the
 /// merged ribbon). False (and @p merged untouched) if the pieces do not fit.
 bool joinScalars(const std::vector<RibbonScalars>& pieces, RibbonScalars& merged);
+/// The inverse: the scalars of a merged side as those of its @p count
+/// pieces, piece k being the part over [k / count, (k + 1) / count] in its
+/// own parameter, with beta multiplied by count. Exact; the joints need not
+/// be knots of the merged scalars (a knot within 1e-10 of a joint counts as
+/// lying on it). False (@p pieces untouched) for periodic or invalid
+/// scalars.
+bool splitScalars(const RibbonScalars& merged, size_t count, std::vector<RibbonScalars>& pieces);
 
 /// A control vector: the cross derivative R_h prescribed at parameter s.
 struct ControlVector {
@@ -225,6 +233,21 @@ struct ConstrainedRibbonOptions {
     /// the input: the result has the representation of the input, and the
     /// report tells whether the tolerance is met.
     size_t ng1_max_refinements = 0;
+    /// ApproxNG1, open ribbons: the second row keeps not only the end
+    /// points of the exact one but its end derivatives as well (the control
+    /// points next to the end ones are set from them). This preserves the
+    /// twists at the corners of a patch -- the derivative of the cross
+    /// derivative along the side -- which transfinite schemes and
+    /// compatible corner control points rely on. It needs four control
+    /// columns in the basis that is fitted (a ribbon with fewer gets them
+    /// only once its knots are refined), and it takes freedom from the fit:
+    /// where the exact row varies faster near an end than the basis can
+    /// follow, the tangent plane deviates more than without. So the knots
+    /// should be allowed to refine (ng1_max_refinements); if the tolerance
+    /// is still missed in the last round and the fit without the end
+    /// derivatives deviates less, that fit is the result
+    /// (ConstrainedRibbonReport::end_derivatives_kept).
+    bool ng1_keep_end_derivatives = false;
 };
 
 /// What buildConstrainedRibbon did.
@@ -237,6 +260,9 @@ struct ConstrainedRibbonReport {
     double max_angle = 0.0, mean_angle = 0.0;
     /// ApproxNG1: number of refinements of the knot vector.
     size_t refinements = 0;
+    /// ApproxNG1 with ng1_keep_end_derivatives: the result has the end
+    /// derivatives of the exact second row.
+    bool end_derivatives_kept = false;
     /// ApproxNG1: the tolerance was met.
     bool within_tolerance = true;
     /// SurfGBS::apply_constraints: false if the ribbon could not be built

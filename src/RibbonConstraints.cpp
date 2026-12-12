@@ -131,6 +131,7 @@ bool SurfGBS::apply_constraints(std::string* error)
       options.periodic = closed_side(loop);
       options.ng1_tolerance = ng1_tolerance;
       options.ng1_max_refinements = ng1_max_refinements;
+      options.ng1_keep_end_derivatives = ng1_keep_end_derivatives;
       Ribbon built = direction;
       std::string problem;
       if (!buildConstrainedRibbon(direction, constraints[loop][side], options, built,

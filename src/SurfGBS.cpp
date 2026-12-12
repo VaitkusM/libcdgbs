@@ -212,6 +212,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::constraint_form = params.constraint_form;
   SurfGBS::ng1_tolerance = params.ng1_tolerance;
   SurfGBS::ng1_max_refinements = params.ng1_max_refinements;
+  SurfGBS::ng1_keep_end_derivatives = params.ng1_keep_end_derivatives;
   SurfGBS::legacy_periodic_cut = params.legacy_periodic_cut;
   SurfGBS::base_refined_mu = params.base_refined_mu;
   SurfGBS::base_least_squares = params.base_least_squares;

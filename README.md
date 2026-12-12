@@ -210,7 +210,10 @@ freedom without changing the functions.
   (`ConstrainedRibbonReport`). By default nothing else is done, so the
   result has the representation of the input. With `ng1_max_refinements`
   above its default of 0, every knot span is halved and the fit repeated
-  while the tolerance is exceeded, at most that many times.
+  while the tolerance is exceeded, at most that many times. With
+  `ng1_keep_end_derivatives` the second row keeps the end derivatives of
+  the exact one as well (the twists at the corners of the patch), by its
+  control points next to the end ones.
 
 **Control vectors.** The control vector of a side at parameter `s` is the
 cross derivative `R_h(s)`; drawn from the boundary point and divided by `d`
@@ -273,7 +276,9 @@ the local parameters are not recomputed by `apply_constraints`. `alpha`
 should stay positive (a negative value turns the ribbon to the other side
 of the boundary), and on a merged side `beta` must vanish at the joints for
 the exact form to exist; a side whose ribbon cannot be built keeps its
-input ribbon, and `apply_constraints` reports it. Closed
+input ribbon, and `apply_constraints` reports it. A caller that keeps
+scalars per input ribbon maps them to the sides after merging
+(`side_inputs`) with `joinScalars`, and back with `splitScalars`. Closed
 ribbons are supported in both forms (the exact form has multiple knots,
 which `makePeriodicRibbon` and the `.mgbs` files accept); a C1 loop of
 Bézier ribbons (`--mergeinnerc1`) and ribbons with more than two rows

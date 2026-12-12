@@ -112,6 +112,9 @@ namespace libcdgbs {
         ConstrainedRibbonOptions::Form constraint_form = ConstrainedRibbonOptions::Form::ExactG1;
         double ng1_tolerance = 0.1;
         size_t ng1_max_refinements = 0;
+        /// NG1 form: keep the end derivatives of the second control row
+        /// too (ConstrainedRibbonOptions::ng1_keep_end_derivatives).
+        bool ng1_keep_end_derivatives = false;
 
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
@@ -322,6 +325,7 @@ namespace libcdgbs {
     ConstrainedRibbonOptions::Form constraint_form = ConstrainedRibbonOptions::Form::ExactG1;
     double ng1_tolerance = 0.1;
     size_t ng1_max_refinements = 0;
+    bool ng1_keep_end_derivatives = false;
     bool init_placement_alpha_only = false;
     /// compute_local_parameters has run the initial placement asked for by
     /// ribbon_init_placement (it does so once per load_ribbons).

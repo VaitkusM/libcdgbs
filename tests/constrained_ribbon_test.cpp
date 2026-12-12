@@ -380,6 +380,139 @@ void testApproximate() {
               met_report.refinements >= 1 && met_report.max_angle <= options.ng1_tolerance,
           "NG1: refined until the tolerance is met");
 
+    // Hermite ends on request: the second row keeps the end derivatives of
+    // the exact one (the twists at the corners), before and after
+    // refinement; the boundary row stays the input's.
+    const auto sameRibbons = [](const Ribbon& x, const Ribbon& y) {
+        bool same = x.basisU().knots() == y.basisU().knots() && x.numControlPoints() == y.numControlPoints();
+        for (size_t c = 0; same && c < x.numControlPoints()[0]; ++c) {
+            for (size_t r = 0; same && r < 2; ++r) {
+                same = (x.controlPoint(c, r) - y.controlPoint(c, r)).norm() == 0.0;
+            }
+        }
+        return same;
+    };
+    // Largest relative error of the end derivatives of the second row of
+    // `built` against the exact row of (base, functions), by difference
+    // quotients.
+    const auto endDerivativeError = [](const Ribbon& base, const RibbonScalars& functions, const Ribbon& built) {
+        const double h = 1e-6;
+        double worst = 0.0;
+        for (double s : {0.0, 1.0}) {
+            const double inside = s == 0.0 ? h : 1.0 - h;
+            const auto exact = [&](double t) {
+                const Frame f = frameAt(base, t);
+                return f.c + f.dv * functions.alphaAt(t) + f.rs * (functions.betaAt(t) / 3.0);
+            };
+            const auto row1 = [&](double t) {
+                const Frame f = frameAt(built, t);
+                return f.c + f.dv;
+            };
+            const Vector3D wanted = (exact(inside) - exact(s)) / (inside - s);
+            const Vector3D got = (row1(inside) - row1(s)) / (inside - s);
+            worst = std::max(worst, (got - wanted).norm() / wanted.norm());
+            worst = std::max(worst, (row1(s) - exact(s)).norm()); // and the end point
+        }
+        return worst;
+    };
+    for (const bool refine : {false, true}) {
+        const std::string name = std::string("NG1 Hermite, ") + (refine ? "refined: " : "unrefined: ");
+        ConstrainedRibbonOptions hermite;
+        hermite.form = Form::ApproxNG1;
+        hermite.ng1_keep_end_derivatives = true;
+        hermite.ng1_max_refinements = refine ? 6 : 0;
+        Ribbon kept;
+        ConstrainedRibbonReport kept_report;
+        // A tolerance the Hermite fit meets: any, without refinement; with
+        // it, the largest of a decreasing sequence that takes refining.
+        bool found = false;
+        for (double tolerance = refine ? 1.0 : 180.0; !found && tolerance > 1e-4; tolerance *= 0.7) {
+            hermite.ng1_tolerance = tolerance;
+            check(buildConstrainedRibbon(ribbon, scalars, hermite, kept, &kept_report), name + "built");
+            found = !refine || kept_report.refinements >= 1;
+        }
+        check(found && kept_report.within_tolerance && kept_report.end_derivatives_kept &&
+                  (refine ? kept_report.refinements >= 1 : kept_report.refinements == 0),
+              name + "the end derivatives are kept where the tolerance is met");
+        ConstrainedRibbonOptions without = hermite;
+        without.ng1_keep_end_derivatives = false;
+        without.ng1_tolerance = 0.0;
+        without.ng1_max_refinements = kept_report.refinements; // the same basis
+        Ribbon plain;
+        ConstrainedRibbonReport plain_report;
+        check(buildConstrainedRibbon(ribbon, scalars, without, plain, &plain_report) &&
+                  plain.basisU().knots() == kept.basisU().knots() && !plain_report.end_derivatives_kept,
+              name + "built without");
+        const double with_error = endDerivativeError(ribbon, scalars, kept);
+        const double plain_error = endDerivativeError(ribbon, scalars, plain);
+        checkBelow(with_error, 2e-4, name + "end derivative of the second row kept");
+        check(plain_error > 20.0 * with_error, name + "which the plain fit does not");
+        checkBelow(deviation(ribbon, scalars, 3, kept, 2000).boundary, 1e-11, name + "boundary curve kept");
+        if (!refine) {
+            bool same = kept.basisU().knots() == knots;
+            for (size_t c = 0; same && c < ribbon.numControlPoints()[0]; ++c) {
+                same = (kept.controlPoint(c, 0) - ribbon.controlPoint(c, 0)).norm() == 0.0;
+            }
+            check(same, name + "knots and boundary row of the input");
+        }
+    }
+    // The tangent plane comes first: where the knots may not be refined
+    // (any more) and the tolerance is missed, the fit without the end
+    // derivatives is the result if it deviates less.
+    {
+        ConstrainedRibbonOptions hermite;
+        hermite.form = Form::ApproxNG1;
+        hermite.ng1_keep_end_derivatives = true;
+        hermite.ng1_tolerance = 0.0;
+        ConstrainedRibbonOptions without = hermite;
+        without.ng1_keep_end_derivatives = false;
+        for (size_t rounds : {size_t(0), size_t(2)}) {
+            hermite.ng1_max_refinements = without.ng1_max_refinements = rounds;
+            Ribbon guarded, plain;
+            ConstrainedRibbonReport guarded_report, plain_report;
+            check(buildConstrainedRibbon(ribbon, scalars, hermite, guarded, &guarded_report) &&
+                      buildConstrainedRibbon(ribbon, scalars, without, plain, &plain_report),
+                  "NG1 Hermite, tolerance missed: built");
+            check(guarded_report.refinements == rounds && !guarded_report.within_tolerance,
+                  "NG1 Hermite, tolerance missed: every round used");
+            checkBelow(guarded_report.max_angle, plain_report.max_angle, "NG1 Hermite: never worse than the plain fit");
+            check(guarded_report.end_derivatives_kept || sameRibbons(guarded, plain),
+                  "NG1 Hermite, tolerance missed: the plain fit itself");
+        }
+        // (Here the plain fit is the better one without refinement.)
+        hermite.ng1_max_refinements = without.ng1_max_refinements = 0;
+        Ribbon guarded, plain;
+        ConstrainedRibbonReport guarded_report;
+        check(buildConstrainedRibbon(ribbon, scalars, hermite, guarded, &guarded_report) &&
+                  buildConstrainedRibbon(ribbon, scalars, without, plain) && !guarded_report.end_derivatives_kept &&
+                  sameRibbons(guarded, plain),
+              "NG1 Hermite, tolerance missed: the fit without the end derivatives is taken");
+    }
+    // A Bezier cubic has four columns: both rows are then set by the ends.
+    // Three columns leave no room for the derivatives: the plain fit.
+    {
+        ConstrainedRibbonOptions hermite;
+        hermite.form = Form::ApproxNG1;
+        hermite.ng1_keep_end_derivatives = true;
+        hermite.ng1_tolerance = 180.0;
+        ConstrainedRibbonOptions without = hermite;
+        without.ng1_keep_end_derivatives = false;
+        const Ribbon bezier = wavyRibbon(3, bezierKnots(3));
+        const RibbonScalars wavy = wavyScalars(bezier, 3, false);
+        Ribbon kept, plain;
+        ConstrainedRibbonReport kept_report;
+        check(buildConstrainedRibbon(bezier, wavy, hermite, kept, &kept_report) &&
+                  kept.numControlPoints()[0] == 4 && kept_report.end_derivatives_kept,
+              "NG1 Hermite: a Bezier cubic");
+        checkBelow(endDerivativeError(bezier, wavy, kept), 2e-4, "NG1 Hermite: a Bezier cubic has the end derivatives");
+        const Ribbon quadratic = wavyRibbon(2, bezierKnots(2));
+        const RibbonScalars wavy2 = wavyScalars(quadratic, 3, false);
+        check(buildConstrainedRibbon(quadratic, wavy2, hermite, kept, &kept_report) &&
+                  buildConstrainedRibbon(quadratic, wavy2, without, plain) && kept.numControlPoints()[0] == 3 &&
+                  !kept_report.end_derivatives_kept && sameRibbons(kept, plain),
+              "NG1 Hermite: too few columns for the derivatives");
+    }
+
     // A product that the input's space contains is reproduced: constant
     // alpha, no shear.
     {
@@ -467,9 +600,84 @@ void testScalars() {
             gap = std::max(gap, std::abs(2.0 * merged.betaAt(0.5 + 0.5 * t) - second.betaAt(t)));
         }
         checkBelow(gap, 1e-13, "joined scalars: the pieces, with beta halved");
-        RibbonScalars with_knot = first;
-        insertScalarKnot(with_knot, 0.5);
-        check(!joinScalars({first, with_knot}, merged), "joined scalars: pieces with knots are refused");
+        // Pieces may have knots of their own; splitting gives them back.
+        RibbonScalars with_knot = second;
+        insertScalarKnot(with_knot, 0.3);
+        insertScalarKnot(with_knot, 0.3);
+        insertScalarKnot(with_knot, 0.8);
+        RibbonScalars third = wavyScalars(bezier, 3, false);
+        third.alpha.front() = with_knot.alpha.back();
+        third.beta.front() = with_knot.beta.back();
+        check(joinScalars({first, with_knot, third}, merged) && merged.check().empty() &&
+                  merged.size() == 4 + 6 + 3,
+              "joined scalars: pieces with knots");
+        gap = 0.0;
+        const RibbonScalars* parts[3] = {&first, &with_knot, &third};
+        for (size_t k = 0; k < 3; ++k) {
+            for (size_t i = 0; i <= 100; ++i) {
+                const double t = double(i) / 100.0, u = (double(k) + t) / 3.0;
+                gap = std::max(gap, std::abs(merged.alphaAt(u) - parts[k]->alphaAt(t)));
+                gap = std::max(gap, std::abs(3.0 * merged.betaAt(u) - parts[k]->betaAt(t)));
+            }
+        }
+        checkBelow(gap, 1e-12, "joined scalars: three pieces, with beta divided by three");
+        std::vector<RibbonScalars> split;
+        check(splitScalars(merged, 3, split) && split.size() == 3, "split scalars: three pieces");
+        gap = 0.0;
+        for (size_t k = 0; k < split.size() && k < 3; ++k) {
+            check(split[k].check().empty() && split[k].size() == parts[k]->size(),
+                  "split scalars: the basis of piece " + std::to_string(k));
+            for (size_t i = 0; i < split[k].size() && i < parts[k]->size(); ++i) {
+                gap = std::max(gap, std::abs(split[k].alpha[i] - parts[k]->alpha[i]));
+                gap = std::max(gap, std::abs(split[k].beta[i] - parts[k]->beta[i]));
+                gap = std::max(gap, std::abs(split[k].knots[i + 4] - parts[k]->knots[i + 4]));
+            }
+        }
+        checkBelow(gap, 1e-12, "split scalars: the pieces that were joined");
+        // A smooth function over the whole side: the joints are not knots.
+        const Ribbon wide = wavyRibbon(3, {0, 0, 0, 0, 0.4, 1, 1, 1, 1});
+        const RibbonScalars smooth = wavyScalars(wide, 3, false);
+        check(splitScalars(smooth, 2, split) && split.size() == 2, "split scalars: without knots at the joint");
+        gap = 0.0;
+        for (size_t k = 0; k < split.size(); ++k) {
+            for (size_t i = 0; i <= 100; ++i) {
+                const double t = double(i) / 100.0, u = (double(k) + t) / 2.0;
+                gap = std::max(gap, std::abs(split[k].alphaAt(t) - smooth.alphaAt(u)));
+                gap = std::max(gap, std::abs(split[k].betaAt(t) - 2.0 * smooth.betaAt(u)));
+            }
+        }
+        checkBelow(gap, 1e-12, "split scalars: the parts of a smooth function");
+        // Joints that are knots already, of partial multiplicity, exactly
+        // or within the knot tolerance on either side.
+        for (const double offset : {0.0, 1e-11, -1e-11, 3e-13, -3e-13}) {
+            const Ribbon carrier = wavyRibbon(3, {0, 0, 0, 0, 0.2, 0.5 + offset, 0.5 + offset, 0.8, 1, 1, 1, 1});
+            RibbonScalars knotted = wavyScalars(carrier, 3, false); // simple knots
+            check(insertScalarKnot(knotted, 0.5 + offset) && knotted.size() == 8, "split scalars: a double knot made");
+            const std::string at = "split scalars: a double knot at the joint" +
+                                   (offset == 0.0 ? std::string() : " (off by " + std::to_string(offset * 1e12) + "e-12)");
+            check(splitScalars(knotted, 2, split) && split.size() == 2 && split[0].size() == 5 &&
+                      split[1].size() == 5 && split[0].check().empty() && split[1].check().empty(),
+                  at);
+            gap = 0.0;
+            for (size_t k = 0; k < split.size(); ++k) {
+                for (size_t i = 1; i < 100; ++i) {
+                    const double t = double(i) / 100.0, u = (double(k) + t) / 2.0;
+                    gap = std::max(gap, std::abs(split[k].alphaAt(t) - knotted.alphaAt(u)));
+                    gap = std::max(gap, std::abs(split[k].betaAt(t) - 2.0 * knotted.betaAt(u)));
+                }
+            }
+            checkBelow(gap, 1e-9, at + ": the parts");
+            RibbonScalars rejoined;
+            check(joinScalars(split, rejoined) && rejoined.size() == knotted.size() + 1, at + ": joined again");
+        }
+        check(splitScalars(smooth, 1, split) && split.size() == 1 && split[0].alpha == smooth.alpha &&
+                  split[0].knots == smooth.knots,
+              "split scalars: one piece is the whole");
+        check(!splitScalars(smooth, 0, split) && !splitScalars(RibbonScalars(), 2, split),
+              "split scalars: invalid input refused");
+        RibbonScalars other_degree = first;
+        elevateScalarDegree(other_degree);
+        check(!joinScalars({first, other_degree}, merged), "joined scalars: pieces of different degrees are refused");
     }
 }
 
