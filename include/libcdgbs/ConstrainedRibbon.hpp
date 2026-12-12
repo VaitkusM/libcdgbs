@@ -32,8 +32,10 @@
 ///  - ApproxNG1: degree and knots of the input ribbon are kept. Row 0 is the
 ///    input's, row 1 is the least-squares approximation of the exact one
 ///    (end points kept). The tangent plane then deviates by a small angle,
-///    which is measured; if it exceeds the tolerance, the knot vector is
-///    refined (every span halved) and the fit repeated. Numerical G1.
+///    which is measured and reported. On request (ng1_max_refinements > 0;
+///    not by default, so that the input's representation is preserved) the
+///    knot vector is refined (every span halved) and the fit repeated while
+///    the angle exceeds the tolerance. Numerical G1.
 ///
 /// CONTROL VECTORS (Section 3.3). The control vector at parameter s is the
 /// cross derivative R_h(s); drawn from C(s) it is usually scaled by 1 / d,
@@ -219,8 +221,10 @@ struct ConstrainedRibbonOptions {
     /// planes of the approximate and the exact ribbon.
     double ng1_tolerance = 0.1;
     /// ApproxNG1: how often the knot vector may be refined (every span
-    /// halved) to meet the tolerance; 0 keeps the knots of the input.
-    size_t ng1_max_refinements = 3;
+    /// halved) to meet the tolerance. 0, the default, keeps the knots of
+    /// the input: the result has the representation of the input, and the
+    /// report tells whether the tolerance is met.
+    size_t ng1_max_refinements = 0;
 };
 
 /// What buildConstrainedRibbon did.

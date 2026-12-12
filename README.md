@@ -205,10 +205,12 @@ freedom without changing the functions.
 - *Approximate (NG1).* Degree, knots and the boundary row of the input are
   kept, and the second row is the least-squares approximation of the exact
   one, with its end points kept. The angle between the tangent planes of
-  the result and of the direction blend is measured along the side
-  (`ConstrainedRibbonReport`); if it exceeds `ng1_tolerance` (0.1°), every
-  knot span is halved and the fit repeated, at most `ng1_max_refinements`
-  (3) times.
+  the result and of the direction blend is measured along the side and
+  reported with whether it is within `ng1_tolerance` (0.1°)
+  (`ConstrainedRibbonReport`). By default nothing else is done, so the
+  result has the representation of the input. With `ng1_max_refinements`
+  above its default of 0, every knot span is halved and the fit repeated
+  while the tolerance is exceeded, at most that many times.
 
 **Control vectors.** The control vector of a side at parameter `s` is the
 cross derivative `R_h(s)`; drawn from the boundary point and divided by `d`

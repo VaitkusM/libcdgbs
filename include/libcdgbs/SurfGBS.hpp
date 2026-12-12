@@ -104,11 +104,14 @@ namespace libcdgbs {
         bool init_placement_alpha_only = false;
         /// Form of the constrained ribbons (apply_constraints): the exact,
         /// degree-elevated product (G1), or the approximation that keeps
-        /// the degree of the input (NG1) within ng1_tolerance degrees,
-        /// refining the knots at most ng1_max_refinements times.
+        /// the degree of the input (NG1). By default the NG1 form keeps the
+        /// knots of the input as well (ng1_max_refinements = 0), and
+        /// constraint_reports tells whether the tangent planes agree within
+        /// ng1_tolerance degrees; with ng1_max_refinements > 0 the knots are
+        /// refined up to that many times to meet the tolerance.
         ConstrainedRibbonOptions::Form constraint_form = ConstrainedRibbonOptions::Form::ExactG1;
         double ng1_tolerance = 0.1;
-        size_t ng1_max_refinements = 3;
+        size_t ng1_max_refinements = 0;
 
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
@@ -318,7 +321,7 @@ namespace libcdgbs {
     /// See InputParams; may be changed before apply_constraints.
     ConstrainedRibbonOptions::Form constraint_form = ConstrainedRibbonOptions::Form::ExactG1;
     double ng1_tolerance = 0.1;
-    size_t ng1_max_refinements = 3;
+    size_t ng1_max_refinements = 0;
     bool init_placement_alpha_only = false;
     /// compute_local_parameters has run the initial placement asked for by
     /// ribbon_init_placement (it does so once per load_ribbons).

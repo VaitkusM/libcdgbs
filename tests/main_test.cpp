@@ -85,7 +85,7 @@ void printUsage(const char* prog) {
         << "  --ng1-tolerance <deg>   largest deviation of the tangent plane of an\n"
         << "                          approximate ribbon, in degrees [0.1]\n"
         << "  --ng1-refinements <n>   how often its knots may be refined to meet\n"
-        << "                          the tolerance [3]\n"
+        << "                          the tolerance; 0 keeps the knots [0]\n"
         << "  --alpha <x>, --beta <x> constant scaling / shearing of the cross\n"
         << "                          derivative on every side [1, 0]\n"
         << "  --cv <l>,<s>,<u>,<a>,<b>\n"

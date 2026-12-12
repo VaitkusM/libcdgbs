@@ -1155,6 +1155,21 @@ void testInitialPlacement() {
         check(build(approx, rectangle(depth, shear), params, approx_mesh) &&
                   approx.ribbons[0][0].basisU().degree() == 3,
               "placement by flag: NG1 keeps the degree");
+        // By default the NG1 form never refines: every side keeps the
+        // representation (degree, knots, boundary row) of the input.
+        bool same_representation = approx.ng1_max_refinements == 0;
+        for (size_t side = 0; side < approx.ribbons[0].size(); ++side) {
+            const Ribbon& in = approx.direction_ribbons[0][side];
+            const Ribbon& out = approx.ribbons[0][side];
+            same_representation = same_representation && approx.constraint_reports[0][side].refinements == 0 &&
+                                  out.basisU().degree() == in.basisU().degree() &&
+                                  out.basisU().knots() == in.basisU().knots() &&
+                                  out.numControlPoints() == in.numControlPoints();
+            for (size_t i = 0; same_representation && i < in.numControlPoints()[0]; ++i) {
+                same_representation = (out.controlPoint(i, 0) - in.controlPoint(i, 0)).norm() == 0.0;
+            }
+        }
+        check(same_representation, "placement by flag: NG1 keeps the representation of the input by default");
         checkBelow(approx.constraint_reports[0][0].max_angle, 0.1, "placement by flag: NG1 within tolerance");
     }
 
