@@ -388,46 +388,66 @@ void testClosedRibbon(bool clockwise) {
 }
 
 // The biharmonic surface with a closed ribbon whose cross derivative rises
-// out of the plane (the loop runs clockwise, so that its normals agree with
-// the perimeter's, as the evaluator expects). The surface must leave the
-// hole curve along the ribbon's tangent plane. The mesh normal at a boundary
-// vertex is one-sided and only first-order accurate, so the deviation is
-// bounded loosely and required to shrink under refinement (measured: up to
-// 26 degrees at edge length 0.4, 9 degrees at 0.1). Differentiating the
-// periodic s without unwrapping it breaks these bounds (57 and 80 degrees).
+// out of the plane. The surface must leave the hole curve along the ribbon's
+// tangent plane, on the ribbon's side of the curve -- whichever way round the
+// loop runs: the evaluator takes its derivative condition along the normal
+// that points into the domain, which is to the left of a clockwise hole and
+// to the right of a counter-clockwise one. (With the left normal for both, a
+// counter-clockwise hole gets the condition with the wrong sign: the surface
+// starts on the far side of the curve and folds back, which the angle below,
+// taken without orientation, does not see. The side is therefore checked
+// against the GBS surface over the same mesh, whose normals are those of the
+// ribbon with the orientation of the patch.)
+// The mesh normal at a boundary vertex is one-sided and only first-order
+// accurate, so the deviation is bounded loosely and required to shrink under
+// refinement (measured: up to 26 degrees at edge length 0.4, 9 degrees at
+// 0.1). Differentiating the periodic s without unwrapping it breaks these
+// bounds (57 and 80 degrees).
 // NOT pinned here: that the loop's first sample gets the full derivative
 // condition instead of a corner's; its effect (2 to 5 degrees at that
 // sample) is within the mesh-dependent scatter of this measure.
 void testBiharmonic() {
     const double lengths[2] = {0.4, 0.1};
     const double bounds[2] = {30.0, 12.0};
-    for (size_t k = 0; k < 2; ++k) {
-        const std::string label = "biharmonic (edge length " + std::to_string(lengths[k]) + ")";
-        g_target_length = lengths[k];
-        Built b;
-        build(b, {{SurfGBS::makePeriodicRibbon(3, testKnots(8),
-                                               circleColumns(8, 5.0, 5.0, 1.8, true, 0.3), 2)}},
-              {true}, false);
-        g_target_length = 0.4;
-        check(b.ok, label + ": build");
-        if (!b.ok) { continue; }
-        Mesh surface;
-        check(b.gbs.evaluate_mesh(surface, true, SurfGBS::BIHARMONIC), label + ": evaluate");
-        const auto& hole = b.gbs.domain_boundary_vertices[1][0];
-        double worst_pos = 0.0, worst_angle = 0.0;
-        for (size_t i = 0; i + 1 < hole.size(); ++i) {
-            const auto p = surface.point(hole[i]);
-            worst_pos = std::max(worst_pos, (Eigen::Vector3d(p[0], p[1], p[2]) -
-                                             b.gbs.boundary_points[1][0][i]).norm());
-            // Angle between the mesh normal at the boundary vertex and the
-            // ribbon's normal there (orientation ignored).
-            const auto n = surface.normal(hole[i]);
-            const double c = std::abs(Eigen::Vector3d(n[0], n[1], n[2]).normalized().dot(
-                b.gbs.boundary_normals[1][0][i].normalized()));
-            worst_angle = std::max(worst_angle, std::acos(std::min(1.0, c)) * 180.0 / kPi);
+    for (bool clockwise : {true, false}) {
+        for (size_t k = 0; k < 2; ++k) {
+            const std::string label = std::string("biharmonic, ") +
+                                      (clockwise ? "clockwise" : "counter-clockwise") +
+                                      " hole (edge length " + std::to_string(lengths[k]) + ")";
+            g_target_length = lengths[k];
+            Built b;
+            build(b, {{SurfGBS::makePeriodicRibbon(3, testKnots(8),
+                                                   circleColumns(8, 5.0, 5.0, 1.8, clockwise, 0.3), 2)}},
+                  {true}, false);
+            g_target_length = 0.4;
+            check(b.ok, label + ": build");
+            if (!b.ok) { continue; }
+            Mesh surface;
+            check(b.gbs.evaluate_mesh(surface, true, SurfGBS::BIHARMONIC), label + ": evaluate");
+            b.surface.request_face_normals();
+            b.surface.request_vertex_normals();
+            b.surface.update_normals();
+            const auto& hole = b.gbs.domain_boundary_vertices[1][0];
+            double worst_pos = 0.0, worst_angle = 0.0, worst_side = 1.0;
+            for (size_t i = 0; i + 1 < hole.size(); ++i) {
+                const auto p = surface.point(hole[i]);
+                worst_pos = std::max(worst_pos, (Eigen::Vector3d(p[0], p[1], p[2]) -
+                                                 b.gbs.boundary_points[1][0][i]).norm());
+                // Angle between the mesh normal at the boundary vertex and the
+                // ribbon's normal there (orientation ignored).
+                const auto n = surface.normal(hole[i]);
+                const Eigen::Vector3d normal = Eigen::Vector3d(n[0], n[1], n[2]).normalized();
+                const double c = std::abs(normal.dot(b.gbs.boundary_normals[1][0][i].normalized()));
+                worst_angle = std::max(worst_angle, std::acos(std::min(1.0, c)) * 180.0 / kPi);
+                // The same normal against that of the GBS surface, with orientation.
+                const auto g = b.surface.normal(hole[i]);
+                worst_side = std::min(worst_side, normal.dot(Eigen::Vector3d(g[0], g[1], g[2]).normalized()));
+            }
+            checkBelow(worst_pos, 1e-9, label + ": the surface interpolates the hole curve");
+            checkBelow(worst_angle, bounds[k], label + ": tangent plane along the hole (degrees)");
+            check(worst_side > 0.8, label + ": the surface leaves the hole on the ribbon's side (cosine " +
+                                        std::to_string(worst_side) + ")");
         }
-        checkBelow(worst_pos, 1e-9, label + ": the surface interpolates the hole curve");
-        checkBelow(worst_angle, bounds[k], label + ": tangent plane along the hole (degrees)");
     }
 }
 

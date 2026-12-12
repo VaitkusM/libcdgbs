@@ -75,6 +75,38 @@ bool SurfGBS::evaluate_mesh_biharmonic(Mesh& mesh, bool reset)
   //Computing rhs
   slice(LL, idx_v, idx_b, L_all_bd);
 
+  // The derivative condition is taken along the boundary normal that points
+  // INTO the domain. Below that normal is built to the left of the direction
+  // of travel, which is the inward side of a loop that has the domain on its
+  // left: a counter-clockwise perimeter, a clockwise hole. Loops are not
+  // required to run that way (holes come in both directions, and the blends
+  // do not care), so each loop is asked on which side its triangles are:
+  // every face around a boundary vertex lies in the domain, so the sum of
+  // (left normal) . (face centroid - vertex) over the loop is positive
+  // exactly if left is inward. The normal of a loop that runs the other way
+  // is turned round; without that its surface leaves the boundary on the
+  // wrong side of the ribbon and folds back.
+  std::vector<double> inward(num_loops, 1.0);
+  for (size_t loop = 0; loop < num_loops; ++loop) {
+    double vote = 0.0;
+    for (size_t side = 0; side < ribbons[loop].size(); ++side) {
+      const auto& vertices = domain_boundary_vertices[loop][side];
+      for (size_t ii = 0; ii + 1 < vertices.size(); ++ii) {
+        const auto pi = meshDomain.point(vertices[ii]);
+        const auto ti = (meshDomain.point(vertices[ii + 1]) - pi).normalize_cond();
+        const Mesh::Point left(-ti[1], ti[0], 0.0);
+        for (const auto& ff : meshDomain.vf_range(vertices[ii])) {
+          Mesh::Point centroid(0.0, 0.0, 0.0);
+          for (const auto& fv : meshDomain.fv_range(ff)) {
+            centroid += meshDomain.point(fv);
+          }
+          vote += left | (centroid / 3.0 - pi);
+        }
+      }
+    }
+    inward[loop] = vote < 0.0 ? -1.0 : 1.0;
+  }
+
   Eigen::MatrixXd pos_bd = Eigen::MatrixXd::Zero(num_b, 3);
   Eigen::MatrixXd der_bd = Eigen::MatrixXd::Zero(num_v, 3);
   Eigen::MatrixXd der_scale = Eigen::MatrixXd::Zero(num_v, 1);
@@ -158,7 +190,7 @@ bool SurfGBS::evaluate_mesh_biharmonic(Mesh& mesh, bool reset)
           gs /= area_sum;
 
           Mesh::Point tt = (ti.normalized() - tim1.normalized()).normalize_cond();
-          Mesh::Point nn = (false && loop > 0 ? -1.0 : 1.0) * Mesh::Point(-tt[1], tt[0], 0.0);
+          Mesh::Point nn = inward[loop] * Mesh::Point(-tt[1], tt[0], 0.0);
           double dh = gh | nn;
           double ds = gs | nn;
 
@@ -197,7 +229,7 @@ bool SurfGBS::evaluate_mesh_biharmonic(Mesh& mesh, bool reset)
           gg /= area_sum;
 
           Mesh::Point tt = ti.normalize_cond();
-          Mesh::Point nn = (false && loop > 0 ? -1.0 : 1.0) * Mesh::Point(-tt[1], tt[0], 0.0);
+          Mesh::Point nn = inward[loop] * Mesh::Point(-tt[1], tt[0], 0.0);
           double dh = gg | nn;
 
           der_scale(idx, 0) = ll * dh;
@@ -228,7 +260,7 @@ bool SurfGBS::evaluate_mesh_biharmonic(Mesh& mesh, bool reset)
           gg /= area_sum;
 
           Mesh::Point tt = (-tim1).normalize_cond();
-          Mesh::Point nn = (false && loop > 0 ? -1.0 : 1.0) * Mesh::Point(-tt[1], tt[0], 0.0);
+          Mesh::Point nn = inward[loop] * Mesh::Point(-tt[1], tt[0], 0.0);
           double dh = gg | nn;
 
           der_scale(idx, 0) = ll * dh;
