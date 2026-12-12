@@ -967,11 +967,59 @@ bool SurfGBS::compute_domain_boundary()
 
   compute_auto_h_widths(30.0, 2.0);
 
+  update_loop_inward();
+
   return true;
+}
+
+namespace {
+
+// On which side of loop `loop` of `curves` the domain lies: see
+// SurfGBS::loop_inward. The area the loop encloses, by the shoelace formula
+// over all its samples (the joint of two sides counts twice, which adds
+// nothing), is positive for a counter-clockwise loop.
+double inwardSignOf(const std::vector<std::vector<std::vector<Eigen::Vector3d> > >& curves, size_t loop)
+{
+  if (loop >= curves.size()) {
+    return 1.0;
+  }
+  std::vector<Eigen::Vector2d> polygon;
+  for (const auto& curve : curves[loop]) {
+    for (const auto& p : curve) { polygon.emplace_back(p[0], p[1]); }
+  }
+  double area = 0.0;
+  for (size_t i = 0; i < polygon.size(); ++i) {
+    const Eigen::Vector2d& a = polygon[i];
+    const Eigen::Vector2d& b = polygon[(i + 1) % polygon.size()];
+    area += 0.5 * (a.x() * b.y() - a.y() * b.x());
+  }
+  return (area > 0.0 ? 1.0 : -1.0) * (loop == 0 ? 1.0 : -1.0);
+}
+
+} // namespace
+
+void SurfGBS::update_loop_inward()
+{
+  loop_inward.assign(domain_boundary_curves.size(), 1.0);
+  for (size_t loop = 0; loop < loop_inward.size(); ++loop) {
+    loop_inward[loop] = inwardSignOf(domain_boundary_curves, loop);
+  }
+}
+
+double SurfGBS::inward_sign(size_t loop) const
+{
+  if (loop_inward.size() == domain_boundary_curves.size() && loop < loop_inward.size()) {
+    return loop_inward[loop];
+  }
+  return inwardSignOf(domain_boundary_curves, loop);
 }
 
 bool SurfGBS::compute_domain_mesh()
 {
+  // The curves that are meshed are the domain from here on (a caller may
+  // have put its own in place of the developed ones).
+  update_loop_inward();
+
   auto triangle_wrapper = TriangleWrapper();
   meshDomain = triangle_wrapper.triangulate_loop(domain_boundary_curves, target_length);
 

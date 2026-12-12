@@ -443,6 +443,30 @@ void testBiharmonic() {
                 const auto g = b.surface.normal(hole[i]);
                 worst_side = std::min(worst_side, normal.dot(Eigen::Vector3d(g[0], g[1], g[2]).normalized()));
             }
+            // The side of each loop the domain is on, as the library records it:
+            // left of the perimeter (counter-clockwise) and of a clockwise hole.
+            check(b.gbs.loop_inward.size() == 2 && b.gbs.loop_inward[0] == 1.0 &&
+                      b.gbs.loop_inward[1] == (clockwise ? 1.0 : -1.0),
+                  label + ": loop_inward");
+            check(b.gbs.inward_sign(0) == 1.0 && b.gbs.inward_sign(1) == (clockwise ? 1.0 : -1.0) &&
+                      b.gbs.inward_sign(7) == 1.0,
+                  label + ": inward_sign");
+            {
+                // Without the record the sign is taken from the curves; and the
+                // record follows the curves that are there when it is made.
+                SurfGBS copy = b.gbs;
+                copy.loop_inward.clear();
+                check(copy.inward_sign(1) == (clockwise ? 1.0 : -1.0), label + ": inward_sign without the record");
+                for (auto& side : copy.domain_boundary_curves[1]) {
+                    std::reverse(side.begin(), side.end());
+                }
+                check(copy.inward_sign(1) == (clockwise ? -1.0 : 1.0),
+                      label + ": inward_sign of the reversed hole, without the record");
+                copy.update_loop_inward();
+                check(copy.loop_inward.size() == 2 && copy.loop_inward[1] == (clockwise ? -1.0 : 1.0) &&
+                          copy.loop_inward[0] == 1.0,
+                      label + ": update_loop_inward");
+            }
             checkBelow(worst_pos, 1e-9, label + ": the surface interpolates the hole curve");
             checkBelow(worst_angle, bounds[k], label + ": tangent plane along the hole (degrees)");
             check(worst_side > 0.8, label + ": the surface leaves the hole on the ribbon's side (cosine " +

@@ -190,6 +190,17 @@ namespace libcdgbs {
     std::vector<std::vector<std::vector<Eigen::Vector3d> > > developed_boundary_curves;
     std::vector<std::vector<std::vector<Eigen::Vector3d> > > developed_boundary_curves_normalized;
     std::vector<std::vector<std::vector<Eigen::Vector3d> > > domain_boundary_curves;
+    /// On which side of each loop the domain lies, as a sign: +1 where it is
+    /// to the LEFT of the loop's direction of travel in the domain (a
+    /// counter-clockwise perimeter, a clockwise hole), -1 where it is to
+    /// the right. The left normal (-t_y, t_x) of a boundary tangent t times
+    /// this sign points INTO the domain. Loops are not required to run one
+    /// way or the other -- holes come in both directions -- so whatever
+    /// needs an inward normal asks here (inward_sign) instead of assuming.
+    /// One entry per loop, from domain_boundary_curves: set by
+    /// compute_domain_boundary, and again by compute_domain_mesh for the
+    /// curves that are meshed (they may have been replaced in between).
+    std::vector<double> loop_inward;
     std::vector<std::vector<std::vector<VertexHandle> > > domain_boundary_vertices;
     std::vector<std::vector<std::vector<double> > > domain_boundary_params;
 
@@ -509,6 +520,15 @@ namespace libcdgbs {
 
     bool compute_domain_boundary();
     bool compute_domain_mesh();
+    /// Sets loop_inward from domain_boundary_curves as they are now: the
+    /// sign of the area a loop encloses there, counted the other way round
+    /// for the inner loops (loop 0 is the perimeter).
+    void update_loop_inward();
+    /// loop_inward[loop] -- or, if that was not set for the loops there are
+    /// (domain_boundary_curves filled without compute_domain_boundary or
+    /// compute_domain_mesh), the same sign computed from the curves now.
+    /// +1 for a loop that does not exist.
+    double inward_sign(size_t loop) const;
     bool compute_local_parameters();
     bool compute_blend_functions();
     bool evaluate_mesh(Mesh& mesh, bool reset = true, SurfaceType surface_type = GBS);

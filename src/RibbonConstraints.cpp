@@ -294,21 +294,10 @@ bool SurfGBS::compute_initial_placement(const InitialPlacementOptions& options, 
   };
 
   for (size_t loop = 0; loop < num_loops; ++loop) {
-    // Which side of the boundary the domain is on: left of the direction of
-    // travel for a counter-clockwise perimeter and for a clockwise hole.
-    double area = 0.0;
-    {
-      std::vector<Eigen::Vector2d> polygon;
-      for (const auto& curve : domain_boundary_curves[loop]) {
-        for (const auto& p : curve) { polygon.emplace_back(p[0], p[1]); }
-      }
-      for (size_t i = 0; i < polygon.size(); ++i) {
-        const Eigen::Vector2d& a = polygon[i];
-        const Eigen::Vector2d& b = polygon[(i + 1) % polygon.size()];
-        area += 0.5 * (a.x() * b.y() - a.y() * b.x());
-      }
-    }
-    const double inward = (area > 0.0 ? 1.0 : -1.0) * (loop == 0 ? 1.0 : -1.0);
+    // Which side of the boundary the domain is on (SurfGBS::loop_inward):
+    // left of the direction of travel for a counter-clockwise perimeter and
+    // for a clockwise hole.
+    const double inward = inward_sign(loop);
 
     for (size_t side = 0; side < num_sides[loop]; ++side) {
       InitialPlacementSide& report = init_placement_report[loop][side];
