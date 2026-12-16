@@ -50,7 +50,7 @@ void printUsage(const char* prog) {
         << "                          measured as euc, alg or rad\n"
         << "  --pullback <x>          with --implicit and h-widths: bring the far\n"
         << "                          sides nearer with the distance from a side\n"
-        << "                          (not the drawback of the blends) [0]\n"
+        << "                          (not the drawback of the blends) [2]\n"
         << "  --mergeinnerc1 | --nomergeinnerc1\n"
         << "                          C1 merge of the inner loops [nomergeinnerc1]\n"
         << "  --legacycut | --nolegacycut\n"

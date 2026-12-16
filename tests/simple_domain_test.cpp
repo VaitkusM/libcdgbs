@@ -530,6 +530,11 @@ void testParameters() {
         const Vec3 p(3, 6, 0);
         Params s, h, sw, hw, sp, hp;
         SimpleDomain::ParameterOptions options;
+        check(options.distance == Distance::Radial && options.pullback == 2.0, "the defaults: radial, pullback 2");
+        check(SurfGBS::InputParams().implicit_distance == Distance::Radial && SurfGBS::InputParams().implicit_pullback == 2.0,
+              "the defaults of InputParams: radial, pullback 2");
+        options.distance = Distance::Algebraic;
+        options.pullback = 0.0;
         std::vector<SimpleDomain::HWidth> widths(4, SimpleDomain::HWidth{1.0, 1.0});
         check(shape.computeParameters(p, none, {}, options, s, h) && shape.computeParameters(p, widths, {}, options, sw, hw),
               "widths of 1");

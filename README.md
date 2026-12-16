@@ -402,11 +402,11 @@ segment, from a hole the distance from its circle. For a parabolic side
 there are three choices (`SimpleDomain::Distance`):
 
 - **Euclidean** (`euc`): the distance from the nearest point of the arc.
-- **Algebraic** (`alg`, the default): the implicit equation of the
+- **Algebraic** (`alg`): the implicit equation of the
   parabola, scaled to about 1 at unit distance from the arc, beside the
   arc; beyond an end of the arc it is blended into the distance from the
   end point, and behind the arc a distance from the chord is used.
-- **Radial** (`rad`): as algebraic, with the implicit equation replaced by
+- **Radial** (`rad`, the default of `implicit_distance`): as algebraic, with the implicit equation replaced by
   a distance along the line towards the centre of the arc's osculating
   circle.
 
@@ -414,7 +414,7 @@ there are three choices (`SimpleDomain::Distance`):
 perimeter in which that neighbour is cut in two at the width, so that only
 the near piece is its neighbour (`use_h_widths`; `restrict_params` does not
 apply). **Pullback** (`--pullback <x>`, `InputParams::implicit_pullback`,
-default 0) acts on such sides only: the distances of the sides that are
+default 2; 0 switches it off) acts on such sides only: the distances of the sides that are
 neither the side nor one of its neighbours are divided by
 `1 + pullback * d[i] / L`, `L` being the mean length of the two (near
 pieces of the) neighbours, which makes `h` reach 1 sooner. It is unrelated

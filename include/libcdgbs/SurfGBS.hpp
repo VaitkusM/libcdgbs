@@ -131,10 +131,10 @@ namespace libcdgbs {
         bool implicit_parameters = false;
         /// How the distance from a parabolic side is measured: see
         /// SimpleDomain::Distance.
-        SimpleDomain::Distance implicit_distance = SimpleDomain::Distance::Algebraic;
+        SimpleDomain::Distance implicit_distance = SimpleDomain::Distance::Radial;
         /// See SimpleDomain::ParameterOptions::pullback (not the drawback
         /// of the blends).
-        double implicit_pullback = 0.0;
+        double implicit_pullback = 2.0;
 
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
@@ -270,8 +270,8 @@ namespace libcdgbs {
     /// not finite somewhere -- the harmonic parameters are used and
     /// implicit_parameters_problem tells why (with a warning on std::cerr).
     bool implicit_parameters = false;
-    SimpleDomain::Distance implicit_distance = SimpleDomain::Distance::Algebraic;
-    double implicit_pullback = 0.0;
+    SimpleDomain::Distance implicit_distance = SimpleDomain::Distance::Radial;
+    double implicit_pullback = 2.0;
     /// The parameters in s_coords and h_coords are the implicit ones.
     bool implicit_parameters_applied = false;
     std::string implicit_parameters_problem;

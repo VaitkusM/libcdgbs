@@ -133,7 +133,7 @@ struct SimpleDomain {
   };
 
   struct ParameterOptions {
-    Distance distance = Distance::Algebraic;
+    Distance distance = Distance::Radial;
     /// Only for a side with an h-width below 1: the distances of the sides
     /// of the perimeter that are neither the side itself nor one of its two
     /// neighbours are divided by 1 + pullback * d / L, d being the distance
@@ -142,7 +142,7 @@ struct SimpleDomain {
     /// is from the side, and h reaches 1 sooner. 0: off. (Not to be
     /// confused with the drawback of the blend functions,
     /// SurfGBS::drawback, which scales h itself in the blends.)
-    double pullback = 0.0;
+    double pullback = 2.0;
   };
 
   /// A point that is known to lie on the boundary: its distance from that
