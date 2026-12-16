@@ -551,6 +551,54 @@ void testParameters() {
         check(shape.computeParameters(p, widths, {}, options, sp, hp), "pullback");
         check(sp == s && hp[0][0] == h[0][0] && hp[0][2] == h[0][2] && hp[0][3] == h[0][3], "pullback: only the side with a width");
         check(hp[0][1] > hw[0][1] && hp[0][1] < 1, "pullback: h of that side is larger");
+        // The same with what the parameters are formed from.
+        {
+            Params sd, hd, s0, h0;
+            SimpleDomain::ParameterDetails pulled, plain;
+            check(shape.computeParameters(p, widths, {}, options, sd, hd, nullptr, &pulled) && sd == sp && hd == hp,
+                  "details: the parameters are the same with them");
+            options.pullback = 0.0;
+            check(shape.computeParameters(p, widths, {}, options, s0, h0, nullptr, &plain), "details without pullback");
+            options.pullback = 2.0;
+            check(pulled.distance.size() == 4 && pulled.distance == plain.distance, "details: four plain distances, whatever the pullback");
+            check(pulled.views.size() == 1 && pulled.views[0].size() == 4, "details: a view per side");
+            if (pulled.views.size() == 1 && pulled.views[0].size() == 4 && plain.views.size() == 1 && plain.views[0].size() == 4) {
+                // Side 0 has no width below 1: the four sides from itself on.
+                const auto& whole = pulled.views[0][0];
+                bool same = whole.size() == 4;
+                for (std::size_t k = 0; same && k < 4; ++k) {
+                    same = whole[k].loop == 0 && whole[k].side == k && whole[k].from == 0 && whole[k].to == 1 &&
+                           whole[k].distance == pulled.distance[k];
+                }
+                check(same, "details: an uncut view has the plain distances");
+                // Side 1, widths {0.5, 0.25}: side 2 cut at 0.25, side 0 at 0.5.
+                const auto& view = pulled.views[0][1];
+                const auto& without = plain.views[0][1];
+                const std::size_t sides[6] = {1, 2, 2, 3, 0, 0};
+                const double from[6] = {0, 0, 0.25, 0, 0, 0.5}, to[6] = {1, 0.25, 1, 1, 0.5, 1};
+                bool pieces = view.size() == 6 && without.size() == 6;
+                for (std::size_t k = 0; pieces && k < 6; ++k) {
+                    pieces = view[k].side == sides[k] && view[k].from == from[k] && view[k].to == to[k];
+                }
+                check(pieces, "details: the neighbours are cut at the widths");
+                if (pieces) {
+                    double sum = 0;
+                    for (const auto& entry : view) { sum += entry.weight; }
+                    checkNear(sum, 1.0, 1e-12, "details: the weights add up to 1");
+                    checkNear(1 - (view[0].weight + view[1].weight), hp[0][1], 1e-12, "details: h from the first two weights");
+                    checkNear(view[1].weight, 1 / (view[0].distance * view[1].distance) /
+                              (1 / (view[5].distance * view[0].distance) + 1 / (view[0].distance * view[1].distance) +
+                               1 / (view[1].distance * view[2].distance) + 1 / (view[2].distance * view[3].distance) +
+                               1 / (view[3].distance * view[4].distance) + 1 / (view[4].distance * view[5].distance)),
+                              1e-12, "details: a weight is 1 / (d before * d), as a share");
+                    // Only the opposite side is pulled back.
+                    bool only = true;
+                    for (std::size_t k = 0; k < 6; ++k) { only = only && (k == 3 || view[k].distance == without[k].distance); }
+                    check(only && view[3].distance < without[3].distance && without[3].distance == pulled.distance[3],
+                          "details: the pullback shortens the distance of the far side only");
+                }
+            }
+        }
         // The point on the next side of side 1, beyond its width: h of side 1
         // is 1 there, within it between 0 and 1.
         SimpleDomain::On on;
@@ -672,6 +720,56 @@ void testImplicitExamples() {
                     }
                 }
                 check(sound, name + ": all parameters are in [0, 1]");
+                // What they are formed from: the parameters follow from the
+                // distances and weights given for inspection.
+                {
+                    std::vector<SimpleDomain::ParameterDetails> details;
+                    std::string why;
+                    const bool given = surf.implicit_parameter_details(details, &why) && details.size() == vertices;
+                    check(given, name + ": details of the parameters (" + why + ")");
+                    const std::size_t n = surf.num_sides[0], holes = surf.num_loops - 1;
+                    bool shaped = given, follows = given, finite = given, cut = false;
+                    double worst = 0.0;
+                    for (std::size_t v = 0; given && sound && shaped && v < vertices; ++v) {
+                        const auto& detail = details[v];
+                        shaped = detail.distance.size() == n + holes && detail.views.size() == holes + 1 &&
+                                 detail.views[0].size() == n;
+                        for (std::size_t i = 0; shaped && i < n; ++i) {
+                            const auto& view = detail.views[0][i];
+                            shaped = view.size() >= n + holes && view[0].loop == 0 && view[0].side == i &&
+                                     view[0].distance == detail.distance[i];
+                            if (!shaped) { break; }
+                            cut = cut || view.size() > n + holes;
+                            double sum = 0.0;
+                            for (const auto& entry : view) {
+                                sum += entry.weight;
+                                finite = finite && std::isfinite(entry.distance) && std::isfinite(entry.weight) &&
+                                         entry.distance >= 0 && entry.weight >= 0;
+                            }
+                            worst = std::max(worst, std::abs(sum - 1.0));
+                            worst = std::max(worst, std::abs(1 - (view[0].weight + view[1].weight) - surf.h_coords[v][0][i]));
+                            const double before = detail.distance[(i + n - 1) % n], after = detail.distance[(i + 1) % n];
+                            if (before + after > 0) {
+                                worst = std::max(worst, std::abs(before / (before + after) - surf.s_coords[v][0][i]));
+                            }
+                        }
+                        for (std::size_t k = 1; shaped && k <= holes; ++k) {
+                            shaped = detail.views[k].size() == 1 && detail.views[k][0].size() == n + holes &&
+                                     detail.views[k][0][n + k - 1].loop == k;
+                            if (!shaped) { break; }
+                            const auto& entry = detail.views[k][0][n + k - 1];
+                            follows = follows && entry.distance == detail.distance[n + k - 1];
+                            worst = std::max(worst, std::abs(std::sqrt(1 - entry.weight) - surf.h_coords[v][k][0]));
+                        }
+                    }
+                    check(shaped, name + ": the details have the sides and holes of the domain");
+                    check(finite, name + ": the distances and weights are finite and not negative");
+                    check(follows && worst < 1e-9, name + ": s and h follow from the distances and weights (" +
+                                                       std::to_string(worst) + ")");
+                    bool narrowed = false;
+                    for (const auto& width : surf.h_widths[0]) { narrowed = narrowed || width[0] < 1 || width[1] < 1; }
+                    check(cut == (surf.use_h_widths && narrowed), name + ": neighbours are cut exactly where an h-width is below 1");
+                }
                 bool zero = true, at_samples = true;
                 double off = 0.0, size = 0.0;
                 // The boundary curves, finely sampled.

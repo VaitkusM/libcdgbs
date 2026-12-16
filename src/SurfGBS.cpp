@@ -1074,6 +1074,25 @@ bool SurfGBS::compute_domain_mesh()
 
 bool SurfGBS::compute_implicit_parameters(std::string* why)
 {
+  std::vector<std::vector<std::vector<double> > > s_new, h_new;
+  if (!implicit_parameters_at_vertices(s_new, h_new, nullptr, why)) { return false; }
+  s_coords = std::move(s_new);
+  h_coords = std::move(h_new);
+  return true;
+}
+
+bool SurfGBS::implicit_parameter_details(std::vector<SimpleDomain::ParameterDetails>& details,
+                                         std::string* why) const
+{
+  std::vector<std::vector<std::vector<double> > > s_new, h_new;
+  return implicit_parameters_at_vertices(s_new, h_new, &details, why);
+}
+
+bool SurfGBS::implicit_parameters_at_vertices(std::vector<std::vector<std::vector<double> > >& s_new,
+                                              std::vector<std::vector<std::vector<double> > >& h_new,
+                                              std::vector<SimpleDomain::ParameterDetails>* details,
+                                              std::string* why) const
+{
   const auto fail = [&](const std::string& reason) {
     if (why) { *why = reason; }
     return false;
@@ -1146,14 +1165,17 @@ bool SurfGBS::compute_implicit_parameters(std::string* why)
     }
   }
 
-  std::vector<std::vector<std::vector<double> > > s_new(num_vert), h_new(num_vert);
+  s_new.assign(num_vert, {});
+  h_new.assign(num_vert, {});
+  if (details) { details->assign(num_vert, {}); }
   size_t undefined = 0;
   for (const auto v : meshDomain.vertices()) {
     const size_t idx = v.idx();
     const auto q = meshDomain.point(v);
     const Eigen::Vector3d p(q[0], q[1], 0);
     const SimpleDomain::On* on = boundary_of[idx] >= 0 ? &boundary[size_t(boundary_of[idx])] : nullptr;
-    if (!shape.computeParameters(p, widths, hole_sides, options, s_new[idx], h_new[idx], on)) {
+    if (!shape.computeParameters(p, widths, hole_sides, options, s_new[idx], h_new[idx], on,
+                                 details ? &(*details)[idx] : nullptr)) {
       ++undefined;
       continue;
     }
@@ -1181,8 +1203,6 @@ bool SurfGBS::compute_implicit_parameters(std::string* why)
     return fail(std::string("with the ") + name + " distance they are not defined at " +
                 std::to_string(undefined) + " of the " + std::to_string(num_vert) + " vertices of the domain mesh");
   }
-  s_coords = std::move(s_new);
-  h_coords = std::move(h_new);
   return true;
 }
 

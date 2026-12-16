@@ -157,6 +157,43 @@ struct SimpleDomain {
     double u = 0.0;
   };
 
+  /// What the parameters at a point are formed from, for inspection.
+  struct ParameterDetails {
+    /// A curve that distances are measured from: side `side` of the
+    /// perimeter (loop 0), or its part between the parameters `from` and
+    /// `to` of the side where an h-width has cut it; or hole `loop - 1`
+    /// (side 0, from 0 to 1).
+    struct Entry {
+      std::size_t loop = 0, side = 0;
+      double from = 0.0, to = 1.0;
+      /// The distance of the point from the curve as the formulas take
+      /// it: measured the way ParameterOptions::distance says, zero on the
+      /// curve the point is known to be on (On), and for the sides that
+      /// the pullback acts on divided by its factor.
+      double distance = 0.0;
+      /// The weight of the entry as a share of the sum of all weights of
+      /// the view: 1 / (d of the entry before * d of the entry) for a
+      /// piece of the perimeter (the entry before the first is the last
+      /// piece) -- the weight of the corner the piece starts at --, and
+      /// 1 / d^2 for a hole. On the boundary, where weights are infinite,
+      /// the limit of the share.
+      double weight = 0.0;
+    };
+    /// The plain distances: distance[j] from side j of the perimeter,
+    /// then from the holes in order. s of side i of the perimeter is
+    /// distance[i - 1] / (distance[i - 1] + distance[i + 1]).
+    std::vector<double> distance;
+    /// views[0][i]: what h of side i of the perimeter is formed from: the
+    /// side itself first, then the other pieces of the perimeter in its
+    /// direction -- the neighbours cut at the h-widths of side i where
+    /// these are below 1 --, then the holes;
+    ///     h = 1 - (weight of entry 0 + weight of entry 1).
+    /// views[k][0], k >= 1: the same for hole k - 1: the sides of the
+    /// perimeter from side 0 on, uncut, then the holes;
+    ///     h = sqrt(1 - weight of the entry of the hole).
+    std::vector<std::vector<std::vector<Entry> > > views;
+  };
+
   /// The local parameters at @p p: s[0][i], h[0][i] for side i of the
   /// perimeter; s[k][j], h[k][j] for every side j of loop k (hole k - 1)
   /// out of @p hole_sides[k - 1] sides, all of which get the same pair
@@ -164,14 +201,17 @@ struct SimpleDomain {
   /// of the perimeter, the widths towards the previous and the next side,
   /// each in (0, 1]; empty: all 1. @p on: see On. Needs a perimeter of at
   /// least three sides. False if the arguments do not fit the domain or a
-  /// parameter is not finite (s and h are then not to be used).
+  /// parameter is not finite (s and h are then not to be used). @p details,
+  /// if given, receives what the parameters were formed from (complete
+  /// only if the function returns true).
   using HWidth = std::array<double, 2>;
   bool computeParameters(const Vec3& p, const std::vector<HWidth>& h_width,
                          const std::vector<std::size_t>& hole_sides,
                          const ParameterOptions& options,
                          std::vector<std::vector<double> >& s,
                          std::vector<std::vector<double> >& h,
-                         const On* on = nullptr) const;
+                         const On* on = nullptr,
+                         ParameterDetails* details = nullptr) const;
 };
 
 /// Whether @p loops bound a domain: every loop is a simple polygon that

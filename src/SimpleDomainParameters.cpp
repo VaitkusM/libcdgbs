@@ -438,7 +438,10 @@ double sideDistance(const Vec3& p, const EdgeCurve& curve, SimpleDomain::Distanc
 // the distances that occur in them, which gives its limit: on a side, the
 // share of that side's two weights is 1; at a corner, the weight of the
 // corner is all there is.
-double weightShare(const std::vector<double>& d, std::size_t n, std::initializer_list<std::size_t> which) {
+//
+// @p shares, if given, receives every weight divided by the sum.
+double weightShare(const std::vector<double>& d, std::size_t n, std::initializer_list<std::size_t> which,
+                   std::vector<double>* shares = nullptr) {
   const std::size_t m = d.size();
   const bool regular = std::all_of(d.begin(), d.end(), [](double x) { return x != 0; });
   std::vector<double> w(m);
@@ -464,6 +467,10 @@ double weightShare(const std::vector<double>& d, std::size_t n, std::initializer
       w[j] = product;
     }
     sum += w[j];
+  }
+  if (shares) {
+    shares->resize(m);
+    for (std::size_t j = 0; j < m; ++j) { (*shares)[j] = w[j] / sum; }
   }
   double part = 0;
   for (std::size_t j : which) { part += w[j]; }
@@ -512,10 +519,11 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
                                      const ParameterOptions& options,
                                      std::vector<std::vector<double> >& s,
                                      std::vector<std::vector<double> >& h,
-                                     const On* on) const {
+                                     const On* on, ParameterDetails* details) const {
   const std::size_t n = sides.size(), num_holes = holes.size();
   s.assign(num_holes + 1, {});
   h.assign(num_holes + 1, {});
+  if (details) { *details = ParameterDetails(); }
   if (n < 3 || hole_sides.size() != num_holes || (!h_width.empty() && h_width.size() != n)) { return false; }
   if (!point.allFinite() || !(options.pullback >= 0)) { return false; }
   for (const HWidth& width : h_width) {
@@ -564,11 +572,33 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   }
   d.insert(d.end(), hole_distance.begin(), hole_distance.end());
 
+  // For inspection: the entries of a view (see ParameterDetails).
+  std::vector<double> shares;
+  using Entry = ParameterDetails::Entry;
+  const auto holeEntries = [&](std::vector<Entry>& view, std::size_t first_share) {
+    for (std::size_t k = 0; k < num_holes; ++k) {
+      view.push_back({k + 1, 0, 0.0, 1.0, hole_distance[k], shares[first_share + k]});
+    }
+  };
+  if (details) {
+    details->distance = d;
+    details->views.assign(num_holes + 1, {});
+  }
+
   // h of the sides of the perimeter.
   for (std::size_t i = 0; i < n; ++i) {
     const double hl = h_width.empty() ? 1.0 : h_width[i][0], hr = h_width.empty() ? 1.0 : h_width[i][1];
     if (!(hl < 1) && !(hr < 1)) {
-      h[0].push_back(1 - weightShare(d, n, {i, (i + 1) % n}));
+      h[0].push_back(1 - weightShare(d, n, {i, (i + 1) % n}, details ? &shares : nullptr));
+      if (details) {
+        std::vector<Entry> view;
+        for (std::size_t k = 0; k < n; ++k) {
+          const std::size_t j = (i + k) % n;
+          view.push_back({0, j, 0.0, 1.0, d[j], shares[j]});
+        }
+        holeEntries(view, n);
+        details->views[0].push_back(std::move(view));
+      }
       continue;
     }
     const std::vector<Piece> b = dividedPerimeter(boundaries, i, hl, hr);
@@ -589,7 +619,13 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
     }
     const std::size_t pieces = d1.size();
     d1.insert(d1.end(), hole_distance.begin(), hole_distance.end());
-    h[0].push_back(1 - weightShare(d1, pieces, {0, 1}));
+    h[0].push_back(1 - weightShare(d1, pieces, {0, 1}, details ? &shares : nullptr));
+    if (details) {
+      std::vector<Entry> view;
+      for (std::size_t k = 0; k < pieces; ++k) { view.push_back({0, b[k].side, b[k].from, b[k].to, d1[k], shares[k]}); }
+      holeEntries(view, pieces);
+      details->views[0].push_back(std::move(view));
+    }
   }
 
   // s of the sides of the perimeter. (Where both neighbours are at distance
@@ -603,7 +639,13 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   // The holes: one pair for all the sides of a hole.
   for (std::size_t k = 0; k < num_holes; ++k) {
     const Circle& c = holes[k];
-    const double hole_h = std::sqrt(1 - weightShare(d, n, {n + k}));
+    const double hole_h = std::sqrt(1 - weightShare(d, n, {n + k}, details ? &shares : nullptr));
+    if (details) {
+      std::vector<Entry> view;
+      for (std::size_t j = 0; j < n; ++j) { view.push_back({0, j, 0.0, 1.0, d[j], shares[j]}); }
+      holeEntries(view, n);
+      details->views[k + 1].push_back(std::move(view));
+    }
     Vec3 dev = (point - c.center).normalized();
     double angle = std::atan2(dev[1], dev[0]);
     double pp = 2 * kPi;

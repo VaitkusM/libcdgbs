@@ -456,6 +456,19 @@ all three distances, with these exceptions:
 `SimpleDomain::computeParameters` evaluates the parameters at any point;
 `ctest` runs the regression test (`tests/simple_domain_test.cpp`).
 
+**What the parameters are formed from.** For inspection,
+`computeParameters` also gives the distances and weights it used
+(`SimpleDomain::ParameterDetails`), and
+`SurfGBS::implicit_parameter_details` gives them for every vertex of the
+domain mesh: the plain distance of every side and hole, and per side its
+*view* — the curves its `h` is formed from, in the order of the formula
+(the side, then the other pieces of the perimeter in its direction with
+the neighbours cut at its h-widths, then the holes), each with its
+distance (shortened by the pullback where that acts) and its weight as a
+share of the sum, so that `h = 1 - (weight of entry 0 + weight of entry
+1)`, and for a hole `h = sqrt(1 - weight of the hole)`. On the boundary,
+where weights are infinite, the shares are their limits.
+
 ### Medial-axis templates
 
 `libcdgbs/MedialTemplate.hpp` builds the quad template of a domain from

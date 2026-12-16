@@ -280,6 +280,16 @@ namespace libcdgbs {
     /// False, with both unchanged and the reason in @p why, if they cannot
     /// be computed. compute_local_parameters calls this.
     bool compute_implicit_parameters(std::string* why = nullptr);
+    /// What the implicit parameters are formed from at every vertex of the
+    /// domain mesh (details[vertex]: the distances from the curves of the
+    /// simplified domain and the weights, see
+    /// SimpleDomain::ParameterDetails), computed again as
+    /// compute_implicit_parameters computes them, with the options and
+    /// h-widths that are set now. For inspection; the parameters do not
+    /// change. False, with the reason in @p why, where
+    /// compute_implicit_parameters would fail.
+    bool implicit_parameter_details(std::vector<SimpleDomain::ParameterDetails>& details,
+                                    std::string* why = nullptr) const;
 
 
     size_t num_loops;
@@ -613,6 +623,13 @@ namespace libcdgbs {
     bool evaluate_mesh_biharmonic(Mesh& mesh, bool reset = true);
 
     bool compute_harmonic_parameters();
+    /// compute_implicit_parameters and implicit_parameter_details: the
+    /// parameters of every vertex of the domain mesh, and optionally what
+    /// they were formed from, without changing anything.
+    bool implicit_parameters_at_vertices(std::vector<std::vector<std::vector<double> > >& s,
+                                         std::vector<std::vector<std::vector<double> > >& h,
+                                         std::vector<SimpleDomain::ParameterDetails>* details,
+                                         std::string* why) const;
     bool compute_deformed_parameters();
 
     static std::vector<double> periodicC1CubicBSplineBasis(double u, size_t N);
