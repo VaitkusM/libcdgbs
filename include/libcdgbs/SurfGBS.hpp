@@ -2,6 +2,7 @@
 #include <geometry.hh>
 #include "Mesh.hpp"
 #include "ConstrainedRibbon.hpp"
+#include "SimpleDomain.hpp"
 #include <Eigen/Eigen>
 #include <string>
 
@@ -117,6 +118,13 @@ namespace libcdgbs {
         /// NG1 form: keep the end derivatives of the second control row
         /// too (ConstrainedRibbonOptions::ng1_keep_end_derivatives).
         bool ng1_keep_end_derivatives = false;
+        /// The simplified domain (SimpleDomain.hpp): compute_domain_boundary
+        /// replaces the developed boundary by straight lines and parabolas
+        /// on the perimeter and circles for the holes. See
+        /// SurfGBS::simple_domain.
+        bool simple_domain = false;
+        /// See SimpleDomain::Options::min_bulge.
+        double simple_domain_min_bulge = 0.1;
 
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
@@ -203,6 +211,35 @@ namespace libcdgbs {
     std::vector<double> loop_inward;
     std::vector<std::vector<std::vector<VertexHandle> > > domain_boundary_vertices;
     std::vector<std::vector<std::vector<double> > > domain_boundary_params;
+
+    /// Simplified domain: compute_domain_boundary ends by replacing
+    /// domain_boundary_curves with their approximation by straight lines,
+    /// parabolas and circles (simplify_domain), once the holes are in place
+    /// and before the automatic h-widths are computed. The samples keep
+    /// their number and order, so everything indexed by them (boundary
+    /// points in 3D, domain_boundary_params) stays as it is. If the
+    /// simplified loops would not bound a valid domain, the developed ones
+    /// are kept and simple_domain_problem tells why (with a warning on
+    /// std::cerr). The helper surface that positions the holes always uses
+    /// the developed perimeter. From InputParams::simple_domain; may be
+    /// changed until compute_domain_boundary runs.
+    bool simple_domain = false;
+    /// SimpleDomain::Options::min_bulge of the simplified domain.
+    double simple_domain_min_bulge = 0.1;
+    /// The curves of the simplified domain, if domain_boundary_curves are
+    /// the samples of one (simple_domain_applied); empty otherwise.
+    SimpleDomain simple_domain_shape;
+    bool simple_domain_applied = false;
+    /// Why the domain was not simplified although that was asked for.
+    std::string simple_domain_problem;
+    /// Replaces domain_boundary_curves by their simplified domain now,
+    /// whatever simple_domain says, and sets simple_domain_shape,
+    /// simple_domain_applied, simple_domain_problem and loop_inward. For
+    /// use between compute_domain_boundary and compute_domain_mesh; the
+    /// automatic h-widths depend on the curves and are not recomputed here
+    /// (compute_auto_h_widths). False, with the curves unchanged and the
+    /// reason in @p why, if the result would not be a valid domain.
+    bool simplify_domain(std::string* why = nullptr);
 
 
     size_t num_loops;

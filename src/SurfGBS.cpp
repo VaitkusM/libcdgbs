@@ -206,6 +206,8 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::global_inner_loop_scale = params.global_inner_loop_scale;
   SurfGBS::use_h_widths = params.use_h_widths;
   SurfGBS::arclength_sampling = params.arclength_sampling;
+  SurfGBS::simple_domain = params.simple_domain;
+  SurfGBS::simple_domain_min_bulge = params.simple_domain_min_bulge;
   SurfGBS::merge_inner_c1 = params.merge_inner_c1;
   SurfGBS::ribbon_init_placement = params.ribbon_init_placement;
   SurfGBS::init_placement_alpha_only = params.init_placement_alpha_only;
@@ -958,6 +960,16 @@ bool SurfGBS::compute_domain_boundary()
 
 
 
+  // The simplified domain takes the place of the developed one here: the
+  // holes are where they belong, and all that follows (the h-widths, the
+  // mesh, the parameters, the templates) reads domain_boundary_curves.
+  simple_domain_shape = SimpleDomain();
+  simple_domain_applied = false;
+  simple_domain_problem.clear();
+  if (simple_domain && !simplify_domain()) {
+    std::cerr << "Warning: the domain was not simplified: " << simple_domain_problem << std::endl;
+  }
+
   if (debug_outputs) {
     writeLoops(domain_boundary_curves, "boundary_uv_1.obj");
     writeLoops(developed_boundary_curves, "boundary_developed.obj");
@@ -970,6 +982,18 @@ bool SurfGBS::compute_domain_boundary()
   update_loop_inward();
 
   return true;
+}
+
+bool SurfGBS::simplify_domain(std::string* why)
+{
+  SimpleDomain::Options options;
+  options.min_bulge = simple_domain_min_bulge;
+  simple_domain_problem.clear();
+  simple_domain_applied =
+    simplifyDomain(domain_boundary_curves, simple_domain_shape, options, &simple_domain_problem);
+  if (why) { *why = simple_domain_problem; }
+  if (simple_domain_applied) { update_loop_inward(); }
+  return simple_domain_applied;
 }
 
 namespace {

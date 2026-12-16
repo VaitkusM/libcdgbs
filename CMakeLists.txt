@@ -220,3 +220,18 @@ endif()
 target_link_libraries(libcdgbs_constrained_ribbon_test libcdgbs)
 add_test(NAME constrained_ribbon COMMAND libcdgbs_constrained_ribbon_test
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+
+add_executable(libcdgbs_simple_domain_test tests/simple_domain_test.cpp)
+target_precompile_headers(libcdgbs_simple_domain_test REUSE_FROM libcdgbs_test)
+target_include_directories(libcdgbs_simple_domain_test
+    PRIVATE
+        ${OPENMESH_SOURCE_DIR}
+        ${LIBGEOM_SOURCE_DIR}
+        ${TRIANGLE_BINARY_DIR}
+)
+if(WIN32)
+target_compile_definitions(libcdgbs_simple_domain_test PRIVATE NOMINMAX)
+endif()
+target_link_libraries(libcdgbs_simple_domain_test libcdgbs)
+add_test(NAME simple_domain COMMAND libcdgbs_simple_domain_test
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)

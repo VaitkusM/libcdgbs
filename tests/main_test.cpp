@@ -40,6 +40,10 @@ void printUsage(const char* prog) {
         << "                          use h-widths [usehwidths]\n"
         << "  --arclength | --noarclength\n"
         << "                          arc-length boundary sampling [arclength]\n"
+        << "  --simple-domain | --no-simple-domain\n"
+        << "                          simplified domain: straight lines and parabolas\n"
+        << "                          on the perimeter, circles for the holes\n"
+        << "                          [no-simple-domain]\n"
         << "  --mergeinnerc1 | --nomergeinnerc1\n"
         << "                          C1 merge of the inner loops [nomergeinnerc1]\n"
         << "  --legacycut | --nolegacycut\n"
@@ -185,6 +189,7 @@ int main(int argc, char* argv[]) {
         {"--c1merge", "--c0merge", &params.c1_merge},
         {"--usehwidths", "--nohwidths", &params.use_h_widths},
         {"--arclength", "--noarclength", &params.arclength_sampling},
+        {"--simple-domain", "--no-simple-domain", &params.simple_domain},
         {"--mergeinnerc1", "--nomergeinnerc1", &params.merge_inner_c1},
         {"--legacycut", "--nolegacycut", &params.legacy_periodic_cut},
         {"--basemu", "--cornermu", &params.base_refined_mu},

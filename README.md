@@ -339,6 +339,50 @@ parameter, is still available for the C1 Bézier loops as `--legacycut`
 only: its jump across the cut has a fixed sign, so it is wrong for one of
 the two directions of a loop (including `examples/threeloops.mlp`).
 
+### Simplified domain
+
+By default the domain of a patch is curved: its boundary loops are the
+developed boundary curves. With `--simple-domain`
+(`InputParams::simple_domain`) they are approximated by straight lines and
+conic sections before the domain is meshed:
+
+- A side of the perimeter becomes the **straight line** between its end
+  points or, if it curves *into* the domain far enough, a **parabolic arc**
+  between them: a quadratic Bézier curve whose middle control point is
+  fitted to the samples of the side by least squares (centripetal
+  parameters). The arc is used if that control point lies at least 0.1 chord
+  lengths from the chord, on the domain's side of it
+  (`InputParams::simple_domain_min_bulge`); a side that curves away from the
+  domain is always straightened.
+- A hole becomes a **circle**: the centre is the mean of the samples of the
+  loop, the radius their mean distance from it.
+
+The boundary samples keep their number and order, so the correspondence
+with the boundary in 3D stays. The corners of the perimeter stay in place
+and the samples between them are placed at uniform parameters of the line
+or parabola; the samples of a hole are spread uniformly over its circle,
+from the direction of the first one, in the direction the loop runs.
+Everything after that — the automatic h-widths, the mesh, the local
+parameters, the templates — is computed on the simplified domain.
+
+Straightening can make the loops cross (a chord that cuts through a hole,
+a circle wider than the gap it sits in). A result that is not a valid
+domain is refused: the developed domain is kept,
+`SurfGBS::simple_domain_applied` stays false and
+`SurfGBS::simple_domain_problem` tells why (of the examples:
+`Palack_V3.mgbs`). The fitted curves are in `SurfGBS::simple_domain_shape`.
+The functions work on any loops of polylines (`SimpleDomain.hpp`:
+`simplifyDomain`, `isValidDomain`). `ctest` runs the regression test
+(`tests/simple_domain_test.cpp`).
+
+The construction is P. Salvi's (`SimpleDomain::init` in the `side-params`
+branch of [his fork](https://github.com/salvipeter/libcdgbs)), with two
+differences: the circles run in the direction of the loop they replace
+(there always clockwise, which reverses the counter-clockwise holes this
+library produces against their boundary in 3D), and invalid results are
+refused. The side-based local parameters of that branch are not part of
+this.
+
 ### Medial-axis templates
 
 `libcdgbs/MedialTemplate.hpp` builds the quad template of a domain from
