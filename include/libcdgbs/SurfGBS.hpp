@@ -125,6 +125,16 @@ namespace libcdgbs {
         bool simple_domain = false;
         /// See SimpleDomain::Options::min_bulge.
         double simple_domain_min_bulge = 0.1;
+        /// The implicit (side-based) local parameters of the simplified
+        /// domain in place of the harmonic ones; implies simple_domain. See
+        /// SurfGBS::implicit_parameters.
+        bool implicit_parameters = false;
+        /// How the distance from a parabolic side is measured: see
+        /// SimpleDomain::Distance.
+        SimpleDomain::Distance implicit_distance = SimpleDomain::Distance::Algebraic;
+        /// See SimpleDomain::ParameterOptions::pullback (not the drawback
+        /// of the blends).
+        double implicit_pullback = 0.0;
 
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
@@ -240,6 +250,36 @@ namespace libcdgbs {
     /// (compute_auto_h_widths). False, with the curves unchanged and the
     /// reason in @p why, if the result would not be a valid domain.
     bool simplify_domain(std::string* why = nullptr);
+
+    /// Implicit local parameters: compute_local_parameters sets s and h of
+    /// every side at every vertex of the domain mesh in closed form from
+    /// the distances of the vertex to the lines, parabolas and circles of
+    /// the simplified domain (SimpleDomain::computeParameters), instead of
+    /// solving for the harmonic ones. With this set,
+    /// compute_domain_boundary simplifies the domain whatever simple_domain
+    /// says. The h-widths of the perimeter are used as they are
+    /// (use_h_widths; restrict_params does not apply), the deformation of
+    /// the parameters follows as for the harmonic ones. The boundary
+    /// vertices get h = 0 on their side exactly. On the perimeter s is not
+    /// the curve parameter of the boundary samples (as it is for the
+    /// harmonic parameters), so a boundary vertex of the surface mesh is on
+    /// the boundary curve, but not at the sample of its index; on a hole s
+    /// is mapped so that it is. If the parameters cannot be computed --
+    /// the domain was not simplified, the perimeter has fewer than three
+    /// sides, a hole has corners (its loop is not periodic), or a value is
+    /// not finite somewhere -- the harmonic parameters are used and
+    /// implicit_parameters_problem tells why (with a warning on std::cerr).
+    bool implicit_parameters = false;
+    SimpleDomain::Distance implicit_distance = SimpleDomain::Distance::Algebraic;
+    double implicit_pullback = 0.0;
+    /// The parameters in s_coords and h_coords are the implicit ones.
+    bool implicit_parameters_applied = false;
+    std::string implicit_parameters_problem;
+    /// Sets s_coords and h_coords to the implicit parameters now (see
+    /// implicit_parameters), from simple_domain_shape and the domain mesh.
+    /// False, with both unchanged and the reason in @p why, if they cannot
+    /// be computed. compute_local_parameters calls this.
+    bool compute_implicit_parameters(std::string* why = nullptr);
 
 
     size_t num_loops;

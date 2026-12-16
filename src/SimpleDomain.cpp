@@ -238,6 +238,7 @@ bool SimpleDomain::fit(const std::vector<Loop>& loops, const Options& options, s
   }
   sides = std::move(fitted_sides);
   holes = std::move(fitted_holes);
+  perimeter_inward = signedArea(polygonOf(loops[0])) > 0 ? 1.0 : -1.0;
   return true;
 }
 

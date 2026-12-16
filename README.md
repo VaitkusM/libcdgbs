@@ -380,8 +380,81 @@ branch of [his fork](https://github.com/salvipeter/libcdgbs)), with two
 differences: the circles run in the direction of the loop they replace
 (there always clockwise, which reverses the counter-clockwise holes this
 library produces against their boundary in 3D), and invalid results are
-refused. The side-based local parameters of that branch are not part of
-this.
+refused. The side-based local parameters of that branch are the next
+section.
+
+### Implicit local parameters
+
+On the simplified domain the local parameters can be computed in closed
+form, point by point, from the distances `d` of the point to the sides,
+instead of solving for the harmonic ones on the mesh: `--implicit euc|alg|rad`
+(`InputParams::implicit_parameters`, which implies the simplified domain;
+`implicit_distance`). With `w[j] = 1 / (d[j-1] d[j])` for side `j` of the
+perimeter and `w[k] = 1 / d[k]^2` for hole `k`:
+
+- side `i` of the perimeter: `s = d[i-1] / (d[i-1] + d[i+1])`,
+  `h = 1 - (w[i] + w[i+1]) / sum(w)`;
+- a hole: `s` is the angle around its circle from the loop's start, in
+  turns, in the direction of the loop, and `h = sqrt(1 - w[k] / sum(w))`.
+
+The distance from a straight side is the Euclidean distance from the
+segment, from a hole the distance from its circle. For a parabolic side
+there are three choices (`SimpleDomain::Distance`):
+
+- **Euclidean** (`euc`): the distance from the nearest point of the arc.
+- **Algebraic** (`alg`, the default): the implicit equation of the
+  parabola, scaled to about 1 at unit distance from the arc, beside the
+  arc; beyond an end of the arc it is blended into the distance from the
+  end point, and behind the arc a distance from the chord is used.
+- **Radial** (`rad`): as algebraic, with the implicit equation replaced by
+  a distance along the line towards the centre of the arc's osculating
+  circle.
+
+**h-widths.** If a width of side `i` is below 1, its `h` is computed on a
+perimeter in which that neighbour is cut in two at the width, so that only
+the near piece is its neighbour (`use_h_widths`; `restrict_params` does not
+apply). **Pullback** (`--pullback <x>`, `InputParams::implicit_pullback`,
+default 0) acts on such sides only: the distances of the sides that are
+neither the side nor one of its neighbours are divided by
+`1 + pullback * d[i] / L`, `L` being the mean length of the two (near
+pieces of the) neighbours, which makes `h` reach 1 sooner. It is unrelated
+to the *drawback* of the blend functions (`--drawback`), which scales `h`
+inside the blends.
+
+What to expect:
+
+- A boundary vertex has `h = 0` for its own side exactly, and the limits of
+  the formulas for the other sides (its distance is taken as zero, not as
+  what rounding leaves of it).
+- On the perimeter `s` is not the curve parameter of the boundary samples,
+  as it is for the harmonic parameters: a boundary vertex of the surface
+  mesh lies on the boundary curve, but not at the sample of its index. On a
+  hole the angle is mapped so that it does.
+- A hole is taken as one closed loop: all its sides share one pair, as for
+  the periodic loops of the harmonic parameters. A hole with corners (a loop
+  that is not periodic, as in `examples/threeloops.mlp`), a perimeter of
+  fewer than three sides, a domain that could not be simplified or a value
+  that is not finite make the library use the harmonic parameters instead;
+  `SurfGBS::implicit_parameters_applied` and `implicit_parameters_problem`
+  tell.
+- The deformation of the parameters is applied afterwards, as for the
+  harmonic ones.
+
+The functions are P. Salvi's (`SimpleDomain::computeParameters` and what
+it calls, same branch), unchanged: at the interior vertices of the domain
+meshes of the examples the values are identical to his, bit for bit, for
+all three distances, with these exceptions:
+
+- the `s` of a hole increases in the direction of the loop (see above);
+- the pullback there scales the distances numbered 3 to (count - 3) of a
+  list that also holds the holes, which is the set described above only
+  when both neighbours are cut and there are no holes; here it is always
+  that set;
+- points on the boundary, where the formulas divide by zero, get their
+  limits.
+
+`SimpleDomain::computeParameters` evaluates the parameters at any point;
+`ctest` runs the regression test (`tests/simple_domain_test.cpp`).
 
 ### Medial-axis templates
 

@@ -44,6 +44,13 @@ void printUsage(const char* prog) {
         << "                          simplified domain: straight lines and parabolas\n"
         << "                          on the perimeter, circles for the holes\n"
         << "                          [no-simple-domain]\n"
+        << "  --implicit <d>          implicit (side-based) local parameters on the\n"
+        << "                          simplified domain instead of the harmonic\n"
+        << "                          ones, with the distance from a parabola\n"
+        << "                          measured as euc, alg or rad\n"
+        << "  --pullback <x>          with --implicit and h-widths: bring the far\n"
+        << "                          sides nearer with the distance from a side\n"
+        << "                          (not the drawback of the blends) [0]\n"
         << "  --mergeinnerc1 | --nomergeinnerc1\n"
         << "                          C1 merge of the inner loops [nomergeinnerc1]\n"
         << "  --legacycut | --nolegacycut\n"
@@ -210,6 +217,7 @@ int main(int argc, char* argv[]) {
     // As `values`, but not settable by bare numbers.
     const Value named_values[] = {
         {"--ng1-tolerance", &params.ng1_tolerance},
+        {"--pullback", &params.implicit_pullback},
         {"--alpha", &constraints.alpha},
         {"--beta", &constraints.beta},
     };
@@ -253,7 +261,7 @@ int main(int argc, char* argv[]) {
                     std::cerr << "Error: --alpha must be positive (the ribbon would turn over)" << std::endl;
                     return 1;
                 }
-                if (v.target != &params.ng1_tolerance) {
+                if (v.target == &constraints.alpha || v.target == &constraints.beta) {
                     constraints.constant = true;
                     use_constraints = true;
                 }
@@ -358,6 +366,20 @@ int main(int argc, char* argv[]) {
         if (arg == "--hybrid" || arg == "--nohybrid") {
             template_options.kind = arg == "--hybrid" ? libcdgbs::TemplatePatchOptions::Kind::Hybrid
                                                       : libcdgbs::TemplatePatchOptions::Kind::Template;
+            continue;
+        }
+        if (arg == "--implicit") {
+            const std::string value = i + 1 < argc ? argv[i + 1] : "";
+            using Distance = libcdgbs::SimpleDomain::Distance;
+            if (value == "euc") { params.implicit_distance = Distance::Euclidean; }
+            else if (value == "alg") { params.implicit_distance = Distance::Algebraic; }
+            else if (value == "rad") { params.implicit_distance = Distance::Radial; }
+            else {
+                std::cerr << "Error: --implicit needs euc, alg or rad" << std::endl;
+                return 1;
+            }
+            params.implicit_parameters = true;
+            ++i;
             continue;
         }
         if (arg == "--template-type" || arg == "--template-interior") {

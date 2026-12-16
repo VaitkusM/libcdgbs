@@ -208,6 +208,9 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::arclength_sampling = params.arclength_sampling;
   SurfGBS::simple_domain = params.simple_domain;
   SurfGBS::simple_domain_min_bulge = params.simple_domain_min_bulge;
+  SurfGBS::implicit_parameters = params.implicit_parameters;
+  SurfGBS::implicit_distance = params.implicit_distance;
+  SurfGBS::implicit_pullback = params.implicit_pullback;
   SurfGBS::merge_inner_c1 = params.merge_inner_c1;
   SurfGBS::ribbon_init_placement = params.ribbon_init_placement;
   SurfGBS::init_placement_alpha_only = params.init_placement_alpha_only;
@@ -966,7 +969,7 @@ bool SurfGBS::compute_domain_boundary()
   simple_domain_shape = SimpleDomain();
   simple_domain_applied = false;
   simple_domain_problem.clear();
-  if (simple_domain && !simplify_domain()) {
+  if ((simple_domain || implicit_parameters) && !simplify_domain()) {
     std::cerr << "Warning: the domain was not simplified: " << simple_domain_problem << std::endl;
   }
 
@@ -1069,9 +1072,132 @@ bool SurfGBS::compute_domain_mesh()
   return true;
 }
 
+bool SurfGBS::compute_implicit_parameters(std::string* why)
+{
+  const auto fail = [&](const std::string& reason) {
+    if (why) { *why = reason; }
+    return false;
+  };
+  const SimpleDomain& shape = simple_domain_shape;
+  if (!simple_domain_applied) {
+    return fail(simple_domain_problem.empty() ? std::string("the domain is not simplified")
+                                              : "the domain is not simplified (" + simple_domain_problem + ")");
+  }
+  if (num_loops == 0 || shape.sides.size() != num_sides[0] || shape.holes.size() + 1 != num_loops ||
+      domain_boundary_vertices.size() != num_loops || domain_boundary_params.size() != num_loops) {
+    return fail("the simplified domain does not belong to this patch");
+  }
+  if (num_sides[0] < 3) { return fail("the perimeter has fewer than three sides"); }
+  if (periodic[0]) { return fail("the perimeter is a closed loop without corners"); }
+  for (size_t loop = 1; loop < num_loops; ++loop) {
+    if (!periodic[loop]) {
+      return fail("hole " + std::to_string(loop) + " has corners (the implicit parameters take a hole as one closed loop)");
+    }
+  }
+
+  SimpleDomain::ParameterOptions options;
+  options.distance = implicit_distance;
+  options.pullback = implicit_pullback;
+  const std::vector<std::array<double, 2> > widths =
+    use_h_widths ? h_widths[0] : std::vector<std::array<double, 2> >();
+  const std::vector<size_t> hole_sides(num_sides.begin() + 1, num_sides.end());
+
+  // Where the boundary vertices are: their distance from their own side is
+  // zero by definition, not by rounding.
+  const size_t num_vert = meshDomain.n_vertices();
+  std::vector<int> boundary_of(num_vert, -1);
+  std::vector<SimpleDomain::On> boundary;
+  // Per hole: the s of the loop at its boundary samples, as the harmonic
+  // parameters have it (side si of N covers [si / N, (si + 1) / N), within
+  // it the curve parameter), closed by 1; and the sample of each vertex.
+  std::vector<std::vector<double> > hole_pars(num_loops);
+  std::vector<int> hole_sample(num_vert, -1);
+  for (size_t loop = 0; loop < num_loops; ++loop) {
+    if (domain_boundary_vertices[loop].size() != num_sides[loop] ||
+        domain_boundary_params[loop].size() != num_sides[loop]) {
+      return fail("the domain is not meshed");
+    }
+    for (size_t side = 0; side < num_sides[loop]; ++side) {
+      const auto& vertices = domain_boundary_vertices[loop][side];
+      const auto& params = domain_boundary_params[loop][side];
+      if (vertices.size() < 2 || params.size() != vertices.size()) { return fail("the domain is not meshed"); }
+      const double u_min = double(side) / double(num_sides[loop]);
+      const double u_max = double(side + 1) / double(num_sides[loop]);
+      for (size_t i = 0; i + 1 < vertices.size(); ++i) {
+        const size_t idx = vertices[i].idx();
+        if (idx >= num_vert) { return fail("the domain is not meshed"); }
+        SimpleDomain::On on;
+        on.loop = loop;
+        on.side = loop == 0 ? side : 0;
+        on.u = loop == 0 ? double(i) / double(vertices.size() - 1) : 0.0;
+        boundary_of[idx] = int(boundary.size());
+        boundary.push_back(on);
+        if (loop > 0) {
+          hole_sample[idx] = int(hole_pars[loop].size());
+          hole_pars[loop].push_back(u_min + params[i] * (u_max - u_min));
+        }
+      }
+    }
+    if (loop > 0) {
+      if (hole_pars[loop].size() != shape.holes[loop - 1].samples) {
+        return fail("the simplified domain does not belong to this patch");
+      }
+      hole_pars[loop].push_back(1.0);
+    }
+  }
+
+  std::vector<std::vector<std::vector<double> > > s_new(num_vert), h_new(num_vert);
+  size_t undefined = 0;
+  for (const auto v : meshDomain.vertices()) {
+    const size_t idx = v.idx();
+    const auto q = meshDomain.point(v);
+    const Eigen::Vector3d p(q[0], q[1], 0);
+    const SimpleDomain::On* on = boundary_of[idx] >= 0 ? &boundary[size_t(boundary_of[idx])] : nullptr;
+    if (!shape.computeParameters(p, widths, hole_sides, options, s_new[idx], h_new[idx], on)) {
+      ++undefined;
+      continue;
+    }
+    // The s of a hole runs uniformly with the angle around its circle,
+    // sample k of K at k / K; mapped piecewise linearly it is the loop's
+    // own parameter at every sample.
+    for (size_t loop = 1; loop < num_loops; ++loop) {
+      const auto& pars = hole_pars[loop];
+      const size_t K = pars.size() - 1;
+      double value;
+      if (on && on->loop == loop) {
+        value = pars[size_t(hole_sample[idx])];
+      } else {
+        const double a = s_new[idx][loop][0] * double(K);
+        const size_t k = std::min(size_t(a), K - 1);
+        value = pars[k] + (a - double(k)) * (pars[k + 1] - pars[k]);
+        if (!(value < 1.0)) { value = 0.0; }
+      }
+      for (double& s : s_new[idx][loop]) { s = value; }
+    }
+  }
+  if (undefined > 0) {
+    const char* name = implicit_distance == SimpleDomain::Distance::Euclidean ? "Euclidean"
+                     : implicit_distance == SimpleDomain::Distance::Algebraic ? "algebraic" : "radial";
+    return fail(std::string("with the ") + name + " distance they are not defined at " +
+                std::to_string(undefined) + " of the " + std::to_string(num_vert) + " vertices of the domain mesh");
+  }
+  s_coords = std::move(s_new);
+  h_coords = std::move(h_new);
+  return true;
+}
+
 bool SurfGBS::compute_local_parameters()
 {
-  if (!compute_harmonic_parameters()) {
+  implicit_parameters_applied = false;
+  implicit_parameters_problem.clear();
+  if (implicit_parameters) {
+    implicit_parameters_applied = compute_implicit_parameters(&implicit_parameters_problem);
+    if (!implicit_parameters_applied) {
+      std::cerr << "Warning: no implicit parameters, the harmonic ones are used: "
+                << implicit_parameters_problem << std::endl;
+    }
+  }
+  if (!implicit_parameters_applied && !compute_harmonic_parameters()) {
     std::cerr << "Error computing harmonic parameters" << std::endl;
     return false;
   }

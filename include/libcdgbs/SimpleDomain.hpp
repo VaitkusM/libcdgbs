@@ -74,6 +74,9 @@ struct SimpleDomain {
 
   std::vector<Side> sides;    ///< of loop 0, in order
   std::vector<Circle> holes;  ///< holes[k] replaces loop k + 1
+  /// +1 if the domain is to the left of the perimeter's direction (it runs
+  /// counter-clockwise), -1 if to the right. Set by fit().
+  double perimeter_inward = 1.0;
 
   /// Fits the lines, parabolas and circles to @p loops (loop 0: the
   /// perimeter, which may run either way). False, with the reason in
@@ -88,6 +91,87 @@ struct SimpleDomain {
   /// loops must be the ones given to fit(), or have the same numbers of
   /// sides and samples; false, with nothing changed, if they do not.
   bool sample(std::vector<Loop>& loops) const;
+
+  // ---- Implicit (side-based) local parameters ---------------------------
+  //
+  // The local parameters of every side at a point of the domain, in closed
+  // form from the distances d of the point to the sides: no mesh and no
+  // linear system, unlike the harmonic parameters of SurfGBS. After
+  // P. Salvi's SimpleDomain::computeParameters (same fork and branch).
+  //
+  //   s of side i of the perimeter:  d[i-1] / (d[i-1] + d[i+1])
+  //   h of side i of the perimeter:  1 - (w[i] + w[i+1]) / sum of all w,
+  //       with w[j] = 1 / (d[j-1] d[j]) for a side of the perimeter and
+  //       w[k] = 1 / d[k]^2 for a hole
+  //   s of a hole:  the angle around its circle from the start, in turns,
+  //       in [0, 1), increasing the way the loop runs
+  //   h of a hole:  sqrt(1 - w[k] / sum of all w)
+  //
+  // h-widths: if a width of side i is below 1, its h is computed on a
+  // perimeter in which the neighbour on that side is cut in two at the
+  // width (as a fraction of the neighbour's curve parameter, from the
+  // shared corner), so that only the near piece counts as the neighbour.
+
+  /// How the distance of a point from a side of the perimeter is measured.
+  /// A straight side always has the Euclidean distance from the segment,
+  /// and a hole the distance from its circle; the choice is for parabolas.
+  enum class Distance {
+    /// The distance from the nearest point of the arc.
+    Euclidean,
+    /// The implicit equation of the parabola, scaled to about 1 at unit
+    /// distance from the arc, where the point is beside the arc; blended
+    /// into the distance from the end point beyond an end of the arc
+    /// (quintic blend over the quarter turn from the end normal), and a
+    /// distance from the chord behind it.
+    Algebraic,
+    /// As Algebraic, with the implicit equation replaced by a distance
+    /// measured along a line through the point: towards the centre of the
+    /// osculating circle of the arc where the line from the focus through
+    /// the point meets it. Not defined everywhere: where it is not, the
+    /// parameters are not finite (computeParameters returns false).
+    Radial
+  };
+
+  struct ParameterOptions {
+    Distance distance = Distance::Algebraic;
+    /// Only for a side with an h-width below 1: the distances of the sides
+    /// of the perimeter that are neither the side itself nor one of its two
+    /// neighbours are divided by 1 + pullback * d / L, d being the distance
+    /// from the side and L the mean length of the two neighbours (of their
+    /// near pieces). The far sides then seem nearer the farther the point
+    /// is from the side, and h reaches 1 sooner. 0: off. (Not to be
+    /// confused with the drawback of the blend functions,
+    /// SurfGBS::drawback, which scales h itself in the blends.)
+    double pullback = 0.0;
+  };
+
+  /// A point that is known to lie on the boundary: its distance from that
+  /// side is then taken as exactly zero, whatever rounding makes of it, so
+  /// that h is exactly 0 there.
+  struct On {
+    std::size_t loop = 0;  ///< 0: the perimeter
+    std::size_t side = 0;  ///< of the perimeter (unused for a hole)
+    /// Parameter of the point on its side of the perimeter, in [0, 1]:
+    /// sample i of n + 1 is at i / n. 0 and 1 are the corners, which lie
+    /// on the neighbouring side as well.
+    double u = 0.0;
+  };
+
+  /// The local parameters at @p p: s[0][i], h[0][i] for side i of the
+  /// perimeter; s[k][j], h[k][j] for every side j of loop k (hole k - 1)
+  /// out of @p hole_sides[k - 1] sides, all of which get the same pair
+  /// (the loop is taken as closed, without corners). @p h_width: per side
+  /// of the perimeter, the widths towards the previous and the next side,
+  /// each in (0, 1]; empty: all 1. @p on: see On. Needs a perimeter of at
+  /// least three sides. False if the arguments do not fit the domain or a
+  /// parameter is not finite (s and h are then not to be used).
+  using HWidth = std::array<double, 2>;
+  bool computeParameters(const Vec3& p, const std::vector<HWidth>& h_width,
+                         const std::vector<std::size_t>& hole_sides,
+                         const ParameterOptions& options,
+                         std::vector<std::vector<double> >& s,
+                         std::vector<std::vector<double> >& h,
+                         const On* on = nullptr) const;
 };
 
 /// Whether @p loops bound a domain: every loop is a simple polygon that

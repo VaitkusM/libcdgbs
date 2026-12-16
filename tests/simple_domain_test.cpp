@@ -7,6 +7,10 @@
 //     samples lie on the fitted curves, keep their number and order, and the
 //     patch still interpolates the boundary.
 //
+//  4. The implicit local parameters: values with known answers, the limits
+//     on the boundary, perimeters running either way, h-widths and pullback;
+//     and the examples through SurfGBS with InputParams::implicit_parameters.
+//
 // Run from the tests directory (the examples are read as ../examples/...).
 
 #include "libcdgbs/SimpleDomain.hpp"
@@ -417,6 +421,308 @@ void testExamples() {
     }
 }
 
+using Params = std::vector<std::vector<double> >;
+using Distance = SimpleDomain::Distance;
+
+void testParameters() {
+    const std::vector<SimpleDomain::HWidth> none;
+    // The square [0, 10]^2 of straight sides: every distance is elementary.
+    for (int direction = 0; direction < 2; ++direction) {
+        const std::string name = direction == 0 ? "square" : "clockwise square";
+        std::vector<Loop> loops = square(0.0);
+        if (direction == 1) { loops[0] = reversed(loops[0]); }
+        SimpleDomain shape;
+        check(shape.fit(loops), name + ": fitted");
+        check(shape.perimeter_inward == (direction == 0 ? 1.0 : -1.0), name + ": which side the domain is on");
+        // Side k of the counter-clockwise square is side 3 - k of the other.
+        const auto side = [&](std::size_t k) { return direction == 0 ? k : 3 - k; };
+        for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
+            SimpleDomain::ParameterOptions options;
+            options.distance = distance;
+            Params s, h;
+            check(shape.computeParameters(Vec3(5, 5, 0), none, {}, options, s, h), name + ": parameters at the centre");
+            check(s.size() == 1 && h.size() == 1 && s[0].size() == 4 && h[0].size() == 4, name + ": four pairs");
+            for (std::size_t i = 0; i < 4 && s[0].size() == 4; ++i) {
+                checkNear(s[0][i], 0.5, 1e-15, name + ": s at the centre");
+                checkNear(h[0][i], 0.5, 1e-15, name + ": h at the centre");
+            }
+            // (2, 3): distances 3 (bottom), 8 (right), 7 (top), 2 (left).
+            check(shape.computeParameters(Vec3(2, 3, 0), none, {}, options, s, h), name + ": parameters at (2, 3)");
+            const double d[4] = {3, 8, 7, 2};
+            double w[4], sum = 0;
+            for (int j = 0; j < 4; ++j) { w[j] = 1 / (d[(j + 3) % 4] * d[j]); sum += w[j]; }
+            for (std::size_t k = 0; k < 4 && s[0].size() == 4; ++k) {
+                // Along its own direction: s from the previous towards the next
+                // side; reversed, previous and next change places.
+                const double forward = d[(k + 3) % 4] / (d[(k + 3) % 4] + d[(k + 1) % 4]);
+                checkNear(s[0][side(k)], direction == 0 ? forward : 1 - forward, 1e-14, name + ": s at (2, 3)");
+                checkNear(h[0][side(k)], 1 - (w[k] + w[(k + 1) % 4]) / sum, 1e-14, name + ": h at (2, 3)");
+            }
+            // On the bottom side, at x = 4: h is 0 there, the neighbours have
+            // s and 1 - s of it, the far side 1.
+            SimpleDomain::On on;
+            on.side = side(0);
+            on.u = direction == 0 ? 0.4 : 0.6;
+            check(shape.computeParameters(Vec3(4, 0, 0), none, {}, options, s, h, &on), name + ": on a side");
+            if (s[0].size() == 4) {
+                check(h[0][side(0)] == 0.0, name + ": h is exactly 0 on the side");
+                checkNear(s[0][side(0)], direction == 0 ? 0.4 : 0.6, 1e-15, name + ": s on the side");
+                checkNear(h[0][side(3)], 0.4, 1e-15, name + ": h of the previous side");
+                checkNear(h[0][side(1)], 0.6, 1e-15, name + ": h of the next side");
+                checkNear(h[0][side(2)], 1.0, 1e-15, name + ": h of the far side");
+            }
+            // The same without being told: the distance is zero anyway here.
+            Params s2, h2;
+            check(shape.computeParameters(Vec3(4, 0, 0), none, {}, options, s2, h2) && s2 == s && h2 == h,
+                  name + ": the same without the hint, on an exact zero");
+            // At the corner (0, 0), where the bottom side begins.
+            on.u = direction == 0 ? 0.0 : 1.0;
+            check(shape.computeParameters(Vec3(0, 0, 0), none, {}, options, s, h, &on), name + ": at a corner");
+            if (s[0].size() == 4) {
+                check(h[0][side(0)] == 0.0 && h[0][side(3)] == 0.0, name + ": h of both sides is 0 at their corner");
+                check(h[0][side(1)] == 1.0 && h[0][side(2)] == 1.0, name + ": h of the others is 1");
+                check(s[0][side(0)] == (direction == 0 ? 0.0 : 1.0) && s[0][side(3)] == (direction == 0 ? 1.0 : 0.0),
+                      name + ": s at the corner");
+            }
+        }
+        // Arguments that do not fit.
+        Params s, h;
+        check(!shape.computeParameters(Vec3(5, 5, 0), {{1.0, 1.0}}, {}, {}, s, h), name + ": too few h-widths are refused");
+        check(!shape.computeParameters(Vec3(5, 5, 0), none, {1}, {}, s, h), name + ": sides of a hole that is not there");
+        SimpleDomain::ParameterOptions negative;
+        negative.pullback = -1.0;
+        check(!shape.computeParameters(Vec3(5, 5, 0), none, {}, negative, s, h), name + ": a negative pullback is refused");
+    }
+
+    // A parabola: h is 0 on it and grows away from it, whichever way the
+    // distance is measured; near the arc the three are alike.
+    {
+        std::vector<Loop> loops = square(4.0);
+        SimpleDomain shape;
+        check(shape.fit(loops) && shape.sides[0].parabola, "square with a parabola: fitted");
+        const Vec3 apex = shape.sides[0].eval(0.5);
+        double previous[3] = {0, 0, 0};
+        for (const double step : {0.0, 0.01, 0.5, 2.0}) {
+            int k = 0;
+            for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
+                SimpleDomain::ParameterOptions options;
+                options.distance = distance;
+                Params s, h;
+                SimpleDomain::On on;
+                on.u = 0.5;
+                check(shape.computeParameters(apex + Vec3(0, step, 0), none, {}, options, s, h, step == 0 ? &on : nullptr),
+                      "parabola: parameters above the apex");
+                if (h[0].size() != 4) { continue; }
+                if (step == 0) { check(h[0][0] == 0.0, "parabola: h is 0 on the arc"); }
+                else { check(h[0][0] > previous[k] && h[0][0] < 1.0, "parabola: h grows away from the arc"); }
+                checkNear(s[0][0], 0.5, 0.02, "parabola: s above the apex");
+                previous[k++] = h[0][0];
+            }
+            if (step == 0.01) {
+                // (The implicit equation is scaled to 1 at unit distance on
+                // average over three points of the arc, not at each.)
+                checkNear(previous[1], previous[0], 0.3 * previous[0], "parabola: algebraic and Euclidean are alike near the arc");
+                checkNear(previous[2], previous[0], 0.05 * previous[0], "parabola: radial and Euclidean agree near the arc");
+            }
+        }
+        // h-widths and pullback. On a four-sided perimeter the only side
+        // that is neither the side nor a neighbour is the opposite one.
+        const Vec3 p(3, 6, 0);
+        Params s, h, sw, hw, sp, hp;
+        SimpleDomain::ParameterOptions options;
+        std::vector<SimpleDomain::HWidth> widths(4, SimpleDomain::HWidth{1.0, 1.0});
+        check(shape.computeParameters(p, none, {}, options, s, h) && shape.computeParameters(p, widths, {}, options, sw, hw),
+              "widths of 1");
+        check(s == sw && h == hw, "widths of 1 are no widths");
+        options.pullback = 2.0;
+        check(shape.computeParameters(p, widths, {}, options, sp, hp) && hp == h, "pullback has no effect without a width below 1");
+        options.pullback = 0.0;
+        widths[1] = {0.5, 0.25};
+        check(shape.computeParameters(p, widths, {}, options, sw, hw), "a width below 1");
+        check(sw == s, "h-widths do not change s");
+        check(hw[0][0] == h[0][0] && hw[0][2] == h[0][2] && hw[0][3] == h[0][3], "nor the h of the other sides");
+        check(hw[0][1] != h[0][1] && hw[0][1] > 0 && hw[0][1] < 1, "but the h of their side");
+        options.pullback = 2.0;
+        check(shape.computeParameters(p, widths, {}, options, sp, hp), "pullback");
+        check(sp == s && hp[0][0] == h[0][0] && hp[0][2] == h[0][2] && hp[0][3] == h[0][3], "pullback: only the side with a width");
+        check(hp[0][1] > hw[0][1] && hp[0][1] < 1, "pullback: h of that side is larger");
+        // The point on the next side of side 1, beyond its width: h of side 1
+        // is 1 there, within it between 0 and 1.
+        SimpleDomain::On on;
+        on.side = 2;
+        on.u = 0.5;
+        check(shape.computeParameters(shape.sides[2].eval(0.5), widths, {}, options, sp, hp, &on), "beyond the width");
+        check(hp[0][2] == 0.0, "beyond the width: on its own side");
+        checkNear(hp[0][1], 1.0, 1e-15, "beyond the width: h of the side with the width is 1");
+        on.u = 0.125;
+        check(shape.computeParameters(shape.sides[2].eval(0.125), widths, {}, options, sp, hp, &on), "within the width");
+        checkNear(hp[0][1], 0.5, 1e-12, "within the width: h rises from 0 to 1 over it");
+    }
+
+    // A hole: one pair for all its sides, s by the angle the way the loop runs.
+    for (const double turn : {1.0, -1.0}) {
+        const std::string name = turn > 0 ? "counter-clockwise hole" : "clockwise hole";
+        std::vector<Loop> loops = square(0.0);
+        loops.push_back(ellipse(5.0, 5.0, 2.0, 2.0, 2, 12, turn, 0.0));
+        SimpleDomain shape;
+        check(shape.fit(loops), name + ": fitted");
+        Params s, h;
+        // A quarter turn counter-clockwise from the start, 1 away from the circle.
+        check(shape.computeParameters(Vec3(5, 8, 0), {}, {2}, {}, s, h), name + ": parameters");
+        check(s.size() == 2 && s[1].size() == 2 && h[1].size() == 2, name + ": a pair per side of the hole");
+        if (s.size() == 2 && s[1].size() == 2) {
+            check(s[1][0] == s[1][1] && h[1][0] == h[1][1], name + ": the same pair for all its sides");
+            checkNear(s[1][0], turn > 0 ? 0.25 : 0.75, 1e-12, name + ": s by the angle");
+            // d = 2 from three sides... distances: bottom 8, right 5, top 2, left 5; hole 1.
+            const double d[4] = {8, 5, 2, 5};
+            double sum = 1.0;  // the hole: 1 / 1^2
+            for (int j = 0; j < 4; ++j) { sum += 1 / (d[(j + 3) % 4] * d[j]); }
+            checkNear(h[1][0], std::sqrt(1 - 1 / sum), 1e-14, name + ": h of the hole");
+        }
+        SimpleDomain::On on;
+        on.loop = 1;
+        check(shape.computeParameters(Vec3(7, 5, 0), {}, {2}, {}, s, h, &on), name + ": on the hole");
+        if (h.size() == 2 && h[1].size() == 2) {
+            check(h[1][0] == 0.0, name + ": h is 0 on the hole");
+            check(s[1][0] == 0.0, name + ": s is 0 at the start of the hole");
+            for (double value : h[0]) { check(value == 1.0, name + ": h of the perimeter is 1 on the hole"); }
+        }
+    }
+
+    // A triangle: at a corner the s of the opposite side has no limit.
+    {
+        const Vec3 a(0, 0, 0), b(10, 0, 0), c(0, 10, 0);
+        std::vector<Loop> loops = {{line(a, b, 8), line(b, c, 8), line(c, a, 8)}};
+        SimpleDomain shape;
+        check(shape.fit(loops), "triangle: fitted");
+        Params s, h;
+        SimpleDomain::On on;
+        check(shape.computeParameters(a, {}, {}, {}, s, h, &on), "triangle: at a corner");
+        check(s[0].size() == 3 && s[0][0] == 0.0 && s[0][2] == 1.0 && s[0][1] == 0.5, "triangle: s at the corner");
+        check(h[0].size() == 3 && h[0][0] == 0.0 && h[0][2] == 0.0 && h[0][1] == 1.0, "triangle: h at the corner");
+        // Two sides: no implicit parameters.
+        std::vector<Loop> lens = {{bezier(a, Vec3(5, -6, 0), b, 16), bezier(b, Vec3(5, 6, 0), a, 16)}};
+        SimpleDomain two;
+        check(two.fit(lens) && !two.computeParameters(Vec3(5, 0, 0), {}, {}, {}, s, h), "two sides: refused");
+    }
+}
+
+// Distance of p from the polyline through the points.
+double offPolyline(const Vec3& p, const std::vector<Vec3>& points) {
+    double best = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i + 1 < points.size(); ++i) {
+        const Vec3 ab = points[i + 1] - points[i];
+        const double t = ab.squaredNorm() > 0 ? std::min(1.0, std::max(0.0, (p - points[i]).dot(ab) / ab.squaredNorm())) : 0.0;
+        best = std::min(best, (p - (points[i] + t * ab)).norm());
+    }
+    return best;
+}
+
+void testImplicitExamples() {
+    struct Example {
+        const char* name;
+        bool implicit;  // false: the harmonic parameters are used instead
+    };
+    // Not implicit: Palack_V3 (its domain is not simplified) and threeloops
+    // (holes with corners).
+    const Example examples[] = {
+        {"DoubleVB.gbs", true}, {"H1_CBP_MLP71.mgbs", true}, {"Palack_V3.mgbs", false}, {"Pocket.cgb", true},
+        {"Pocket6.gbp", true},  {"VShape.ngbs", true},       {"VShape_hole.mgbs", true}, {"patch-1.mgbs", true},
+        {"pd-pocket.mgbs", true}, {"threeloops.mlp", false},
+    };
+    for (const Example& example : examples) {
+        for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
+            for (const double pullback : {0.0, 1.0}) {
+                const std::string name = std::string(example.name) + " (distance " + std::to_string(int(distance)) +
+                                         ", pullback " + std::to_string(int(pullback)) + ")";
+                SurfGBS::InputParams params;
+                params.implicit_parameters = true;
+                params.implicit_distance = distance;
+                params.implicit_pullback = pullback;
+                SurfGBS surf;
+                check(read(surf, example.name, params), name + ": read");
+                const bool ok = surf.compute_domain_boundary() && surf.compute_domain_mesh() &&
+                                surf.compute_local_parameters() && surf.compute_blend_functions() &&
+                                surf.evaluate_mesh(surf.meshSurface, true, SurfGBS::GBS);
+                check(ok, name + ": the patch is evaluated");
+                check(surf.implicit_parameters_applied == example.implicit,
+                      name + ": implicit or not as expected (" + surf.implicit_parameters_problem + ")");
+                check(surf.implicit_parameters_problem.empty() == example.implicit, name + ": a reason exactly when not");
+                if (!ok || !example.implicit) { continue; }
+                check(surf.simple_domain_applied, name + ": the domain is simplified without being asked");
+
+                // Every parameter is finite and in [0, 1]; a boundary vertex has
+                // h = 0 for its own side, exactly.
+                const std::size_t vertices = surf.meshDomain.n_vertices();
+                bool sound = surf.s_coords.size() == vertices && surf.h_coords.size() == vertices;
+                for (std::size_t v = 0; sound && v < vertices; ++v) {
+                    sound = surf.s_coords[v].size() == surf.num_loops && surf.h_coords[v].size() == surf.num_loops;
+                    for (std::size_t loop = 0; sound && loop < surf.num_loops; ++loop) {
+                        sound = surf.s_coords[v][loop].size() == surf.num_sides[loop] &&
+                                surf.h_coords[v][loop].size() == surf.num_sides[loop];
+                        for (std::size_t side = 0; sound && side < surf.num_sides[loop]; ++side) {
+                            const double s = surf.s_coords[v][loop][side], h = surf.h_coords[v][loop][side];
+                            sound = s >= 0 && s <= 1 && h >= 0 && h <= 1;
+                        }
+                    }
+                }
+                check(sound, name + ": all parameters are in [0, 1]");
+                bool zero = true, at_samples = true;
+                double off = 0.0, size = 0.0;
+                // The boundary curves, finely sampled.
+                std::vector<std::vector<std::vector<Vec3> > > curves(surf.num_loops);
+                for (std::size_t loop = 0; loop < surf.num_loops; ++loop) {
+                    for (std::size_t side = 0; side < surf.num_sides[loop]; ++side) {
+                        curves[loop].emplace_back();
+                        for (int k = 0; k <= 2000; ++k) {
+                            const auto q = surf.ribbons[loop][side].eval(double(k) / 2000.0, 0.0);
+                            curves[loop][side].push_back(Vec3(q[0], q[1], q[2]));
+                        }
+                    }
+                }
+                for (std::size_t loop = 0; sound && loop < surf.num_loops; ++loop) {
+                    for (std::size_t side = 0; side < surf.num_sides[loop]; ++side) {
+                        const auto& on_side = surf.domain_boundary_vertices[loop][side];
+                        for (std::size_t i = 0; i < on_side.size(); ++i) {
+                            const std::size_t v = on_side[i].idx();
+                            zero = zero && surf.h_coords[v][loop][side] == 0.0;
+                            const auto q = surf.meshSurface.point(on_side[i]);
+                            const Vec3 p(q[0], q[1], q[2]);
+                            // The surface is on the boundary curve there.
+                            off = std::max(off, offPolyline(p, curves[loop][side]));
+                            size = std::max(size, (surf.boundary_points[loop][side][i] - surf.boundary_points[0][0][0]).norm());
+                            // On a hole, at the very sample.
+                            if (loop > 0 && i + 1 < on_side.size()) {
+                                at_samples = at_samples && surf.s_coords[v][loop][side] ==
+                                    (double(side) + surf.domain_boundary_params[loop][side][i]) / double(surf.num_sides[loop]);
+                            }
+                        }
+                    }
+                }
+                check(zero, name + ": h is exactly 0 along the boundary");
+                check(at_samples, name + ": s of a hole is the loop's parameter at its samples");
+                check(off <= 1e-4 * size, name + ": the patch is on the boundary curves (off by " + std::to_string(off) + ")");
+                bool finite = true;
+                for (auto v : surf.meshSurface.vertices()) {
+                    const auto q = surf.meshSurface.point(v);
+                    finite = finite && std::isfinite(q[0]) && std::isfinite(q[1]) && std::isfinite(q[2]);
+                }
+                check(finite, name + ": the patch is finite");
+            }
+        }
+    }
+    // Without the option nothing changes: the harmonic parameters.
+    SurfGBS::InputParams params;
+    SurfGBS surf;
+    check(read(surf, "DoubleVB.gbs", params), "DoubleVB.gbs: read");
+    surf.compute_domain_boundary();
+    surf.compute_domain_mesh();
+    surf.compute_local_parameters();
+    check(!surf.implicit_parameters_applied && !surf.simple_domain_applied, "harmonic parameters on the developed domain by default");
+    std::string why;
+    check(!surf.compute_implicit_parameters(&why) && !why.empty(), "no implicit parameters on a domain that is not simplified");
+}
+
 } // namespace
 
 int main() {
@@ -424,6 +730,8 @@ int main() {
     testHoles();
     testRefused();
     testExamples();
+    testParameters();
+    testImplicitExamples();
     if (failures > 0) {
         std::cerr << failures << " check(s) failed" << std::endl;
         return 1;

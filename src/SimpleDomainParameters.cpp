@@ -1,0 +1,625 @@
+// The implicit (side-based) local parameters of a simplified domain:
+// SimpleDomain::computeParameters. See SimpleDomain.hpp.
+//
+// The distance functions and the formulas are P. Salvi's (SimpleDomain.cpp in
+// the side-params branch of github.com/salvipeter/libcdgbs), kept as they are
+// there; what differs is said where it does.
+
+#include "libcdgbs/SimpleDomain.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <optional>
+#include <variant>
+
+#include <Eigen/Dense>
+
+namespace libcdgbs {
+
+namespace {
+
+using Vec2 = Eigen::Vector2d;
+using Vec3 = SimpleDomain::Vec3;
+using Segment = std::array<Vec3, 2>;
+using Parabola = std::array<Vec3, 3>;
+using EdgeCurve = std::variant<Segment, Parabola>;
+
+const double kPi = 3.14159265358979323846264338327950288;
+
+// ---- From the fork, unchanged ---------------------------------------------
+
+// Selects the real root of smallest absolute value
+double selectSmallestRoot(const Eigen::VectorXcd &roots, double tol = 1e-9) {
+  double best = 0;
+  double min_abs = std::numeric_limits<double>::max();
+  for (int i = 0; i < roots.size(); ++i)
+    if (std::abs(roots[i].imag()) < tol) {
+      double r = roots[i].real();
+      if (std::abs(r) < min_abs) {
+        min_abs = std::abs(r);
+        best = r;
+      }
+    }
+  return best;
+}
+
+// Solves cN x^N + ... + c1 x + c0 = 0
+template<size_t N>
+auto generalSolver(const std::array<double, N+1> &coeffs) {
+  if (std::abs(coeffs[N]) < 1e-10) {
+    if constexpr (N == 1)
+      throw std::runtime_error("constant polynomial");
+    else {
+      std::array<double, N> smaller;
+      std::copy(coeffs.begin(), coeffs.begin() + N, smaller.begin());
+      return generalSolver<N-1>(smaller);
+    }
+  }
+  Eigen::MatrixXd companion = Eigen::MatrixXd::Zero(N, N);
+  for (size_t i = 0; i < N; ++i) {
+    if (i > 0)
+      companion(i, i - 1) = 1;
+    companion(i, N - 1) = -coeffs[i] / coeffs[N];
+  }
+  Eigen::EigenSolver<Eigen::MatrixXd> es(companion);
+  return es.eigenvalues();
+}
+
+struct ImplicitConic {
+  double A, B, C, D, E, F;
+  double eval(double x, double y) const {
+    return A * x * x + B * x * y + C * y * y + D * x + E * y + F;
+  }
+  Vec2 grad(double x, double y) const {
+    return { 2 * A * x + B * y + D, 2 * C * y + B * x + E };
+  }
+  double normeval(double x, double y) const {
+    return eval(x, y) / grad(x, y).norm();
+  }
+  ImplicitConic operator+(const ImplicitConic &c) const {
+    return { A + c.A, B + c.B, C + c.C, D + c.D, E + c.E, F + c.F };
+  }
+  ImplicitConic operator*(double s) const {
+    return { A * s, B * s, C * s, D * s, E * s, F * s };
+  }
+};
+
+// Based on Sederberg'84
+auto implicitize(const Parabola &p) {
+  Vec3 q0 = p[0], q1 = 2 * (p[1] - p[0]), q2 = p[0] - 2 * p[1] + p[2];
+  double a0 = q0[0], a1 = q1[0], a2 = q2[0];
+  double b0 = q0[1], b1 = q1[1], b2 = q2[1];
+  // A x^2 + B xy + C y^2 + D x + E y + F = 0
+  auto A = b2 * b2, B = -2 * a2 * b2, C = a2 * a2;
+  auto D = -2 * a0 * b2 * b2 + a1 * b1 * b2 - a2 * b1 * b1 + 2 * a2 * b0 * b2;
+  auto E = -2 * b0 * a2 * a2 + b1 * a1 * a2 - b2 * a1 * a1 + 2 * b2 * a0 * a2;
+  Eigen::Matrix4d m;
+  m << a2, a1, a0, 0,
+        0, a2, a1, a0,
+       b2, b1, b0, 0,
+        0, b2, b1, b0;
+  auto F = m.determinant();
+  return ImplicitConic{A, B, C, D, E, F};
+}
+
+Vec3 evalEdgeCurve(const EdgeCurve &c, double u) {
+  if (std::holds_alternative<Segment>(c)) {
+    const auto &p = std::get<Segment>(c);
+    return p[0] * (1 - u) + p[1] * u;
+  }
+  const auto &p = std::get<Parabola>(c);
+  return p[0] * (1 - u) * (1 - u) + p[1] * 2 * (1 - u) * u + p[2] * u * u;
+}
+
+double edgeLength(const EdgeCurve &curve) {
+  if (std::holds_alternative<Segment>(curve)) {
+    const auto &p = std::get<Segment>(curve);
+    return (p[1] - p[0]).norm();
+  }
+  const auto &p = std::get<Parabola>(curve);
+  Vec3 A = p[0] - p[1] * 2 + p[2], D = p[1] - p[0];
+  auto a = A.dot(A), b = A.dot(D) * 2, c = D.dot(D);
+  if (std::abs(a) < 1e-8)
+    return 2 * std::sqrt(c);
+
+  double disc = 4 * a * c - b * b;
+  auto F = [&](double t) {
+    double q = a * t * t + b * t + c;
+    double s = std::sqrt(q);
+    return (2 * a * t + b) * s / (4 * a)
+      + disc / (8 * a * std::sqrt(a))
+      * std::log(2 * std::sqrt(a) * s + 2 * a * t + b);
+  };
+  return 2 * (F(1) - F(0));
+}
+
+double eucLineDistance(const Vec3 &p, const Segment &edge, bool infinite) {
+  auto t = (edge[1] - edge[0]).normalized();
+  auto dev = p - edge[0];
+  auto d = (dev - t * dev.dot(t)).norm();
+  if (infinite)
+    return d;
+  if (t.dot(p - edge[0]) < 0)
+    return dev.norm();
+  if (t.dot(p - edge[1]) > 0)
+    return (p - edge[1]).norm();
+  return d;
+}
+
+double eucParabolaDistance(const Vec3 &p, const Parabola &edge, bool infinite) {
+  auto A = edge[0] - 2 * edge[1] + edge[2];
+  auto B = 2 * (edge[1] - edge[0]);
+  auto C = edge[0];
+  auto D = C - p;
+
+  auto c0 = B.dot(D);
+  auto c1 = B.dot(B) + 2 * A.dot(D);
+  auto c2 = 3 * A.dot(B);
+  auto c3 = 2 * A.dot(A);
+
+  double t = selectSmallestRoot(generalSolver<3>({c0, c1, c2, c3}));
+  if (infinite)
+    return (p - evalEdgeCurve(edge, t)).norm();
+  return (p - evalEdgeCurve(edge, std::clamp(t, 0.0, 1.0))).norm();
+}
+
+double computeCapDistance(const Vec3 &p, const std::function<double(double,double)> &C,
+                          const Vec3 &v, const Vec3 &n) {
+  // static auto w = [](double t) { return 3 * t * t - 2 * t * t * t; };
+  static auto w = [](double t) {
+    return 6 * std::pow(t, 5) - 15 * std::pow(t, 4) + 10 * std::pow(t, 3);
+  };
+
+  auto r = (p - v).norm();
+  Vec3 p_r = v + n * r;
+  auto phi = std::acos(std::clamp(n.dot((p - v) / r), -1.0, 1.0));
+  auto d_r = std::abs(C(p_r[0], p_r[1]));
+  auto d_alg = std::abs(C(p[0], p[1]));
+  auto wt = w(phi / (kPi / 2));
+  auto d = d_alg * (1 - wt) + d_r * wt * (1 - wt) + r * wt * wt;
+  return d;
+}
+
+double computeConnectingDistance(const Vec3 &p,
+                                 const Vec3 &vl, const Vec3 &vr,
+                                 const Vec3 &tl, const Vec3 &tr,
+                                 const Vec3 &nl, const Vec3 &nr,
+                                 const Vec3 &b, const Vec3 &bn) {
+  // Segment ("hippodrome") distance
+  auto t = b.dot(p - vl) / b.dot(b);
+  auto c = std::abs(bn.dot(p - vl)), d = c;
+  if (t < 0)
+    d = (p - vl).norm();
+  else if (t > 1)
+    d = (p - vr).norm();
+
+  if (tl.dot(b) < 0) {
+    // Left side under base
+    auto u = -tl.normalized().dot(p - vl);
+    auto al = -nl.dot(p - vl), ar = -nl.dot(p - vr);
+    auto w = 1.0 / (1 + al * al * (1 / (ar * ar) + 1 / (c * c)));
+    return d * (1 - w) + u * w;
+  }
+
+  if (tr.dot(b) < 0) {
+    // Right side under base
+    auto u = tr.normalized().dot(p - vl);
+    auto al = -nl.dot(p - vl), ar = -nl.dot(p - vr);
+    auto w = 1.0 / (1 + ar * ar * (1 / (al * al) + 1 / (c * c)));
+    return d * (1 - w) + u * w;
+  }
+
+  // Normal case
+  return d;
+}
+
+namespace bezier_parabola {
+
+  inline double cross2D(const Eigen::Vector2d& a, const Eigen::Vector2d& b) {
+    return a.x() * b.y() - a.y() * b.x();
+  }
+
+  // Solves a * t^2 + b * t + c = 0 for real roots.
+  inline std::vector<double> solveQuadratic(double a, double b, double c, double eps = 1e-12) {
+    std::vector<double> roots;
+    if (std::abs(a) <= eps) {
+      if (std::abs(b) > eps) {
+        roots.push_back(-c / b);
+      }
+      return roots;
+    }
+    double disc = b * b - 4.0 * a * c;
+    if (disc < -eps) {
+      return roots;
+    }
+    if (disc < 0.0) {
+      disc = 0.0;
+    }
+    double sqrt_disc = std::sqrt(disc);
+    roots.push_back((-b - sqrt_disc) / (2.0 * a));
+    if (sqrt_disc > eps) {
+      roots.push_back((-b + sqrt_disc) / (2.0 * a));
+    }
+    return roots;
+  }
+
+  inline Eigen::Vector2d computeFocus(const Eigen::Vector2d& p0,
+                                      const Eigen::Vector2d& p1,
+                                      const Eigen::Vector2d& p2) {
+    Eigen::Vector2d d0 = p0 - p1;
+    Eigen::Vector2d d2 = p2 - p1;
+    Eigen::Vector2d w = p0 - 2.0 * p1 + p2;
+    double denom = w.squaredNorm();
+    return p1 + (d2.squaredNorm() * d0 + d0.squaredNorm() * d2) / denom;
+  }
+
+  // Finds parameter t where segment [segStart, segEnd] intersects B(t) = c0 + c1*t + c2*t^2.
+  inline std::optional<double> intersectSegmentWithParabola(const Eigen::Vector2d& c0,
+                                                            const Eigen::Vector2d& c1,
+                                                            const Eigen::Vector2d& c2,
+                                                            const Eigen::Vector2d& segStart,
+                                                            const Eigen::Vector2d& segEnd) {
+    Eigen::Vector2d dir = segEnd - segStart;
+    double dir_len_sq = dir.squaredNorm();
+    if (dir_len_sq <= 1e-24) {
+      return std::nullopt;
+    }
+
+    // (c0 - segStart + c1*t + c2*t^2) x dir = 0
+    double qa = cross2D(c2, dir);
+    double qb = cross2D(c1, dir);
+    double qc = cross2D(c0 - segStart, dir);
+
+    auto roots = solveQuadratic(qa, qb, qc);
+
+    double best_t = 0.0;
+    double best_score = std::numeric_limits<double>::infinity();
+    bool found = false;
+
+    for (double t : roots) {
+      Eigen::Vector2d pt = c0 + c1 * t + c2 * (t * t);
+      double s = (pt - segStart).dot(dir) / dir_len_sq;
+      if (s >= -1e-7 && s <= 1.0 + 1e-7) {
+        // Prefer t inside [0, 1] if two roots happen to lie on the segment.
+        double outside_t = (t < 0.0) ? -t : (t > 1.0 ? t - 1.0 : 0.0);
+        double score = outside_t * 1e6 + std::abs(s - 0.5);
+        if (!found || score < best_score) {
+          found = true;
+          best_score = score;
+          best_t = t;
+        }
+      }
+    }
+
+    return found ? std::optional<double>(best_t) : std::nullopt;
+  }
+
+  inline Eigen::Vector2d osculatingCenter(const Eigen::Vector2d& c0,
+                                          const Eigen::Vector2d& c1,
+                                          const Eigen::Vector2d& c2,
+                                          double t) {
+    Eigen::Vector2d pos = c0 + c1 * t + c2 * (t * t);
+    Eigen::Vector2d vel = c1 + 2.0 * c2 * t;
+    Eigen::Vector2d acc = 2.0 * c2;
+
+    double cross_va = cross2D(vel, acc);
+    if (std::abs(cross_va) <= 1e-18) {
+      return pos;
+    }
+
+    Eigen::Vector2d normal_dir(-vel.y(), vel.x());
+    return pos + (vel.squaredNorm() / cross_va) * normal_dir;
+  }
+
+  // Computes distance from q to the closest intersection of segment [center, q]
+  // with the quadratic Bezier parabola (assuming z == 0 for p and q).
+  inline double distanceFromQToClosestIntersection(const std::array<Eigen::Vector3d, 3>& p,
+                                                   const Eigen::Vector3d& q) {
+    Eigen::Vector2d p0 = p[0].head<2>();
+    Eigen::Vector2d p1 = p[1].head<2>();
+    Eigen::Vector2d p2 = p[2].head<2>();
+    Eigen::Vector2d q2 = q.head<2>();
+
+    Eigen::Vector2d focus = computeFocus(p0, p1, p2);
+
+    // Power-basis coefficients: B(t) = c0 + c1*t + c2*t^2
+    Eigen::Vector2d c0 = p0;
+    Eigen::Vector2d c1 = 2.0 * (p1 - p0);
+    Eigen::Vector2d c2 = p0 - 2.0 * p1 + p2;
+
+    auto t0_opt = intersectSegmentWithParabola(c0, c1, c2, focus, q2);
+    if (!t0_opt.has_value()) {
+      return std::numeric_limits<double>::quiet_NaN(); // no focal intersection
+    }
+
+    Eigen::Vector2d osc_center = osculatingCenter(c0, c1, c2, *t0_opt);
+
+    // Intersect segment [osc_center, q2] with the parabola
+    Eigen::Vector2d dir = q2 - osc_center;
+    double dir_len_sq = dir.squaredNorm();
+    if (dir_len_sq <= 1e-24) {
+      return std::numeric_limits<double>::quiet_NaN(); // no osculating circle intersection
+    }
+
+    auto roots = solveQuadratic(cross2D(c2, dir),
+                                cross2D(c1, dir),
+                                cross2D(c0 - osc_center, dir));
+
+    double min_dist = std::numeric_limits<double>::infinity();
+    for (double t : roots) {
+      Eigen::Vector2d pt = c0 + c1 * t + c2 * (t * t);
+      double s = (pt - osc_center).dot(dir) / dir_len_sq;
+      if (s >= -1e-7 && s <= 1.0 + 1e-7) {
+        min_dist = std::min(min_dist, (q2 - pt).norm());
+      }
+    }
+
+    if (!std::isfinite(min_dist)) {
+      return std::numeric_limits<double>::quiet_NaN(); // no finite root
+    }
+    return min_dist;
+  }
+
+} // namespace bezier_parabola
+
+double tomiParabolaDistance(const Vec3 &p, const Parabola &edge, bool radial) {
+  // Compute important quantities
+  auto vl = edge[0], vr = edge[2];
+  auto tl = edge[1] - edge[0], tr = edge[2] - edge[1];
+  Vec3 nl(-tl[1], tl[0], 0); nl.normalize();
+  Vec3 nr(-tr[1], tr[0], 0); nr.normalize();
+  Vec3 b = vr - vl, bn(-b[1], b[0], 0); bn.normalize();
+
+  std::function<double(double,double)> F;
+  if (radial)
+    F = [&](double x, double y) {
+      return bezier_parabola::distanceFromQToClosestIntersection(edge, {x, y, 0});
+    };
+  else {
+    auto C = implicitize(edge);
+    // Scale the algebraic distance so that the point 1 unit from the center gives 1
+    Vec3 tm = edge[2] - edge[0];
+    Vec3 nm(-tm[1], tm[0], 0); nm.normalize();
+    auto pm = edge[0] / 4 + edge[1] / 2 + edge[2] / 4 + nm;
+    auto pl = edge[0] + nl, pr = edge[2] + nr;
+    C = C * (3.0 / (C.eval(pl[0], pl[1]) + C.eval(pm[0], pm[1]) + C.eval(pr[0], pr[1])));
+    F = [=](double x, double y) { return C.eval(x, y); };
+  }
+
+  // Lower region
+  if (bn.dot(edge[1] - vl) * bn.dot(p - vl) < 0 && // "below" the parabola base
+      nl.dot(p - vl) < 0 && nr.dot(p - vr) < 0)
+    return computeConnectingDistance(p, vl, vr, tl, tr, nl, nr, b, bn);
+
+  // Left line
+  if (tl.dot(p - vl) < 0 && nl.dot(p - vl) >= 0)
+    return computeCapDistance(p, F, vl, nl);
+
+  // Right line
+  if (tr.dot(p - vr) > 0 && nr.dot(p - vr) >= 0)
+    return computeCapDistance(p, F, vr, nr);
+
+  // Inside normal region
+  return std::abs(F(p[0], p[1]));
+}
+
+std::pair<EdgeCurve, EdgeCurve> divideEdge(const EdgeCurve &e, double t) {
+  if (std::holds_alternative<Segment>(e)) {
+    auto s = std::get<Segment>(e);
+    auto q = s[0] * (1 - t) + s[1] * t;
+    return std::make_pair<EdgeCurve, EdgeCurve>(Segment{s[0], q}, Segment{q, s[1]});
+  }
+  auto p = std::get<Parabola>(e);
+  auto q0 = p[0] * (1 - t) + p[1] * t;
+  auto q2 = p[1] * (1 - t) + p[2] * t;
+  auto q1 = q0 * (1 - t) + q2 * t;
+  return std::make_pair<EdgeCurve, EdgeCurve>(Parabola{p[0], q0, q1}, Parabola{q1, q2, p[2]});
+}
+
+// ---- The parameters -------------------------------------------------------
+
+double sideDistance(const Vec3& p, const EdgeCurve& curve, SimpleDomain::Distance distance) {
+  if (std::holds_alternative<Segment>(curve)) { return eucLineDistance(p, std::get<Segment>(curve), false); }
+  const Parabola& parabola = std::get<Parabola>(curve);
+  if (distance == SimpleDomain::Distance::Euclidean) { return eucParabolaDistance(p, parabola, false); }
+  return tomiParabolaDistance(p, parabola, distance == SimpleDomain::Distance::Radial);
+}
+
+// The weights of the fork's computeH_1side: for the first n distances (the
+// sides of a perimeter, in order) w[j] = 1 / (d[j-1] d[j]), for the others
+// (holes) w[j] = 1 / d[j]^2. Returns (the sum of the weights listed in
+// `which`) / (the sum of all weights).
+//
+// With all distances non-zero this is the fork's arithmetic. A distance of
+// exactly zero -- a point on the boundary -- makes weights infinite there;
+// the share is then computed with all weights multiplied by the product of
+// the distances that occur in them, which gives its limit: on a side, the
+// share of that side's two weights is 1; at a corner, the weight of the
+// corner is all there is.
+double weightShare(const std::vector<double>& d, std::size_t n, std::initializer_list<std::size_t> which) {
+  const std::size_t m = d.size();
+  const bool regular = std::all_of(d.begin(), d.end(), [](double x) { return x != 0; });
+  std::vector<double> w(m);
+  double sum = 0;
+  for (std::size_t j = 0; j < m; ++j) {
+    if (regular) {
+      if (j < n) {
+        std::size_t j_1 = (j + n - 1) % n;
+        w[j] = 1 / (d[j_1] * d[j]);
+      } else
+        w[j] = 1 / (d[j] * d[j]);
+    } else {
+      double product = 1;
+      for (std::size_t k = 0; k < m; ++k) {
+        if (k < n) {
+          if (j < n && (k == j || k == (j + n - 1) % n)) { continue; }
+          product *= d[k];
+        } else {
+          if (k == j) { continue; }
+          product *= d[k] * d[k];
+        }
+      }
+      w[j] = product;
+    }
+    sum += w[j];
+  }
+  double part = 0;
+  for (std::size_t j : which) { part += w[j]; }
+  return part / sum;
+}
+
+struct Piece {
+  EdgeCurve curve;
+  std::size_t side; // of the perimeter
+  double from, to;  // part of that side's parameter range
+};
+
+// The perimeter as seen from side i (the fork's divideBoundaries): side i
+// first, then the others in order, the next side cut at hr and the previous
+// one at 1 - hl where these are below 1.
+std::vector<Piece> dividedPerimeter(const std::vector<EdgeCurve>& boundaries, std::size_t i, double hl, double hr) {
+  const std::size_t n = boundaries.size();
+  std::size_t j = i;
+  std::vector<Piece> result;
+  result.push_back({boundaries[j], j, 0.0, 1.0});
+  j = (j + 1) % n;
+  if (hr < 1) {
+    auto [l, r] = divideEdge(boundaries[j], hr);
+    result.push_back({l, j, 0.0, hr});
+    result.push_back({r, j, hr, 1.0});
+  } else
+    result.push_back({boundaries[j], j, 0.0, 1.0});
+  j = (j + 1) % n;
+  while ((j + 1) % n != i) {
+    result.push_back({boundaries[j], j, 0.0, 1.0});
+    j = (j + 1) % n;
+  }
+  if (hl < 1) {
+    auto [l, r] = divideEdge(boundaries[j], 1 - hl);
+    result.push_back({l, j, 0.0, 1 - hl});
+    result.push_back({r, j, 1 - hl, 1.0});
+  } else
+    result.push_back({boundaries[j], j, 0.0, 1.0});
+  return result;
+}
+
+} // namespace
+
+bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth>& h_width,
+                                     const std::vector<std::size_t>& hole_sides,
+                                     const ParameterOptions& options,
+                                     std::vector<std::vector<double> >& s,
+                                     std::vector<std::vector<double> >& h,
+                                     const On* on) const {
+  const std::size_t n = sides.size(), num_holes = holes.size();
+  s.assign(num_holes + 1, {});
+  h.assign(num_holes + 1, {});
+  if (n < 3 || hole_sides.size() != num_holes || (!h_width.empty() && h_width.size() != n)) { return false; }
+  if (!point.allFinite() || !(options.pullback >= 0)) { return false; }
+  for (const HWidth& width : h_width) {
+    if (!(width[0] > 0) || !(width[1] > 0)) { return false; }
+  }
+  if (on && (on->loop > num_holes || (on->loop == 0 && (on->side >= n || !(on->u >= 0 && on->u <= 1))))) { return false; }
+
+  // The distance functions take the domain to the left of the perimeter: a
+  // perimeter that runs the other way is looked at in the mirror.
+  const double mirror = perimeter_inward < 0 ? -1.0 : 1.0;
+  const auto mirrored = [mirror](const Vec3& q) { return Vec3(q[0], mirror * q[1], q[2]); };
+  const Vec3 p = mirrored(point);
+  std::vector<EdgeCurve> boundaries;
+  for (const Side& side : sides) {
+    if (side.parabola) {
+      boundaries.push_back(Parabola{mirrored(side.points[0]), mirrored(side.points[1]), mirrored(side.points[2])});
+    } else {
+      boundaries.push_back(Segment{mirrored(side.points[0]), mirrored(side.points[2])});
+    }
+  }
+
+  // Where the point is on the perimeter, if it is: on side on->side at
+  // on->u, and at a corner on the neighbouring side too.
+  std::vector<std::pair<std::size_t, double> > places;
+  if (on && on->loop == 0) {
+    places.emplace_back(on->side, on->u);
+    if (on->u == 0) { places.emplace_back((on->side + n - 1) % n, 1.0); }
+    if (on->u == 1) { places.emplace_back((on->side + 1) % n, 0.0); }
+  }
+  const auto onPiece = [&](std::size_t side, double from, double to) {
+    for (const auto& place : places) {
+      if (place.first == side && place.second >= from && place.second <= to) { return true; }
+    }
+    return false;
+  };
+
+  // The distances from the holes, then from the sides of the perimeter.
+  std::vector<double> hole_distance;
+  for (std::size_t k = 0; k < num_holes; ++k) {
+    const Circle& c = holes[k];
+    hole_distance.push_back(on && on->loop == k + 1 ? 0.0 : (c.center - point).norm() - c.radius);
+  }
+  std::vector<double> d;
+  for (std::size_t i = 0; i < n; ++i) {
+    d.push_back(onPiece(i, 0.0, 1.0) ? 0.0 : sideDistance(p, boundaries[i], options.distance));
+  }
+  d.insert(d.end(), hole_distance.begin(), hole_distance.end());
+
+  // h of the sides of the perimeter.
+  for (std::size_t i = 0; i < n; ++i) {
+    const double hl = h_width.empty() ? 1.0 : h_width[i][0], hr = h_width.empty() ? 1.0 : h_width[i][1];
+    if (!(hl < 1) && !(hr < 1)) {
+      h[0].push_back(1 - weightShare(d, n, {i, (i + 1) % n}));
+      continue;
+    }
+    const std::vector<Piece> b = dividedPerimeter(boundaries, i, hl, hr);
+    std::vector<double> d1;
+    for (const Piece& piece : b) {
+      d1.push_back(onPiece(piece.side, piece.from, piece.to) ? 0.0 : sideDistance(p, piece.curve, options.distance));
+    }
+    if (options.pullback > 0) {
+      // The fork scales d1[3 .. size - 3] of the distances that include the
+      // holes', which is this set only when both neighbours are cut and
+      // there are no holes; here it is always the sides that are not the
+      // side or its neighbours, and never a hole.
+      const double L = (edgeLength(b.back().curve) + edgeLength(b[1].curve)) / 2;
+      const std::size_t next = (i + 1) % n, previous = (i + n - 1) % n;
+      for (std::size_t k = 1; k < b.size(); ++k) {
+        if (b[k].side != next && b[k].side != previous) { d1[k] /= 1 + options.pullback * d1[0] / L; }
+      }
+    }
+    const std::size_t pieces = d1.size();
+    d1.insert(d1.end(), hole_distance.begin(), hole_distance.end());
+    h[0].push_back(1 - weightShare(d1, pieces, {0, 1}));
+  }
+
+  // s of the sides of the perimeter. (Where both neighbours are at distance
+  // zero -- the corner opposite a side of a three-sided perimeter -- s has
+  // no limit; the middle value stands in.)
+  for (std::size_t i = 0; i < n; ++i) {
+    const std::size_t im = (i + n - 1) % n, ip = (i + 1) % n;
+    s[0].push_back(d[im] == 0 && d[ip] == 0 ? 0.5 : d[im] / (d[im] + d[ip]));
+  }
+
+  // The holes: one pair for all the sides of a hole.
+  for (std::size_t k = 0; k < num_holes; ++k) {
+    const Circle& c = holes[k];
+    const double hole_h = std::sqrt(1 - weightShare(d, n, {n + k}));
+    Vec3 dev = (point - c.center).normalized();
+    double angle = std::atan2(dev[1], dev[0]);
+    double pp = 2 * kPi;
+    // (The fork's circles run clockwise: turn = -1 gives its expression.)
+    double hole_s = std::fmod(c.turn * (angle - c.start_angle) + 10 * pp, pp) / pp;
+    if (!(hole_s < 1)) { hole_s = 0; }
+    s[k + 1].assign(hole_sides[k], hole_s);
+    h[k + 1].assign(hole_sides[k], hole_h);
+  }
+
+  for (std::size_t loop = 0; loop < s.size(); ++loop) {
+    for (std::size_t side = 0; side < s[loop].size(); ++side) {
+      if (!std::isfinite(s[loop][side]) || !std::isfinite(h[loop][side])) { return false; }
+    }
+  }
+  return true;
+}
+
+} // namespace libcdgbs
