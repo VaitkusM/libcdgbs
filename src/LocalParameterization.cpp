@@ -701,8 +701,10 @@ bool SurfGBS::compute_deformed_parameters()
       std::array<double, 2> center = { 0.5, multi_span ? deform_value : 0.5 };
       bool moved = false;
       if (centers_given) {
+        // (y down to -1/4: h still increases across the side, at a
+        // quarter of its speed in the middle; below -1/2 it would fold.)
         center = { std::min(std::max(deform_centers[li][si][0], 0.0), 1.0),
-                   std::min(std::max(deform_centers[li][si][1], 0.0), 1.0) };
+                   std::min(std::max(deform_centers[li][si][1], -0.25), 1.0) };
         moved = center[0] != 0.5 || center[1] != 0.5;
       }
       if (!periodic[li] && (multi_span || moved)) {

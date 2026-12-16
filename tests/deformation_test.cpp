@@ -288,11 +288,11 @@ void testDeformation() {
     {
         Built clamped, limit;
         build(clamped, {{{1.7, -0.4}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}}});
-        build(limit, {{{1.0, 0.0}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}}});
+        build(limit, {{{1.0, -0.25}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}}});
         check(clamped.ok && limit.ok, "clamped centres: built");
         if (clamped.ok && limit.ok) {
             const Difference d = difference(clamped, clamped.mesh, limit.mesh);
-            checkBelow(std::max(d.boundary, d.interior), 0.0, "centres are clamped to [0, 1]");
+            checkBelow(std::max(d.boundary, d.interior), 0.0, "centres are clamped to [0, 1] x [-1/4, 1]");
             // Monotone at the limits: s' does not decrease along s.
             double folds = 0.0;
             for (int i = 0; i < 50; ++i) {
@@ -302,9 +302,19 @@ void testDeformation() {
                                                 SurfGBS::deform_parameters({1.0, 0.0}, (i + 1) / 50.0, h)[0]);
                     folds = std::max(folds, SurfGBS::deform_parameters({0.0, 0.0}, h, i / 50.0)[1] -
                                                 SurfGBS::deform_parameters({0.0, 0.0}, h, (i + 1) / 50.0)[1]);
+                    // The lowest y, with either extreme of x.
+                    for (const double x : {0.0, 0.5, 1.0}) {
+                        folds = std::max(folds, SurfGBS::deform_parameters({x, -0.25}, h, i / 50.0)[1] -
+                                                    SurfGBS::deform_parameters({x, -0.25}, h, (i + 1) / 50.0)[1]);
+                        folds = std::max(folds, SurfGBS::deform_parameters({x, -0.25}, i / 50.0, h)[0] -
+                                                    SurfGBS::deform_parameters({x, -0.25}, (i + 1) / 50.0, h)[0]);
+                    }
                 }
             }
-            checkBelow(folds, 0.0, "the map is monotone for centres in [0, 1]");
+            checkBelow(folds, 0.0, "the map is monotone for centres in [0, 1] x [-1/4, 1]");
+            // h at y = -1/4: a quarter of the speed in the middle of the side, never below 0.
+            const double slow = SurfGBS::deform_parameters({0.5, -0.25}, 0.5, 1e-6)[1];
+            check(std::abs(slow / 1e-6 - 0.25) < 1e-5, "y = -1/4: h leaves the middle of the side at a quarter of its speed");
         }
         Built wrong;
         build(wrong, {{{0.9, 0.9}, {0.1, 0.1}}});

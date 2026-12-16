@@ -167,7 +167,9 @@ biharmonic surface and the template all use the deformed parameters.
 By default a side with more control columns than its degree plus one has
 the centre (1/2, `deform_value`) (`--deform`, default 0) and the other
 sides are not deformed. `InputParams::deform_centers` gives a centre per
-side instead ([loop][side], values in [0, 1]); (1/2, 1/2) is the identity.
+side instead ([loop][side], x in [0, 1], y in [-1/4, 1]); (1/2, 1/2) is the
+identity, and at y = -1/4 `h` leaves the middle of the side at a quarter of
+its speed.
 Periodic sides are never deformed. `ctest` runs `tests/deformation_test.cpp`.
 
 ### Constrained ribbons

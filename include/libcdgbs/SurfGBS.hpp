@@ -87,7 +87,10 @@ namespace libcdgbs {
         /// other eight control points are those of the identity,
         ///     s -> s + 4 (x - 1/2) s (1 - s) h (1 - h)
         ///     h -> h + 4 (y - 1/2) s (1 - s) h (1 - h),
-        /// [loop][side], x and y in [0, 1]; (1/2, 1/2) is the identity. The
+        /// [loop][side], x in [0, 1] and y in [-1/4, 1] (values beyond are
+        /// clamped); (1/2, 1/2) is the identity. At y = 0 h leaves the
+        /// middle of the side at half its speed, at y = -1/4 at a quarter
+        /// (the map stays one-to-one for these centres). The
         /// map keeps the four edges of the square, so the boundary curve and
         /// the tangent plane along it stay; x slides the parameter lines
         /// along the side, y changes how fast h leaves the boundary. The
