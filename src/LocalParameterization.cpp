@@ -691,8 +691,10 @@ bool SurfGBS::compute_deformed_parameters()
       // The centre of the side's deformation: the given one, else
       // (1/2, deform_value) on ribbons with more than deg + 1 control
       // points in u direction and the identity elsewhere.
-      // Periodic loops are never deformed: the deformation is built on
-      // s * (1 - s), which vanishes at the (arbitrary) seam of a periodic s.
+      // A side of a periodic loop is deformed in h alone, the same for
+      // every s -- the map above, as it is in the middle of a side: its
+      // factor s * (1 - s) would vanish at the (arbitrary) seam of a
+      // periodic s. The x of its centre has no meaning and is not used.
       // (Judged on the ribbon as loaded, so that constraining a side --
       // which may raise its degree or refine its knots -- does not change
       // how its parameters are deformed.)
@@ -707,7 +709,14 @@ bool SurfGBS::compute_deformed_parameters()
                    std::min(std::max(deform_centers[li][si][1], -0.25), 1.0) };
         moved = center[0] != 0.5 || center[1] != 0.5;
       }
-      if (!periodic[li] && (multi_span || moved)) {
+      if (periodic[li]) {
+        if (center[0] != 0.5) {
+          std::cerr << "Warning: loop " << li << " is periodic; the x of its deformation centre is ignored" << std::endl;
+        }
+        center[0] = 0.5;
+        moved = center[1] != 0.5;
+      }
+      if (multi_span || moved) {
         side_deformed[li][si] = true;
         deform_splines[li][si].controlPoint(1,1) = { center[1], center[0], 0.0 };
         deform_s[li][si] = center[0] != 0.5;
@@ -716,9 +725,6 @@ bool SurfGBS::compute_deformed_parameters()
       else {
         side_deformed[li][si] = false;
         deform_s[li][si] = false;
-        if (periodic[li] && moved) {
-          std::cerr << "Warning: loop " << li << " is periodic; its deformation centre is ignored" << std::endl;
-        }
       }
 
     }
@@ -733,6 +739,12 @@ bool SurfGBS::compute_deformed_parameters()
         if (side_deformed[li][si]) {
           const double s = s_coords[v.idx()][li][si];
           const double h = h_coords[v.idx()][li][si];
+          if (periodic[li]) {
+            // In h alone: the map in the middle of a side, whatever s is.
+            const double y = deform_splines[li][si].controlPoint(1,1)[0];
+            h_coords_deformed[v.idx()][li][si] = deform_periodic(y, h);
+            continue;
+          }
           const auto deformed = deform_splines[li][si].eval(s, h);
           h_coords_deformed[v.idx()][li][si] = deformed[0];
           // (Only where the centre moves s: elsewhere s stays as it is,
@@ -751,6 +763,11 @@ std::array<double, 2> SurfGBS::deform_parameters(const std::array<double, 2>& ce
 {
   const double bump = 4.0 * s * (1.0 - s) * h * (1.0 - h);
   return { s + (center[0] - 0.5) * bump, h + (center[1] - 0.5) * bump };
+}
+
+double SurfGBS::deform_periodic(double y, double h)
+{
+  return deform_parameters({ 0.5, y }, 0.5, h)[1];
 }
 
 double SurfGBS::blend_s(size_t vertex, size_t loop, size_t side) const

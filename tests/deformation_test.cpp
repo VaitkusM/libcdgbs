@@ -9,8 +9,9 @@
 // that centres equal to the defaults change nothing; that a moved centre
 // deforms s and h of its side only, keeps the boundary of the patch, and
 // reaches the blends, the template domain and the biharmonic surface; that
-// a centre replaces the default of its side; and that centres which do not
-// match the sides, or belong to a periodic loop, are ignored.
+// a centre replaces the default of its side; that centres which do not
+// match the sides are ignored; and that a side of a periodic loop (the hole
+// of an example file) is deformed in h alone, the same for every s.
 
 #include "libcdgbs/MedialTemplate.hpp"
 #include "libcdgbs/SurfGBS.hpp"
@@ -326,10 +327,149 @@ void testDeformation() {
     }
 }
 
+// A periodic loop: the hole of VShape_hole.mgbs, one closed ribbon.
+void testPeriodic() {
+    struct Hole {
+        SurfGBS surf;
+        Mesh mesh, biharmonic;
+        bool ok = false;
+    };
+    const auto build = [](Hole& b, const Centers& centers, double deform_value) {
+        SurfGBS::InputParams params;
+        params.deform_value = deform_value;
+        params.deform_centers = centers;
+        b.ok = b.surf.readMGBS("../examples/VShape_hole.mgbs", params) && b.surf.compute_domain_boundary() &&
+               b.surf.compute_domain_mesh() && b.surf.compute_local_parameters() &&
+               b.surf.compute_blend_functions() && b.surf.evaluate_mesh(b.mesh) &&
+               b.surf.evaluate_mesh(b.biharmonic, true, SurfGBS::BIHARMONIC);
+    };
+    // Nothing deformed: every centre the identity.
+    const Centers identity{{{0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}}, {{0.5, 0.5}}};
+    Hole plain;
+    build(plain, identity, 0.0);
+    check(plain.ok, "periodic: built");
+    if (!plain.ok) { return; }
+    check(plain.surf.num_loops == 2 && plain.surf.num_sides[1] == 1 && plain.surf.periodic[1] && !plain.surf.periodic[0],
+          "periodic: the hole is one closed side");
+    {
+        double moved = 0.0;
+        for (size_t v = 0; v < plain.surf.meshDomain.n_vertices(); ++v) {
+            moved = std::max(moved, std::abs(plain.surf.h_coords_deformed[v][1][0] - plain.surf.h_coords[v][1][0]));
+        }
+        checkBelow(moved, 0.0, "periodic: the identity deforms nothing");
+    }
+    const size_t nv = plain.surf.meshDomain.n_vertices();
+
+    for (const double y : {-0.25, 0.0, 0.2, 1.0}) {
+        const std::string name = "periodic, y = " + std::to_string(y);
+        Centers centers = identity;
+        centers[1][0] = {0.5, y};
+        Hole moved;
+        build(moved, centers, 0.0);
+        check(moved.ok, name + ": built");
+        if (!moved.ok) { continue; }
+        check(moved.surf.side_deformed[1][0] && !moved.surf.side_s_deformed[1][0], name + ": the hole is deformed, in h alone");
+        double closed = 0.0, s_moved = 0.0, others = 0.0, raw = 0.0, on_hole = 0.0, changed = 0.0, outside = 0.0;
+        for (size_t v = 0; v < nv; ++v) {
+            const double s = moved.surf.s_coords[v][1][0], h = moved.surf.h_coords[v][1][0];
+            const double d = moved.surf.h_coords_deformed[v][1][0];
+            closed = std::max(closed, std::abs(d - (h + (y - 0.5) * h * (1 - h))));
+            closed = std::max(closed, std::abs(d - SurfGBS::deform_periodic(y, h)));
+            s_moved = std::max(s_moved, std::abs(moved.surf.blend_s(v, 1, 0) - s));
+            raw = std::max(raw, std::abs(h - plain.surf.h_coords[v][1][0]) + std::abs(s - plain.surf.s_coords[v][1][0]));
+            if (h == 0.0) { on_hole = std::max(on_hole, std::abs(d)); }
+            changed = std::max(changed, std::abs(d - h));
+            outside = std::max(outside, std::max(-d, d - 1.0));
+            for (size_t side = 0; side < 6; ++side) {
+                others = std::max(others, std::abs(moved.surf.h_coords_deformed[v][0][side] - plain.surf.h_coords_deformed[v][0][side]));
+            }
+        }
+        checkBelow(closed, 1e-15, name + ": h is the closed form, whatever s is");
+        checkBelow(s_moved, 0.0, name + ": s is as it was");
+        checkBelow(raw, 0.0, name + ": the solved parameters are unchanged");
+        checkBelow(others, 0.0, name + ": the sides of the perimeter are untouched");
+        checkBelow(on_hole, 0.0, name + ": h stays 0 on the hole");
+        // (As far as the solved h is: that is a few rounding errors beyond 1 in places.)
+        checkBelow(outside, 1e-12, name + ": h stays in [0, 1]");
+        check(changed > 0.05, name + ": h is changed inside");
+        // The boundary stays (the hole's and the perimeter's), the interior follows.
+        double boundary = 0.0, interior = 0.0, boundary_b = 0.0, interior_b = 0.0;
+        for (const auto v : plain.mesh.vertices()) {
+            bool on_boundary = plain.surf.h_coords[size_t(v.idx())][1][0] < 1e-9;
+            for (size_t side = 0; side < 6; ++side) {
+                on_boundary = on_boundary || plain.surf.h_coords[size_t(v.idx())][0][side] < 1e-9;
+            }
+            const double g = (plain.mesh.point(v) - moved.mesh.point(moved.mesh.vertex_handle(v.idx()))).norm();
+            const double bi = (plain.biharmonic.point(v) - moved.biharmonic.point(moved.biharmonic.vertex_handle(v.idx()))).norm();
+            (on_boundary ? boundary : interior) = std::max(on_boundary ? boundary : interior, g);
+            (on_boundary ? boundary_b : interior_b) = std::max(on_boundary ? boundary_b : interior_b, bi);
+        }
+        checkBelow(boundary, 1e-10, name + ": the boundary of the GBS patch stays");
+        check(interior > 1e-3, name + ": the GBS patch follows");
+        checkBelow(boundary_b, 1e-10, name + ": the boundary of the biharmonic patch stays");
+        check(interior_b > 1e-5, name + ": the biharmonic patch follows");
+    }
+    // Monotone over the whole range of y, at a quarter of the speed at y = -1/4.
+    double folds = 0.0;
+    for (const double y : {-0.25, 0.0, 0.5, 1.0}) {
+        for (int i = 0; i < 200; ++i) {
+            folds = std::max(folds, SurfGBS::deform_periodic(y, i / 200.0) - SurfGBS::deform_periodic(y, (i + 1) / 200.0));
+        }
+        check(SurfGBS::deform_periodic(y, 0.0) == 0.0 && SurfGBS::deform_periodic(y, 1.0) == 1.0, "periodic: 0 and 1 stay");
+    }
+    checkBelow(folds, 0.0, "periodic: the map is monotone for y in [-1/4, 1]");
+    check(std::abs(SurfGBS::deform_periodic(-0.25, 1e-6) / 1e-6 - 0.25) < 1e-5, "periodic: y = -1/4 is a quarter of the speed");
+
+    // The x of the centre is not used; y is clamped.
+    {
+        Centers a = identity, b = identity, c = identity, d = identity;
+        a[1][0] = {0.5, 0.2};
+        b[1][0] = {0.9, 0.2};
+        c[1][0] = {0.5, -3.0};
+        d[1][0] = {0.5, -0.25};
+        Hole ha, hb, hc, hd;
+        build(ha, a, 0.0); build(hb, b, 0.0); build(hc, c, 0.0); build(hd, d, 0.0);
+        check(ha.ok && hb.ok && hc.ok && hd.ok, "periodic: x and clamp: built");
+        if (ha.ok && hb.ok && hc.ok && hd.ok) {
+            double x = 0.0, clamp = 0.0;
+            for (const auto v : ha.mesh.vertices()) {
+                x = std::max(x, (ha.mesh.point(v) - hb.mesh.point(hb.mesh.vertex_handle(v.idx()))).norm());
+                clamp = std::max(clamp, (hc.mesh.point(v) - hd.mesh.point(hd.mesh.vertex_handle(v.idx()))).norm());
+            }
+            checkBelow(x, 0.0, "periodic: the x of the centre is not used");
+            checkBelow(clamp, 0.0, "periodic: y is clamped to [-1/4, 1]");
+            check(!hb.surf.side_s_deformed[1][0], "periodic: s is never deformed");
+        }
+    }
+    // The default: the closed ribbon has more columns than its degree plus
+    // one, so it is deformed with deform_value like any such side.
+    {
+        Hole byDefault, byCentre, none;
+        build(byDefault, {}, 0.2);
+        Centers centers = identity;
+        // (Every ribbon of this patch has more columns than its degree plus one.)
+        for (auto& loop : centers) { for (auto& centre : loop) { centre = {0.5, 0.2}; } }
+        build(byCentre, centers, 0.0);
+        build(none, {}, 0.5);
+        check(byDefault.ok && byCentre.ok && none.ok, "periodic default: built");
+        if (byDefault.ok && byCentre.ok && none.ok) {
+            check(byDefault.surf.side_deformed[1][0], "periodic default: the hole is deformed with deform_value");
+            double same = 0.0, off = 0.0;
+            for (const auto v : byDefault.mesh.vertices()) {
+                same = std::max(same, (byDefault.mesh.point(v) - byCentre.mesh.point(byCentre.mesh.vertex_handle(v.idx()))).norm());
+                off = std::max(off, (none.mesh.point(v) - plain.mesh.point(plain.mesh.vertex_handle(v.idx()))).norm());
+            }
+            checkBelow(same, 0.0, "periodic default: as the centres (1/2, deform_value) on the multi-span sides");
+            checkBelow(off, 0.0, "periodic default: deform_value = 1/2 changes nothing");
+        }
+    }
+}
+
 } // namespace
 
 int main() {
     testDeformation();
+    testPeriodic();
     if (failures == 0) {
         std::cout << "deformation_test: all checks passed" << std::endl;
         return 0;

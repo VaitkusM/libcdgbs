@@ -191,6 +191,7 @@ void testBasis() {
 }
 
 double g_target_length = 0.4; // domain mesh edge length used by build()
+double g_deform_value = 0.0;  // InputParams::deform_value used by build() (0: the library's default)
 
 struct Built {
     SurfGBS gbs;
@@ -209,6 +210,7 @@ void build(Built& b, const std::vector<std::vector<SurfGBS::Ribbon>>& holes,
     }
     SurfGBS::InputParams params;
     params.target_length = g_target_length;
+    params.deform_value = g_deform_value;
     params.merge_inner_c1 = merge_inner_c1;
     b.ok = b.gbs.load_ribbons(ribbons, params, {}, nullptr, periodic_loops) &&
            b.gbs.compute_domain_boundary() && b.gbs.compute_domain_mesh() &&
@@ -300,7 +302,17 @@ void testClosedRibbon(bool clockwise) {
     const SurfGBS& g = b.gbs;
     check(g.periodic[1] && g.periodic_ribbon[1] && !g.periodic[0], label + ": flags");
     check(g.num_sides[1] == 1, label + ": one side");
-    check(!g.side_deformed[1][0], label + ": a periodic loop is not deformed");
+    // By default (deform_value 0) a closed ribbon with more columns than its
+    // degree plus one is deformed like any such side -- in h alone.
+    check(g.side_deformed[1][0] && !g.side_s_deformed[1][0], label + ": a periodic loop is deformed in h alone");
+    {
+        double worst = 0.0;
+        for (size_t v = 0; v < g.meshDomain.n_vertices(); ++v) {
+            const double h = g.h_coords[v][1][0];
+            worst = std::max(worst, std::abs(g.h_coords_deformed[v][1][0] - (h - 0.5 * h * (1 - h))));
+        }
+        checkBelow(worst, 1e-15, label + ": its deformed h is h - h (1 - h) / 2, whatever s is");
+    }
 
     checkPeriodicS(g, 1, label);
 
@@ -344,7 +356,8 @@ void testClosedRibbon(bool clockwise) {
     double worst_blend = 0.0;
     for (size_t v = 0; v < g.meshDomain.n_vertices(); v += 7) {
         const double s = g.s_coords[v][1][0];
-        const double h = std::min(std::max(g.h_coords[v][1][0], 0.0), 1.0);
+        // (The blends are evaluated at the deformed h.)
+        const double h = std::min(std::max(g.h_coords_deformed[v][1][0], 0.0), 1.0);
         const auto basis = SurfGBS::periodicBSplineBasis(3, knots, s);
         const double bernstein[2] = {std::pow(1.0 - h, 3), 3.0 * h * std::pow(1.0 - h, 2)};
         for (size_t row = 0; row < 2; ++row) {
@@ -415,11 +428,16 @@ void testBiharmonic() {
                                       (clockwise ? "clockwise" : "counter-clockwise") +
                                       " hole (edge length " + std::to_string(lengths[k]) + ")";
             g_target_length = lengths[k];
+            // (Without the deformation of the parameters, which the bounds
+            // below were measured without: it halves the speed of h at the
+            // hole and with it the accuracy of the one-sided normal.)
+            g_deform_value = 0.5;
             Built b;
             build(b, {{SurfGBS::makePeriodicRibbon(3, testKnots(8),
                                                    circleColumns(8, 5.0, 5.0, 1.8, clockwise, 0.3), 2)}},
                   {true}, false);
             g_target_length = 0.4;
+            g_deform_value = 0.0;
             check(b.ok, label + ": build");
             if (!b.ok) { continue; }
             Mesh surface;

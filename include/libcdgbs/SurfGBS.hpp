@@ -99,9 +99,10 @@ namespace libcdgbs {
         /// the side, which is (1/2, deform_value) on a side with more
         /// control columns than its degree plus one and the identity
         /// elsewhere. Empty: the defaults. Centres that do not match the
-        /// sides (after merging) are ignored with a warning; periodic sides
-        /// are never deformed (s (1 - s) has no meaning on them). See
-        /// compute_deformed_parameters.
+        /// sides (after merging) are ignored with a warning. A side of a
+        /// periodic loop is deformed in h alone, the same for every s (the
+        /// map in the middle of a side: see deform_periodic); the x of its
+        /// centre is not used. See compute_deformed_parameters.
         std::vector<std::vector<std::array<double, 2> > > deform_centers;
         /// Initial placement: set only the scaling alpha, as in the paper,
         /// and leave the shearing beta as it is. Default: both.
@@ -343,6 +344,11 @@ namespace libcdgbs {
     /// {s', h'}. What compute_deformed_parameters applies through the
     /// side's deformation spline.
     static std::array<double, 2> deform_parameters(const std::array<double, 2>& center, double s, double h);
+    /// The deformation of a side of a periodic loop, in h alone:
+    ///     h' = h + (y - 1/2) h (1 - h),
+    /// which is deform_parameters with the centre (1/2, y) in the middle
+    /// of a side (s = 1/2), taken for every s.
+    static double deform_periodic(double y, double h);
     /// The s that the blends of a side use at a vertex of the domain mesh:
     /// the deformed one on a deformed side.
     double blend_s(size_t vertex, size_t loop, size_t side) const;

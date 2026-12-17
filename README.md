@@ -170,7 +170,16 @@ sides are not deformed. `InputParams::deform_centers` gives a centre per
 side instead ([loop][side], x in [0, 1], y in [-1/4, 1]); (1/2, 1/2) is the
 identity, and at y = -1/4 `h` leaves the middle of the side at a quarter of
 its speed.
-Periodic sides are never deformed. `ctest` runs `tests/deformation_test.cpp`.
+A side of a periodic loop (a closed loop without corners) is deformed in
+`h` alone, the same for every `s`:
+
+    h -> h + (y - 1/2) h (1 - h)
+
+-- the map above as it is in the middle of a side; its factor `s (1 - s)`
+would vanish at the seam of the periodic `s`, which is arbitrary. The `x`
+of such a centre is not used. The rule for the default is the same: a
+closed ribbon with more control columns than its degree plus one is
+deformed with `deform_value`. `ctest` runs `tests/deformation_test.cpp`.
 
 ### Constrained ribbons
 
