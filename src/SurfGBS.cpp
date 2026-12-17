@@ -2092,6 +2092,18 @@ void SurfGBS::merge_smooth_corners() {
     std::vector<size_t> num_merged_sides(1, 1);
     // The input ribbons of every merged side, in order (side_inputs).
     std::vector<std::vector<size_t> > groups(1, std::vector<size_t>(1, 0));
+    // What can be merged: single Bezier spans in u, of one degree and one
+    // set of rows -- the merged knots and columns are written down for
+    // these. Any other ribbon stays a side of its own.
+    const auto bezier = [](const Ribbon& rib) {
+      return rib.numControlPoints()[0] == rib.basisU().degree() + 1;
+    };
+    const auto alike = [](const Ribbon& a, const Ribbon& b) {
+      return a.basisU().degree() == b.basisU().degree() && a.numControlPoints()[1] == b.numControlPoints()[1] &&
+             a.basisV().degree() == b.basisV().degree();
+    };
+    // Per side so far: it is made of such spans.
+    std::vector<bool> spans(1, bezier(ribbons[loop].front()));
     for(size_t side = 1; side < num_sides[loop]; ++side) {
       const auto side_m1 = prev(loop, side);
       // const auto side_p1 = next(loop, side);
@@ -2111,7 +2123,8 @@ void SurfGBS::merge_smooth_corners() {
         // (Such a ribbon stays a side of its own.)
         std::cerr << "Error: Cannot merge ribbons with different degrees!" << std::endl;
       }
-      if (angle < 1e-3 && deg_u1 == deg_u2 && side + hold < num_sides[loop]) {
+      if (angle < 1e-3 && deg_u1 == deg_u2 && side + hold < num_sides[loop] &&
+          spans.back() && bezier(rib2) && alike(rib1, rib2)) {
         // Create new ribbon
         if (debug_outputs) std::cout << "Merging ribbons at loop " << loop << " sides " << side_m1 << " and " << side << std::endl;
         if (cross_degree == 0 && have_degrees) {
@@ -2146,6 +2159,7 @@ void SurfGBS::merge_smooth_corners() {
         new_ribbons[loop].push_back(ribbons[loop][side]);
         num_merged_sides.push_back(1);
         groups.push_back(std::vector<size_t>(1, side));
+        spans.push_back(bezier(ribbons[loop][side]));
         if (have_degrees) { new_degrees.push_back(input_deg_h[loop][side]); }
       }
     }
@@ -2180,7 +2194,7 @@ void SurfGBS::merge_smooth_corners() {
           closed_now = true;
         }
       }
-      else if (angle < 1e-3 && hold == 0) {
+      else if (angle < 1e-3 && hold == 0 && spans.front() && spans.back() && alike(rib1, rib2)) {
         // Create new ribbon
         const size_t deg_u1 = rib1.basisU().degree();
         const size_t deg_u2 = rib2.basisU().degree();
