@@ -192,6 +192,7 @@ void testBasis() {
 
 double g_target_length = 0.4; // domain mesh edge length used by build()
 double g_deform_value = 0.0;  // InputParams::deform_value used by build() (0: the library's default)
+bool g_merge_smooth_corners = true; // InputParams::merge_smooth_corners used by build() (the default)
 
 struct Built {
     SurfGBS gbs;
@@ -211,6 +212,7 @@ void build(Built& b, const std::vector<std::vector<SurfGBS::Ribbon>>& holes,
     SurfGBS::InputParams params;
     params.target_length = g_target_length;
     params.deform_value = g_deform_value;
+    params.merge_smooth_corners = g_merge_smooth_corners;
     params.merge_inner_c1 = merge_inner_c1;
     b.ok = b.gbs.load_ribbons(ribbons, params, {}, nullptr, periodic_loops) &&
            b.gbs.compute_domain_boundary() && b.gbs.compute_domain_mesh() &&
@@ -531,6 +533,174 @@ void testBezierLoop() {
     checkPeriodicS(b.gbs, 1, "Bezier loop");
 }
 
+// A hole of four cubic Bezier arcs of a circle, counter-clockwise or
+// clockwise; `kinks`: the joints (0: where arc 0 begins, ...) at which the
+// arc that begins there leaves in another direction, a corner.
+std::vector<SurfGBS::Ribbon> arcLoop(bool clockwise, const std::vector<size_t>& kinks) {
+    std::vector<SurfGBS::Ribbon> arcs;
+    const double k = 0.5522847498; // cubic circle-arc handle length
+    const double cx = 5.0, cy = 4.8, r = 1.5, turn = clockwise ? -1.0 : 1.0;
+    for (size_t q = 0; q < 4; ++q) {
+        const double a0 = turn * 0.5 * kPi * double(q), a1 = a0 + turn * 0.5 * kPi;
+        const Eigen::Vector2d p0(std::cos(a0), std::sin(a0)), p3(std::cos(a1), std::sin(a1));
+        Eigen::Vector2d t0(-turn * p0.y(), turn * p0.x());
+        const Eigen::Vector2d t3(-turn * p3.y(), turn * p3.x());
+        if (std::find(kinks.begin(), kinks.end(), q) != kinks.end()) {
+            // 40 degrees towards the inside of the circle.
+            const double c = std::cos(turn * 40.0 * kPi / 180.0), s = std::sin(turn * 40.0 * kPi / 180.0);
+            t0 = Eigen::Vector2d(c * t0.x() - s * t0.y(), s * t0.x() + c * t0.y());
+        }
+        const Eigen::Vector2d unit[4] = {p0, p0 + k * t0, p3 - k * t3, p3};
+        Geometry::PointVector cpts;
+        for (size_t i = 0; i < 4; ++i) {
+            // (The second row: the first one moved away from the centre, so
+            // that the two rows of neighbouring arcs meet in one column.)
+            const Eigen::Vector2d out = (i < 2 ? p0 : p3);
+            cpts.push_back({cx + r * unit[i].x(), cy + r * unit[i].y(), 0.0});
+            cpts.push_back({cx + r * unit[i].x() + 0.3 * out.x(), cy + r * unit[i].y() + 0.3 * out.y(), i == 1 || i == 2 ? 0.1 : 0.0});
+        }
+        arcs.emplace_back(3, 1, Geometry::DoubleVector{0, 0, 0, 0, 1, 1, 1, 1},
+                          Geometry::DoubleVector{0, 0, 1, 1}, cpts);
+    }
+    return arcs;
+}
+
+// Largest distance of the surface from the boundary samples of a loop.
+double loopError(const Built& b, size_t loop) {
+    double worst = 0.0;
+    for (size_t side = 0; side < b.gbs.num_sides[loop]; ++side) {
+        const auto& verts = b.gbs.domain_boundary_vertices[loop][side];
+        for (size_t i = 0; i < verts.size(); ++i) {
+            const auto p = b.surface.point(verts[i]);
+            worst = std::max(worst, (Eigen::Vector3d(p[0], p[1], p[2]) - b.gbs.boundary_points[loop][side][i]).norm());
+        }
+    }
+    return worst;
+}
+
+// merge_smooth_corners on a hole: ribbons that join smoothly become one
+// side, and a hole without a corner left ONE closed ribbon.
+void testMergedHole() {
+    for (const bool clockwise : {false, true}) {
+        const std::string way = clockwise ? "clockwise" : "counter-clockwise";
+        const auto arcs = arcLoop(clockwise, {});
+        // All four joints smooth: one closed ribbon.
+        {
+            const std::string label = "merged hole, " + way;
+            Built b;
+            build(b, {arcs}, {false}, false);
+            check(b.ok, label + ": build");
+            if (!b.ok) { continue; }
+            const SurfGBS& g = b.gbs;
+            check(g.num_sides[1] == 1 && g.periodic[1] && g.periodic_ribbon[1], label + ": one closed side");
+            check(g.num_sides[0] == 4 && !g.periodic[0], label + ": the perimeter as it was");
+            check(g.side_inputs[1] == std::vector<std::vector<size_t>>{{0, 1, 2, 3}}, label + ": made of the four ribbons, in order");
+            check(g.num_segments[1] == std::vector<size_t>{4}, label + ": four segments");
+            check(SurfGBS::periodicRibbonColumns(g.ribbons[1][0]) == 12, label + ": twelve distinct columns");
+            // The closed ribbon is the four arcs, a quarter of the parameter each.
+            double worst = 0.0;
+            for (size_t q = 0; q < 4; ++q) {
+                for (int i = 0; i <= 20; ++i) {
+                    const double u = i / 20.0;
+                    for (const double v : {0.0, 0.5, 1.0}) {
+                        // (Just inside the period at its end.)
+                        const double at = std::min((double(q) + u) / 4.0, 1.0 - 1e-12);
+                        worst = std::max(worst, (g.ribbons[1][0].eval(at, v) - arcs[q].eval(u, v)).norm());
+                    }
+                }
+            }
+            checkBelow(worst, 1e-9, label + ": the closed ribbon is the four arcs");
+            checkPeriodicS(g, 1, label);
+            checkBelow(loopError(b, 1), 1e-9, label + ": the surface interpolates the hole");
+            checkBelow(loopError(b, 0), 1e-9, label + ": the surface interpolates the perimeter");
+            // The closed ribbon is a valid one: given as such, it loads and
+            // is interpolated likewise. (The mesh differs: the merged loop
+            // is sampled segment by segment.)
+            Built direct;
+            build(direct, {{g.ribbons[1][0]}}, {true}, false);
+            check(direct.ok, label + ": the closed ribbon loads as one");
+            if (direct.ok) {
+                check(direct.gbs.periodic_ribbon[1] && direct.gbs.num_sides[1] == 1, label + ": and is one closed side");
+                checkBelow(loopError(direct, 1), 1e-9, label + ": and is interpolated");
+            }
+        }
+        // Without merging: four sides with corners, as before.
+        {
+            const std::string label = "hole not merged, " + way;
+            g_merge_smooth_corners = false;
+            Built b;
+            build(b, {arcs}, {false}, false);
+            g_merge_smooth_corners = true;
+            check(b.ok, label + ": build");
+            if (b.ok) {
+                check(b.gbs.num_sides[1] == 4 && !b.gbs.periodic[1] && !b.gbs.periodic_ribbon[1], label + ": four sides, not periodic");
+                checkBelow(loopError(b, 1), 1e-9, label + ": the surface interpolates the hole");
+            }
+        }
+        // Corners at three joints: three sides, one of two arcs.
+        {
+            const std::string label = "hole with three corners, " + way;
+            Built b;
+            build(b, {arcLoop(clockwise, {0, 2, 3})}, {false}, false);
+            check(b.ok, label + ": build");
+            if (b.ok) {
+                const SurfGBS& g = b.gbs;
+                check(g.num_sides[1] == 3 && !g.periodic[1] && !g.periodic_ribbon[1], label + ": three sides with corners");
+                check(g.side_inputs[1] == std::vector<std::vector<size_t>>{{0, 1}, {2}, {3}}, label + ": the two arcs that join smoothly are one side");
+                check(g.ribbons[1][0].numControlPoints()[0] == 7 && g.ribbons[1][1].numControlPoints()[0] == 4, label + ": seven columns and four");
+                check(g.num_segments[1] == std::vector<size_t>{2, 1, 1}, label + ": segments");
+                checkBelow(loopError(b, 1), 1e-9, label + ": the surface interpolates the hole");
+            }
+        }
+        // The same with the smooth joint where the loop's order begins: the last ribbon joins the first.
+        {
+            const std::string label = "hole with corners at joints 1, 2 and 3, " + way;
+            Built b;
+            build(b, {arcLoop(clockwise, {1, 2, 3})}, {false}, false);
+            check(b.ok, label + ": build");
+            if (b.ok) {
+                const SurfGBS& g = b.gbs;
+                check(g.num_sides[1] == 3 && !g.periodic[1], label + ": three sides with corners");
+                check(g.side_inputs[1] == std::vector<std::vector<size_t>>{{3, 0}, {1}, {2}}, label + ": the last ribbon joins the first");
+                checkBelow(loopError(b, 1), 1e-9, label + ": the surface interpolates the hole");
+            }
+        }
+        // Corners at two joints only: two sides would be left, which the
+        // local parameters of a hole cannot have; three are kept.
+        {
+            const std::string label = "hole with two corners, " + way;
+            Built b;
+            build(b, {arcLoop(clockwise, {0, 2})}, {false}, false);
+            check(b.ok, label + ": build");
+            if (b.ok) {
+                const SurfGBS& g = b.gbs;
+                check(g.num_sides[1] == 3 && !g.periodic[1] && !g.periodic_ribbon[1], label + ": three sides, not two");
+                check(g.side_inputs[1] == std::vector<std::vector<size_t>>{{0, 1}, {2}, {3}}, label + ": the last two ribbons stay apart");
+                checkBelow(loopError(b, 1), 1e-9, label + ": the surface interpolates the hole");
+            }
+        }
+    }
+}
+
+// A hole whose ribbons all merge but for one corner keeps three sides.
+void testOneCorner() {
+    for (const bool clockwise : {false, true}) {
+        for (const size_t kink : {size_t(0), size_t(2)}) {
+            const std::string label = std::string("hole with one corner, at joint ") + std::to_string(kink) + (clockwise ? ", clockwise" : ", counter-clockwise");
+            Built b;
+            build(b, {arcLoop(clockwise, {kink})}, {false}, false);
+            check(b.ok, label + ": build");
+            if (!b.ok) { continue; }
+            const SurfGBS& g = b.gbs;
+            check(g.num_sides[1] == 3 && !g.periodic[1] && !g.periodic_ribbon[1], label + ": three sides, not one");
+            size_t inputs = 0;
+            for (const auto& group : g.side_inputs[1]) { inputs += group.size(); }
+            check(inputs == 4, label + ": every ribbon is in a side");
+            checkBelow(loopError(b, 1), 1e-9, label + ": the surface interpolates the hole");
+        }
+    }
+}
+
 void testRejections() {
     SurfGBS::InputParams params;
     // The perimeter cannot be a closed ribbon.
@@ -588,6 +758,8 @@ int main() {
     testBezierLoop();
     testRejections();
     testFileRoundTrip();
+    testMergedHole();
+    testOneCorner();
 
     if (failures == 0) {
         std::cout << "periodic_test: all checks passed" << std::endl;

@@ -203,6 +203,8 @@ namespace libcdgbs {
     /// Per loop: the loop is ONE closed ribbon, periodic in s, stored in the
     /// wrapped form of makePeriodicRibbon. Input of load_ribbons (empty =
     /// none); only inner loops (index > 0) with a single side qualify.
+    /// Also set by merge_smooth_corners for an inner loop whose ribbons all
+    /// join smoothly: they are merged into one closed ribbon.
     std::vector<bool> periodic_ribbon;
 
     Mesh meshDomain;

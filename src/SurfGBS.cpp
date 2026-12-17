@@ -1993,9 +1993,89 @@ void SurfGBS::position_inner_loops()
 
 
 
+namespace {
+
+// A clamped ribbon whose boundary closes on itself (its last control column
+// is its first again) as ONE closed ribbon in the wrapped form of
+// SurfGBS::makePeriodicRibbon: the same surface for u in [0, 1], the seam a
+// knot of multiplicity `degree` like the joints of merged ribbons. False if
+// the ribbon is not of that kind (its ends apart, a v direction that is not
+// one Bezier span) or if no closed ribbon reproduces it.
+bool closeRibbon(const SurfGBS::Ribbon& rib, SurfGBS::Ribbon& closed) {
+  const size_t d = rib.basisU().degree();
+  const size_t K = rib.numControlPoints()[0], rows = rib.numControlPoints()[1];
+  const auto& U = rib.basisU().knots();
+  if (d < 1 || rows < 1 || K < d + 2 || U.size() != K + d + 1) { return false; }
+  if (rib.basisV().degree() + 1 != rows) { return false; }
+  const double a = U[d], b = U[K];
+  if (!(b > a) || U[0] != a || U[K + d] != b) { return false; }  // not clamped
+  double scale = 0.0, gap = 0.0;
+  for (size_t r = 0; r < rows; ++r) {
+    gap = std::max(gap, (rib.controlPoint(0, r) - rib.controlPoint(K - 1, r)).norm());
+    for (size_t c = 0; c < K; ++c) {
+      scale = std::max(scale, (rib.controlPoint(c, r) - rib.controlPoint(0, 0)).norm());
+    }
+  }
+  if (!(scale > 0) || !(gap <= 1e-9 * scale)) { return false; }
+  // One period of knots: the seam `d` times, the interior knots as they
+  // are, and the end of the period.
+  const size_t m = K - 1;
+  Geometry::DoubleVector knots(d, 0.0);
+  for (size_t i = d + 1; i < K; ++i) { knots.push_back((U[i] - a) / (b - a)); }
+  knots.push_back(1.0);
+  if (knots.size() != m + 1) { return false; }
+  // Which column is centred on the first knot is a matter of the wrapped
+  // form's convention: the turn of the columns is found by comparing the
+  // surfaces, which also proves the result.
+  for (size_t shift = 0; shift < m; ++shift) {
+    Geometry::PointVector cpts;
+    for (size_t j = 0; j < m; ++j) {
+      for (size_t r = 0; r < rows; ++r) { cpts.push_back(rib.controlPoint((j + shift) % m, r)); }
+    }
+    SurfGBS::Ribbon candidate;
+    try {
+      candidate = SurfGBS::makePeriodicRibbon(d, knots, cpts, rows);
+    } catch (const std::exception&) {
+      return false;
+    }
+    double off = 0.0;
+    const size_t samples = 4 * m + 3;
+    for (size_t k = 0; k <= samples && off <= 1e-8 * scale; ++k) {
+      const double u = double(k) / double(samples);
+      for (const double v : {0.0, 0.5, 1.0}) {
+        off = std::max(off, (candidate.eval(u, v) - rib.eval(a + u * (b - a), v)).norm());
+      }
+    }
+    if (off <= 1e-8 * scale) {
+      closed = candidate;
+      return true;
+    }
+  }
+  return false;
+}
+
+} // namespace
+
 void SurfGBS::merge_smooth_corners() {
   auto new_ribbons = ribbons;
-  for(size_t loop = 0; loop < 1; ++loop) { // Skip inner loops
+  // Inner loops that become one closed ribbon here (see below).
+  std::vector<size_t> closed_loops;
+  for(size_t loop = 0; loop < num_loops; ++loop) {
+    // Not the loops that are one closed ribbon already, nor the inner loops
+    // of the legacy C1 mode (merge_inner_c1), which are taken as they are.
+    if (loop > 0 && (merge_inner_c1 || (loop < periodic_ribbon.size() && periodic_ribbon[loop]))) { continue; }
+    // A loop that keeps a corner is not left with too few sides for the
+    // local parameters: not with ONE (a side that is its own neighbour),
+    // and a hole not with two either (a side whose two neighbours are one
+    // side; the harmonic parameters of such a hole cannot be solved for).
+    // If the merging ends so, it is done again with the last ribbon, then
+    // the last two, kept as sides of their own -- joined smoothly to their
+    // neighbours, as all of them are without merging. (A perimeter of two
+    // sides stays as it is.)
+    const std::vector<size_t> given_degrees = loop < input_deg_h.size() ? input_deg_h[loop] : std::vector<size_t>();
+    for (size_t hold = 0; hold < 3; ++hold) {
+    bool closed_now = false;
+    if (loop < input_deg_h.size()) { input_deg_h[loop] = given_degrees; }  // (the first pass has merged them)
     // The input cross-degree of a merged side is that of its first
     // ribbon (as for the V basis); kept in step with new_ribbons. A
     // ribbon joining a side of another cross-degree is rescaled to it
@@ -2024,18 +2104,16 @@ void SurfGBS::merge_smooth_corners() {
       const double angle = std::acos(std::clamp(duv1[1][0].normalized() * duv2[1][0].normalized(), -1.0, 1.0)) * 180.0 / M_PI;
       // std::cout << "Loop " << loop << " sides " << side_m1 << " and " << side << " angle: "
       //  << angle << std::endl;
-      if (angle < 1e-3) {
+      const size_t deg_u1 = rib1.basisU().degree();
+      const size_t deg_u2 = rib2.basisU().degree();
+      const size_t deg_v = rib1.basisV().degree();
+      if (angle < 1e-3 && deg_u1 != deg_u2) {
+        // (Such a ribbon stays a side of its own.)
+        std::cerr << "Error: Cannot merge ribbons with different degrees!" << std::endl;
+      }
+      if (angle < 1e-3 && deg_u1 == deg_u2 && side + hold < num_sides[loop]) {
         // Create new ribbon
-        const size_t deg_u1 = rib1.basisU().degree();
-        const size_t deg_u2 = rib2.basisU().degree();
-        const size_t deg_v = rib1.basisV().degree();
-        if(deg_u1 != deg_u2) {
-          std::cerr << "Error: Cannot merge ribbons with different degrees!" << std::endl;
-          continue;
-        }
-        else {
-          if (debug_outputs) std::cout << "Merging ribbons at loop " << loop << " sides " << side_m1 << " and " << side << std::endl;
-        }
+        if (debug_outputs) std::cout << "Merging ribbons at loop " << loop << " sides " << side_m1 << " and " << side << std::endl;
         if (cross_degree == 0 && have_degrees) {
           rib2 = rescale_ribbon(rib2, resolved_degree(input_deg_h[loop][side], rib2),
                                 resolved_degree(new_degrees.back(), rib1));
@@ -2089,14 +2167,27 @@ void SurfGBS::merge_smooth_corners() {
       const double angle = std::acos(std::clamp(duv1[1][0].normalized() * duv2[1][0].normalized(), -1.0, 1.0)) * 180.0 / M_PI;
       // std::cout << "Loop " << loop << " sides " << side_m1 << " and " << side << " angle: "
       //  << angle << std::endl;
-      if (angle < 1e-3) {
+      if (new_ribbons[loop].size() == 1) {
+        // One ribbon is left, all around the loop: it is not merged with
+        // itself. If it closes smoothly and the loop is a hole, it becomes
+        // ONE closed ribbon, periodic in s, with no corner at all (the
+        // perimeter cannot be one: it keeps its corner).
+        Ribbon closed;
+        if (loop > 0 && angle < 1e-3 && closeRibbon(rib1, closed)) {
+          if (debug_outputs) std::cout << "Closing the ribbon of loop " << loop << std::endl;
+          new_ribbons[loop].front() = closed;
+          closed_loops.push_back(loop);
+          closed_now = true;
+        }
+      }
+      else if (angle < 1e-3 && hold == 0) {
         // Create new ribbon
         const size_t deg_u1 = rib1.basisU().degree();
         const size_t deg_u2 = rib2.basisU().degree();
         const size_t deg_v = rib1.basisV().degree();
         if (deg_u1 != deg_u2) {
           std::cerr << "Error: Cannot merge ribbons with different degrees!" << std::endl;
-          continue;
+          break;
         }
         else {
           if (debug_outputs) std::cout << "Merging ribbons at loop " << loop << " sides " << side_m1 << " and " << side << std::endl;
@@ -2143,8 +2234,16 @@ void SurfGBS::merge_smooth_corners() {
     num_segments[loop] = num_merged_sides;
     if (have_degrees) { input_deg_h[loop] = new_degrees; }
     if (loop < side_inputs.size()) { side_inputs[loop] = groups; }
+    const size_t left = new_ribbons[loop].size();
+    // (Two sides of a perimeter: fine if the merging itself left them, each
+    // with a corner at either end; not as what is left of one side.)
+    const bool too_few = !closed_now && left < num_sides[loop] && (left == 1 || ((loop > 0 || hold > 0) && left == 2));
+    if (!too_few) { break; }
+    } // hold
   }
   ribbons = new_ribbons;
+  if (periodic_ribbon.size() < ribbons.size()) { periodic_ribbon.resize(ribbons.size(), false); }
+  for (size_t loop : closed_loops) { periodic_ribbon[loop] = true; }
   init_data();
 }
 

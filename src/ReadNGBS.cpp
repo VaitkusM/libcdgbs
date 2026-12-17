@@ -182,7 +182,11 @@ bool SurfGBS::readNGBS(const std::string& filename, const InputParams& params)
       if (identity || pieces.empty()) { continue; } // the stored ribbon as it is
       RibbonScalars scalars = pieces.front();
       std::string problem;
-      if (pieces.size() > 1 && !joinScalars(pieces, scalars)) {
+      if (pieces.size() > 1 && closed_side(loop)) {
+        // (The joined functions would have to be periodic: not done.)
+        problem = "the alpha/beta functions of ribbons merged into a closed side are not joined";
+      }
+      else if (pieces.size() > 1 && !joinScalars(pieces, scalars)) {
         problem = "the alpha/beta functions of its merged ribbons cannot be joined "
                   "(functions of one degree are needed)";
       }

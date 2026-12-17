@@ -326,9 +326,19 @@ vector; the scalars and the resulting ribbons are printed. `ctest` runs
 
 ### Hole loops
 
+Smooth corners are merged on a hole as on the perimeter
+(`merge_smooth_corners`, the default; `--nomerge` keeps every ribbon a
+side): ribbons that join smoothly become one side, and a hole on which no
+corner is left becomes **one closed ribbon**, periodic in its side
+parameter (`periodic_ribbon`) -- the four ribbons of each hole of
+`examples/threeloops.mlp`, for one. A hole that keeps a corner keeps at
+least three sides, the last ribbons staying sides of their own if need be:
+the local parameters of a hole cannot be solved for with one or two sides.
+(Likewise a perimeter is not left with one side.)
+
 An inner loop can be given in three ways:
 
-- **With corners** (default): its sides are ordinary ribbons.
+- **With corners**: its sides are ordinary ribbons.
 - **As a C1 loop of cubic Bézier ribbons** (`--mergeinnerc1`): the sides
   share one distance parameter and one periodic side parameter.
 - **As one closed ribbon**, periodic in its side parameter: a general
@@ -468,7 +478,7 @@ What to expect:
   hole the angle is mapped so that it does.
 - A hole is taken as one closed loop: all its sides share one pair, as for
   the periodic loops of the harmonic parameters. A hole with corners (a loop
-  that is not periodic, as in `examples/threeloops.mlp`), a perimeter of
+  that is not periodic), a perimeter of
   fewer than three sides, a domain that could not be simplified or a value
   that is not finite make the library use the harmonic parameters instead;
   `SurfGBS::implicit_parameters_applied` and `implicit_parameters_problem`

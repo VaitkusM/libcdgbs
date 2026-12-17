@@ -839,12 +839,13 @@ void testImplicitExamples() {
         const char* name;
         bool implicit;  // false: the harmonic parameters are used instead
     };
-    // Not implicit: Palack_V3 (its domain is not simplified) and threeloops
-    // (holes with corners).
+    // Not implicit: Palack_V3 (its domain is not simplified). (The holes of
+    // threeloops are four ribbons each that join smoothly: merged into one
+    // closed ribbon, they have no corners.)
     const Example examples[] = {
         {"DoubleVB.gbs", true}, {"H1_CBP_MLP71.mgbs", true}, {"Palack_V3.mgbs", false}, {"Pocket.cgb", true},
         {"Pocket6.gbp", true},  {"VShape.ngbs", true},       {"VShape_hole.mgbs", true}, {"patch-1.mgbs", true},
-        {"pd-pocket.mgbs", true}, {"threeloops.mlp", false},
+        {"pd-pocket.mgbs", true}, {"threeloops.mlp", true},
     };
     for (const Example& example : examples) {
         for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
