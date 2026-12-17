@@ -100,6 +100,8 @@ struct SimpleDomain {
   // P. Salvi's SimpleDomain::computeParameters (same fork and branch).
   //
   //   s of side i of the perimeter:  d[i-1] / (d[i-1] + d[i+1])
+  //       (the blended s; or, by choice, mixed with the parameter of the
+  //       side's point nearest to the point: see SideParameter)
   //   h of side i of the perimeter:  1 - (w[i] + w[i+1]) / sum of all w,
   //       with w[j] = 1 / (d[j-1] d[j]) for a side of the perimeter and
   //       w[k] = 1 / d[k]^2 for a hole
@@ -132,8 +134,43 @@ struct SimpleDomain {
     Radial
   };
 
+  /// What s of a side of the perimeter is.
+  enum class SideParameter {
+    /// d[i-1] / (d[i-1] + d[i+1]): 0 on the previous side, 1 on the next.
+    Blended,
+    /// A mix of the blended s and the parameter t of the foot point -- the
+    /// point of the side's line or parabola that the point's distance is
+    /// measured to:
+    ///     s = (1 - lambda) blended + lambda foot,
+    ///     lambda = d[i-1] d[i+1] / (d[i-1] d[i+1] + d[i]^2).
+    /// On the side itself (lambda = 1) s is the parameter of the side's
+    /// curve, and the lines of constant s leave the side at right angles;
+    /// on the two neighbours (lambda = 0) it is the blended s, 0 and 1.
+    ///
+    /// The foot point: of a straight side, the orthogonal projection on
+    /// its line; of a parabola, with the Radial distance the point that
+    /// the radial distance is measured to (the nearest point of the
+    /// parabola where that construction gives none), otherwise the nearest
+    /// point of the parabola. The line and the parabola are taken beyond
+    /// their ends, and t is then brought into [0, 1] softly:
+    ///     foot = (sqrt(t^2 + e^2) - sqrt((t - 1)^2 + e^2) + 1) / 2,
+    ///     e = foot_softness * d[i] / (the length of the side's chord),
+    /// which is t clamped to [0, 1] on the side (e = 0) and rounds the
+    /// bend that clamping would leave along the normals at the ends of the
+    /// side the more, the farther the point is from the side.
+    ///
+    /// For a point far beyond the hollow side of a parabola the nearest
+    /// point can jump from one part of the arc to another; s then jumps
+    /// with it, by at most lambda.
+    Foot
+  };
+
   struct ParameterOptions {
     Distance distance = Distance::Radial;
+    SideParameter side_parameter = SideParameter::Blended;
+    /// See SideParameter::Foot; 0 or more (0: t is clamped, which leaves a
+    /// bend in s along the end normals of the sides).
+    double foot_softness = 0.5;
     /// Only for a side with an h-width below 1: the distances of the sides
     /// of the perimeter that are neither the side itself nor one of its two
     /// neighbours are divided by 1 + pullback * d / L, d being the distance
@@ -180,9 +217,14 @@ struct SimpleDomain {
       double weight = 0.0;
     };
     /// The plain distances: distance[j] from side j of the perimeter,
-    /// then from the holes in order. s of side i of the perimeter is
-    /// distance[i - 1] / (distance[i - 1] + distance[i + 1]).
+    /// then from the holes in order. The blended s of side i of the
+    /// perimeter is distance[i - 1] / (distance[i - 1] + distance[i + 1]).
     std::vector<double> distance;
+    /// Only with SideParameter::Foot, per side of the perimeter: the foot
+    /// parameter in [0, 1] (after the soft clamp) and its weight lambda;
+    ///     s = (1 - foot_weight) * (the blended s) + foot_weight * foot.
+    /// Where the weight is 0 the foot is not computed and given as 0.
+    std::vector<double> foot, foot_weight;
     /// views[0][i]: what h of side i of the perimeter is formed from: the
     /// side itself first, then the other pieces of the perimeter in its
     /// direction -- the neighbours cut at the h-widths of side i where
@@ -200,7 +242,8 @@ struct SimpleDomain {
   /// (the loop is taken as closed, without corners). @p h_width: per side
   /// of the perimeter, the widths towards the previous and the next side,
   /// each in (0, 1]; empty: all 1. @p on: see On. Needs a perimeter of at
-  /// least three sides. False if the arguments do not fit the domain or a
+  /// least three sides. False if the arguments do not fit the domain (the
+  /// pullback or the foot softness negative among them) or a
   /// parameter is not finite (s and h are then not to be used). @p details,
   /// if given, receives what the parameters were formed from (complete
   /// only if the function returns true).

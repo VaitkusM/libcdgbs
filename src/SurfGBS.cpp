@@ -211,6 +211,8 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::implicit_parameters = params.implicit_parameters;
   SurfGBS::implicit_distance = params.implicit_distance;
   SurfGBS::implicit_pullback = params.implicit_pullback;
+  SurfGBS::implicit_side_parameter = params.implicit_side_parameter;
+  SurfGBS::implicit_foot_softness = params.implicit_foot_softness;
   SurfGBS::merge_inner_c1 = params.merge_inner_c1;
   SurfGBS::ribbon_init_placement = params.ribbon_init_placement;
   SurfGBS::init_placement_alpha_only = params.init_placement_alpha_only;
@@ -1117,6 +1119,8 @@ bool SurfGBS::implicit_parameters_at_vertices(std::vector<std::vector<std::vecto
   SimpleDomain::ParameterOptions options;
   options.distance = implicit_distance;
   options.pullback = implicit_pullback;
+  options.side_parameter = implicit_side_parameter;
+  options.foot_softness = implicit_foot_softness;
   const std::vector<std::array<double, 2> > widths =
     use_h_widths ? h_widths[0] : std::vector<std::array<double, 2> >();
   const std::vector<size_t> hole_sides(num_sides.begin() + 1, num_sides.end());

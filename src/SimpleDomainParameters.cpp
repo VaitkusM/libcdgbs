@@ -477,6 +477,107 @@ double weightShare(const std::vector<double>& d, std::size_t n, std::initializer
   return part / sum;
 }
 
+// ---- The foot parameter (SimpleDomain::SideParameter::Foot) ---------------
+
+// The parameter of the point of the parabola nearest to p, the parabola
+// taken beyond its ends. From the nearest of a row of samples over
+// [-1, 2], by Newton's method on (C(t) - p) . C'(t) = 0, which stays within
+// a step of that sample unless the sample is the first or the last of the
+// row. (Seen from its outer side -- where the domain is next to the arc --
+// a parabola has one nearest point, and the sample next to it is found.)
+double nearestParabolaParameter(const Vec3& p, const Parabola& edge) {
+  const Vec3 A = edge[0] - 2 * edge[1] + edge[2], B = 2 * (edge[1] - edge[0]);
+  const auto at = [&](double t) { return Vec3(edge[0] + B * t + A * (t * t)); };
+  const int kSteps = 300;
+  const double step = 3.0 / kSteps;
+  int best = 0;
+  double best_distance = std::numeric_limits<double>::infinity();
+  for (int k = 0; k <= kSteps; ++k) {
+    const double distance = (at(-1 + k * step) - p).squaredNorm();
+    if (distance < best_distance) {
+      best_distance = distance;
+      best = k;
+    }
+  }
+  double t = -1 + best * step;
+  const double lo = best == 0 ? -std::numeric_limits<double>::infinity() : t - step;
+  const double hi = best == kSteps ? std::numeric_limits<double>::infinity() : t + step;
+  for (int iteration = 0; iteration < 60; ++iteration) {
+    const Vec3 r = at(t) - p, v = B + 2 * A * t;
+    const double f = r.dot(v), df = v.dot(v) + 2 * r.dot(A);
+    if (!(df > 0)) { break; }  // not near a minimum of the distance
+    const double next = std::clamp(t - f / df, lo, hi);
+    if (!std::isfinite(next)) { break; }
+    const bool settled = std::abs(next - t) <= 1e-15 * std::max(1.0, std::abs(t));
+    t = next;
+    if (settled) { break; }
+  }
+  return t;
+}
+
+// The parameter of the point that the radial distance of q is measured to:
+// the construction and the choice of roots of
+// bezier_parabola::distanceFromQToClosestIntersection, which gives only the
+// distance. Nothing where that construction gives no point.
+std::optional<double> radialParabolaParameter(const Vec3& q, const Parabola& p) {
+  using namespace bezier_parabola;
+  const Vec2 p0 = p[0].head<2>(), p1 = p[1].head<2>(), p2 = p[2].head<2>(), q2 = q.head<2>();
+  const Vec2 c0 = p0, c1 = 2.0 * (p1 - p0), c2 = p0 - 2.0 * p1 + p2;
+  if (!(c2.squaredNorm() > 0)) { return std::nullopt; }
+  const Vec2 focus = computeFocus(p0, p1, p2);
+  const auto t0 = intersectSegmentWithParabola(c0, c1, c2, focus, q2);
+  if (!t0.has_value()) { return std::nullopt; }
+  const Vec2 centre = osculatingCenter(c0, c1, c2, *t0);
+  const Vec2 dir = q2 - centre;
+  const double dir_len_sq = dir.squaredNorm();
+  if (dir_len_sq <= 1e-24) { return std::nullopt; }
+  std::optional<double> best;
+  double min_dist = std::numeric_limits<double>::infinity();
+  for (double t : solveQuadratic(cross2D(c2, dir), cross2D(c1, dir), cross2D(c0 - centre, dir))) {
+    const Vec2 pt = c0 + c1 * t + c2 * (t * t);
+    const double along = (pt - centre).dot(dir) / dir_len_sq;
+    if (along >= -1e-7 && along <= 1.0 + 1e-7) {
+      const double dist = (q2 - pt).norm();
+      if (dist < min_dist) {
+        min_dist = dist;
+        best = t;
+      }
+    }
+  }
+  if (best.has_value() && !std::isfinite(*best)) { return std::nullopt; }
+  return best;
+}
+
+// The foot parameter of p on a side, not yet brought into [0, 1].
+double footParameter(const Vec3& p, const EdgeCurve& curve, SimpleDomain::Distance distance) {
+  if (std::holds_alternative<Segment>(curve)) {
+    const Segment& segment = std::get<Segment>(curve);
+    const Vec3 along = segment[1] - segment[0];
+    return (p - segment[0]).dot(along) / along.squaredNorm();
+  }
+  const Parabola& parabola = std::get<Parabola>(curve);
+  if (distance == SimpleDomain::Distance::Radial) {
+    if (const auto t = radialParabolaParameter(p, parabola)) { return *t; }
+  }
+  return nearestParabolaParameter(p, parabola);
+}
+
+double chordLength(const EdgeCurve& curve) {
+  if (std::holds_alternative<Segment>(curve)) {
+    const Segment& segment = std::get<Segment>(curve);
+    return (segment[1] - segment[0]).norm();
+  }
+  const Parabola& parabola = std::get<Parabola>(curve);
+  return (parabola[2] - parabola[0]).norm();
+}
+
+// t brought into [0, 1]: clamped if e is 0, else softly (see SideParameter).
+double softClamp(double t, double e) {
+  if (!(e > 0)) { return std::clamp(t, 0.0, 1.0); }
+  // hypot: no overflow or underflow of the squares.
+  return std::clamp(0.5 * (std::hypot(t, e) - std::hypot(t - 1, e) + 1), 0.0, 1.0);
+}
+
 struct Piece {
   EdgeCurve curve;
   std::size_t side; // of the perimeter
@@ -526,6 +627,8 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   if (details) { *details = ParameterDetails(); }
   if (n < 3 || hole_sides.size() != num_holes || (!h_width.empty() && h_width.size() != n)) { return false; }
   if (!point.allFinite() || !(options.pullback >= 0)) { return false; }
+  const bool with_foot = options.side_parameter == SideParameter::Foot;
+  if (with_foot && !(options.foot_softness >= 0 && std::isfinite(options.foot_softness))) { return false; }
   for (const HWidth& width : h_width) {
     if (!(width[0] > 0) || !(width[1] > 0)) { return false; }
   }
@@ -631,9 +734,45 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   // s of the sides of the perimeter. (Where both neighbours are at distance
   // zero -- the corner opposite a side of a three-sided perimeter -- s has
   // no limit; the middle value stands in.)
+  //
+  // With the foot parameter (SideParameter::Foot): its weight is 1 on the
+  // side and 0 on the two neighbours, where s is then the blended s as it
+  // is, 0 or 1 exactly. At the two corners of the side the weight has no
+  // limit, but both parts have the same value there (0 or 1).
+  if (details && with_foot) {
+    details->foot.assign(n, 0.0);
+    details->foot_weight.assign(n, 0.0);
+  }
   for (std::size_t i = 0; i < n; ++i) {
     const std::size_t im = (i + n - 1) % n, ip = (i + 1) % n;
-    s[0].push_back(d[im] == 0 && d[ip] == 0 ? 0.5 : d[im] / (d[im] + d[ip]));
+    const double blended = d[im] == 0 && d[ip] == 0 ? 0.5 : d[im] / (d[im] + d[ip]);
+    if (!with_foot) {
+      s[0].push_back(blended);
+      continue;
+    }
+    const double product = d[im] * d[ip], total = product + d[i] * d[i];
+    const double chord = chordLength(boundaries[i]);
+    if (!(product > 0) || !(total > 0) || !std::isfinite(total) || !(chord > 0)) {
+      s[0].push_back(blended);
+      continue;
+    }
+    const double lambda = product / total;
+    // On the side itself the parameter is known.
+    double t = 0.0;
+    bool known = false;
+    for (const auto& place : places) {
+      if (place.first == i) {
+        t = place.second;
+        known = true;
+      }
+    }
+    if (!known) { t = footParameter(p, boundaries[i], options.distance); }
+    const double foot = softClamp(t, options.foot_softness * d[i] / chord);
+    s[0].push_back(std::clamp((1 - lambda) * blended + lambda * foot, 0.0, 1.0));
+    if (details) {
+      details->foot[i] = foot;
+      details->foot_weight[i] = lambda;
+    }
   }
 
   // The holes: one pair for all the sides of a hole.

@@ -660,6 +660,169 @@ void testParameters() {
     }
 }
 
+// SideParameter::Foot: s mixed with the parameter of the foot point.
+void testFootParameter() {
+    using Side = SimpleDomain::SideParameter;
+    const std::vector<SimpleDomain::HWidth> none;
+    {
+        SimpleDomain::ParameterOptions options;
+        check(options.side_parameter == Side::Blended && options.foot_softness == 0.5, "the defaults: blended s, softness 0.5");
+        check(SurfGBS::InputParams().implicit_side_parameter == Side::Blended && SurfGBS::InputParams().implicit_foot_softness == 0.5,
+              "the defaults of InputParams: blended s, softness 0.5");
+    }
+    // A quadrilateral with two acute corners (at the ends of side 0) and two
+    // obtuse ones; and the same with side 2 a parabola that bulges into it.
+    const Vec3 a(0, 0, 0), b(10, 0, 0), c(8, 6, 0), d(1, 6, 0);
+    for (int kind = 0; kind < 4; ++kind) {
+        const bool curved = kind >= 2, clockwise = kind % 2 == 1;
+        const std::string name = std::string(curved ? "foot, parabola" : "foot, quadrilateral") + (clockwise ? ", clockwise" : "");
+        std::vector<Loop> loops = {{line(a, b, 16), line(b, c, 16),
+                                    curved ? bezier(c, Vec3(4.5, 3.5, 0), d, 16) : line(c, d, 16), line(d, a, 16)}};
+        if (clockwise) { loops[0] = reversed(loops[0]); }
+        SimpleDomain shape;
+        check(shape.fit(loops), name + ": fitted");
+        if (shape.sides.size() != 4) { continue; }
+        const auto side = [&](std::size_t k) { return clockwise ? 3 - k : k; };
+        // The parameter of a side at the point that is at u in the counter-clockwise order.
+        const auto along = [&](double u) { return clockwise ? 1 - u : u; };
+        check(shape.sides[side(2)].parabola == curved, name + ": side 2 is a parabola or not");
+        for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
+            SimpleDomain::ParameterOptions blended, foot;
+            blended.distance = foot.distance = distance;
+            foot.side_parameter = Side::Foot;
+            const std::string with = name + " (distance " + std::to_string(int(distance)) + ")";
+            Params s, h, sb, hb;
+
+            // Inside: h is the same, s is the mix that the details give, in [0, 1].
+            bool same_h = true, in_range = true, follows = true, differs = false;
+            for (int ix = 1; ix < 20; ++ix) {
+                for (int iy = 1; iy < 12; ++iy) {
+                    const Vec3 p(0.5 * ix, 0.5 * iy, 0);
+                    // Inside the quadrilateral, and below the parabola.
+                    if (p[0] <= p[1] / 6 + 0.05 || p[0] >= 10 - p[1] / 3 - 0.05) { continue; }
+                    if (curved && p[1] >= 3.3) { continue; }
+                    SimpleDomain::ParameterDetails details;
+                    for (const double softness : {0.0, 0.5, 2.0}) {
+                        foot.foot_softness = softness;
+                        const bool ok = shape.computeParameters(p, none, {}, blended, sb, hb) &&
+                                        shape.computeParameters(p, none, {}, foot, s, h, nullptr, &details);
+                        check(ok, with + ": parameters inside");
+                        if (!ok || s[0].size() != 4 || details.foot.size() != 4 || details.foot_weight.size() != 4) {
+                            check(false, with + ": details of the foot parameter");
+                            continue;
+                        }
+                        same_h = same_h && h == hb;
+                        for (std::size_t i = 0; i < 4; ++i) {
+                            const double w = details.foot_weight[i], f = details.foot[i];
+                            in_range = in_range && s[0][i] >= 0 && s[0][i] <= 1 && w > 0 && w < 1 && f >= 0 && f <= 1;
+                            follows = follows && std::abs((1 - w) * sb[0][i] + w * f - s[0][i]) <= 1e-15;
+                            const double before = details.distance[(i + 3) % 4], own = details.distance[i], after = details.distance[(i + 1) % 4];
+                            follows = follows && std::abs(w - before * after / (before * after + own * own)) <= 1e-15;
+                            differs = differs || std::abs(s[0][i] - sb[0][i]) > 0.01;
+                        }
+                    }
+                    foot.foot_softness = 0.5;
+                }
+            }
+            check(same_h, with + ": h does not depend on the choice of s");
+            check(in_range, with + ": s, the foot and its weight are in [0, 1]");
+            check(follows, with + ": s is the mix of the blended s and the foot, with the weight of the formula");
+            check(differs, with + ": it is not the blended s");
+
+            // On a side: s is the parameter of the side, exactly; the
+            // neighbours have 0 and 1, exactly, although the foot of the
+            // point on side 0 is inside it (the corners there are acute).
+            for (std::size_t k = 0; k < 4; ++k) {
+                for (const double u : {0.0, 0.25, 0.5, 0.8125, 1.0}) {
+                    SimpleDomain::On on;
+                    on.side = side(k);
+                    on.u = along(u);
+                    const Vec3 p = shape.sides[side(k)].eval(along(u));
+                    const bool ok = shape.computeParameters(p, none, {}, foot, s, h, &on) &&
+                                    shape.computeParameters(p, none, {}, blended, sb, hb, &on);
+                    check(ok && s[0].size() == 4, with + ": parameters on a side");
+                    if (!ok || s[0].size() != 4) { continue; }
+                    check(s[0][side(k)] == along(u), with + ": on a side s is its parameter, exactly");
+                    check(h == hb, with + ": on a side h is the same");
+                    const std::size_t next = side((k + 1) % 4), previous = side((k + 3) % 4), opposite = side((k + 2) % 4);
+                    // (Counter-clockwise the next side has s = 0 here; clockwise the roles are exchanged.)
+                    check(s[0][next] == sb[0][next] && s[0][previous] == sb[0][previous],
+                          with + ": on a side the neighbours keep their blended s");
+                    if (u > 0 && u < 1) {
+                        check(s[0][next] == (clockwise ? 1.0 : 0.0) && s[0][previous] == (clockwise ? 0.0 : 1.0),
+                              with + ": which is 0 and 1, exactly");
+                        check(s[0][opposite] > 0 && s[0][opposite] < 1, with + ": on a side the opposite side has an s inside (0, 1)");
+                    }
+                }
+            }
+
+            // Next to side 0 (straight): the foot is the projection, which
+            // the blended s is not.
+            {
+                const bool ok = shape.computeParameters(Vec3(4, 0.01, 0), none, {}, foot, s, h) &&
+                                shape.computeParameters(Vec3(4, 0.01, 0), none, {}, blended, sb, hb);
+                check(ok, with + ": parameters next to side 0");
+                if (ok) {
+                    checkNear(s[0][side(0)], along(0.4), 1e-5, with + ": next to a straight side s is the projection on it");
+                    check(std::abs(sb[0][side(0)] - along(0.4)) > 0.005, with + ": the blended s is not");
+                }
+            }
+            // Next to side 2, on its normal at u = 0.3: s is 0.3 to second order.
+            {
+                const double u = 0.3, e = 1e-3;
+                const Vec3 on_side = shape.sides[side(2)].eval(along(u));
+                Vec3 tangent = shape.sides[side(2)].eval(along(u) + 1e-6) - shape.sides[side(2)].eval(along(u) - 1e-6);
+                tangent.normalize();
+                Vec3 normal(-tangent[1], tangent[0], 0);
+                if (normal[1] > 0) { normal = -normal; }  // into the domain: downwards
+                const bool ok = shape.computeParameters(on_side + e * normal, none, {}, foot, s, h);
+                check(ok, with + ": parameters next to side 2");
+                if (ok) { checkNear(s[0][side(2)], along(u), 1e-5, with + ": next to side 2 s is the parameter of the foot"); }
+            }
+            // Across the normal at the end of side 2 (an obtuse corner),
+            // along y = 4 (y = 2.5 under the parabola... its end normal is
+            // not vertical, the crossing is searched): clamping leaves a
+            // bend in s there, the soft clamp none.
+            if (!curved) {
+                const auto slopeJump = [&](double softness) {
+                    foot.foot_softness = softness;
+                    const double step = 1e-4;
+                    double values[3] = {0, 0, 0};
+                    for (int k = 0; k < 3; ++k) {
+                        Params sk, hk;
+                        check(shape.computeParameters(Vec3(8 + (k - 1) * step, 4, 0), none, {}, foot, sk, hk), with + ": across the end normal");
+                        values[k] = sk[0][side(2)];
+                    }
+                    foot.foot_softness = 0.5;
+                    return std::abs((values[2] - values[1]) - (values[1] - values[0])) / step;
+                };
+                check(slopeJump(0.0) > 0.03, with + ": clamped, the slope of s jumps on the end normal");
+                check(slopeJump(0.5) < 1e-3, with + ": softly clamped, it does not");
+            }
+            // The softness: not negative, and of no concern to the blended s.
+            foot.foot_softness = -0.1;
+            check(!shape.computeParameters(Vec3(4, 2, 0), none, {}, foot, s, h), with + ": a negative softness is refused");
+            foot.foot_softness = std::numeric_limits<double>::quiet_NaN();
+            check(!shape.computeParameters(Vec3(4, 2, 0), none, {}, foot, s, h), with + ": a softness that is not a number is refused");
+            blended.foot_softness = -0.1;
+            check(shape.computeParameters(Vec3(4, 2, 0), none, {}, blended, s, h), with + ": the blended s has no softness");
+        }
+    }
+    // A triangle: at a corner the opposite side keeps the stand-in value.
+    {
+        const Vec3 p(0, 0, 0), q(10, 0, 0), r(0, 10, 0);
+        std::vector<Loop> loops = {{line(p, q, 8), line(q, r, 8), line(r, p, 8)}};
+        SimpleDomain shape;
+        check(shape.fit(loops), "foot, triangle: fitted");
+        SimpleDomain::ParameterOptions foot;
+        foot.side_parameter = Side::Foot;
+        Params s, h;
+        SimpleDomain::On on;
+        check(shape.computeParameters(p, {}, {}, foot, s, h, &on), "foot, triangle: at a corner");
+        check(s[0].size() == 3 && s[0][0] == 0.0 && s[0][2] == 1.0 && s[0][1] == 0.5, "foot, triangle: s at the corner");
+    }
+}
+
 // Distance of p from the polyline through the points.
 double offPolyline(const Vec3& p, const std::vector<Vec3>& points) {
     double best = std::numeric_limits<double>::infinity();
@@ -685,13 +848,18 @@ void testImplicitExamples() {
     };
     for (const Example& example : examples) {
         for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
-            for (const double pullback : {0.0, 1.0}) {
+            // Pullback 0 and 1 with the blended s; then (pass 2) the foot
+            // parameter as s, with pullback 1.
+            for (int pass = 0; pass < 3; ++pass) {
+                const double pullback = pass == 0 ? 0.0 : 1.0;
+                const bool foot = pass == 2;
                 const std::string name = std::string(example.name) + " (distance " + std::to_string(int(distance)) +
-                                         ", pullback " + std::to_string(int(pullback)) + ")";
+                                         ", pullback " + std::to_string(int(pullback)) + (foot ? ", foot s)" : ")");
                 SurfGBS::InputParams params;
                 params.implicit_parameters = true;
                 params.implicit_distance = distance;
                 params.implicit_pullback = pullback;
+                if (foot) { params.implicit_side_parameter = SimpleDomain::SideParameter::Foot; }
                 SurfGBS surf;
                 check(read(surf, example.name, params), name + ": read");
                 const bool ok = surf.compute_domain_boundary() && surf.compute_domain_mesh() &&
@@ -749,8 +917,15 @@ void testImplicitExamples() {
                             worst = std::max(worst, std::abs(sum - 1.0));
                             worst = std::max(worst, std::abs(1 - (view[0].weight + view[1].weight) - surf.h_coords[v][0][i]));
                             const double before = detail.distance[(i + n - 1) % n], after = detail.distance[(i + 1) % n];
-                            if (before + after > 0) {
-                                worst = std::max(worst, std::abs(before / (before + after) - surf.s_coords[v][0][i]));
+                            shaped = shaped && detail.foot.size() == (foot ? n : 0) && detail.foot_weight.size() == detail.foot.size();
+                            if (shaped && before + after > 0) {
+                                double expected = before / (before + after);
+                                if (foot) {
+                                    const double weight = detail.foot_weight[i];
+                                    finite = finite && weight >= 0 && weight <= 1 && detail.foot[i] >= 0 && detail.foot[i] <= 1;
+                                    expected = (1 - weight) * expected + weight * detail.foot[i];
+                                }
+                                worst = std::max(worst, std::abs(expected - surf.s_coords[v][0][i]));
                             }
                         }
                         for (std::size_t k = 1; shaped && k <= holes; ++k) {
@@ -770,7 +945,7 @@ void testImplicitExamples() {
                     for (const auto& width : surf.h_widths[0]) { narrowed = narrowed || width[0] < 1 || width[1] < 1; }
                     check(cut == (surf.use_h_widths && narrowed), name + ": neighbours are cut exactly where an h-width is below 1");
                 }
-                bool zero = true, at_samples = true;
+                bool zero = true, at_samples = true, at_places = true;
                 double off = 0.0, size = 0.0;
                 // The boundary curves, finely sampled.
                 std::vector<std::vector<std::vector<Vec3> > > curves(surf.num_loops);
@@ -794,6 +969,11 @@ void testImplicitExamples() {
                             // The surface is on the boundary curve there.
                             off = std::max(off, offPolyline(p, curves[loop][side]));
                             size = std::max(size, (surf.boundary_points[loop][side][i] - surf.boundary_points[0][0][0]).norm());
+                            // With the foot parameter, a sample of the perimeter has
+                            // the parameter of its place on the side.
+                            if (foot && loop == 0) {
+                                at_places = at_places && surf.s_coords[v][0][side] == double(i) / double(on_side.size() - 1);
+                            }
                             // On a hole, at the very sample.
                             if (loop > 0 && i + 1 < on_side.size()) {
                                 at_samples = at_samples && surf.s_coords[v][loop][side] ==
@@ -804,6 +984,7 @@ void testImplicitExamples() {
                 }
                 check(zero, name + ": h is exactly 0 along the boundary");
                 check(at_samples, name + ": s of a hole is the loop's parameter at its samples");
+                check(at_places, name + ": with the foot parameter, s of a side is its curve parameter at its samples");
                 check(off <= 1e-4 * size, name + ": the patch is on the boundary curves (off by " + std::to_string(off) + ")");
                 bool finite = true;
                 for (auto v : surf.meshSurface.vertices()) {
@@ -834,6 +1015,7 @@ int main() {
     testRefused();
     testExamples();
     testParameters();
+    testFootParameter();
     testImplicitExamples();
     if (failures > 0) {
         std::cerr << failures << " check(s) failed" << std::endl;

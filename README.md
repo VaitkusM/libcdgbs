@@ -412,6 +412,31 @@ there are three choices (`SimpleDomain::Distance`):
   a distance along the line towards the centre of the arc's osculating
   circle.
 
+**The foot parameter as s.** The `s` above -- the *blended* `s` -- is 0 on
+the previous side and 1 on the next, as the blends need, but on the side
+itself it is not the parameter of the side's curve, and its isolines meet
+the side at an angle. With `--foot-s`
+(`InputParams::implicit_side_parameter = SimpleDomain::SideParameter::Foot`)
+it is mixed with the parameter `t` of the *foot point*, the point of the
+side that the point's distance is measured to:
+
+    s = (1 - lambda) blended + lambda foot,
+    lambda = d[i-1] d[i+1] / (d[i-1] d[i+1] + d[i]^2)
+
+so that `s` is the foot parameter on the side (and its isolines leave the
+side at right angles) and the blended `s` on the two neighbours. The foot
+point of a straight side is the orthogonal projection on its line; of a
+parabola, with the radial distance the point the radial distance is
+measured to, otherwise the nearest point of the parabola. Line and
+parabola are taken beyond their ends and `t` is brought into [0, 1]
+softly, `foot = (sqrt(t^2 + e^2) - sqrt((t-1)^2 + e^2) + 1) / 2` with
+`e = softness * d[i] / chord` (`--foot-softness <x>`,
+`implicit_foot_softness`, default 0.5): on the side this is `t` clamped,
+away from it the bend that clamping leaves along the end normals of the
+side is rounded. (0 clamps everywhere.) The patch interpolates its
+boundary as before; its interior differs from that of the blended `s`
+and is, on the examples, not fairer -- the option is there for study.
+
 **h-widths.** If a width of side `i` is below 1, its `h` is computed on a
 perimeter in which that neighbour is cut in two at the width, so that only
 the near piece is its neighbour (`use_h_widths`; `restrict_params` does not

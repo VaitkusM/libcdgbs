@@ -138,6 +138,11 @@ namespace libcdgbs {
         /// See SimpleDomain::ParameterOptions::pullback (not the drawback
         /// of the blends).
         double implicit_pullback = 2.0;
+        /// What s of a side of the perimeter is: see
+        /// SimpleDomain::SideParameter.
+        SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;
+        /// See SimpleDomain::ParameterOptions::foot_softness.
+        double implicit_foot_softness = 0.5;
 
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
@@ -275,6 +280,8 @@ namespace libcdgbs {
     bool implicit_parameters = false;
     SimpleDomain::Distance implicit_distance = SimpleDomain::Distance::Radial;
     double implicit_pullback = 2.0;
+    SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;
+    double implicit_foot_softness = 0.5;
     /// The parameters in s_coords and h_coords are the implicit ones.
     bool implicit_parameters_applied = false;
     std::string implicit_parameters_problem;

@@ -51,6 +51,11 @@ void printUsage(const char* prog) {
         << "  --pullback <x>          with --implicit and h-widths: bring the far\n"
         << "                          sides nearer with the distance from a side\n"
         << "                          (not the drawback of the blends) [2]\n"
+        << "  --foot-s | --blended-s  with --implicit: s of a side mixed with the\n"
+        << "                          parameter of the side's point nearest to\n"
+        << "                          the point, or the blended s alone [blended-s]\n"
+        << "  --foot-softness <x>     with --foot-s: how softly that parameter is\n"
+        << "                          kept within the side [0.5]\n"
         << "  --mergeinnerc1 | --nomergeinnerc1\n"
         << "                          C1 merge of the inner loops [nomergeinnerc1]\n"
         << "  --legacycut | --nolegacycut\n"
@@ -218,6 +223,7 @@ int main(int argc, char* argv[]) {
     const Value named_values[] = {
         {"--ng1-tolerance", &params.ng1_tolerance},
         {"--pullback", &params.implicit_pullback},
+        {"--foot-softness", &params.implicit_foot_softness},
         {"--alpha", &constraints.alpha},
         {"--beta", &constraints.beta},
     };
@@ -366,6 +372,11 @@ int main(int argc, char* argv[]) {
         if (arg == "--hybrid" || arg == "--nohybrid") {
             template_options.kind = arg == "--hybrid" ? libcdgbs::TemplatePatchOptions::Kind::Hybrid
                                                       : libcdgbs::TemplatePatchOptions::Kind::Template;
+            continue;
+        }
+        if (arg == "--foot-s" || arg == "--blended-s") {
+            params.implicit_side_parameter = arg == "--foot-s" ? libcdgbs::SimpleDomain::SideParameter::Foot
+                                                               : libcdgbs::SimpleDomain::SideParameter::Blended;
             continue;
         }
         if (arg == "--implicit") {
