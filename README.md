@@ -66,7 +66,7 @@ turn. Options may be given in any order; `./libcdgbs_test --help` lists
 them. The effective parameters are printed at startup. For example:
 
 ```bash
-./libcdgbs_test Pocket.cgb --target-length 4 --norestrict --usehwidths
+./libcdgbs_test Pocket.cgb --target-length 4 --restrict --c0merge
 ```
 
 `--cross-degree <n>` sets the Bézier degree of the blend functions in the
@@ -109,9 +109,19 @@ drawbacks after `load_ribbons`, when the sides are known. The biharmonic
 evaluation follows both parameters in its boundary cross-derivatives.
 
 The automatic h-widths are fractions of the neighbouring side's curve
-parameter and are also computed for merged (multi-segment) neighbours;
-`--restrict` caps the window on a merged neighbour at its adjacent
-segment. The regression tests for this and for the cross-degree and
+parameter and are also computed for merged (multi-segment) neighbours.
+
+`--restrict` (`InputParams::restrict_params`, off by default) takes the
+h-widths from the knots instead: the width of a side towards a neighbour
+is the neighbour's knot span at the shared corner, its first span of
+non-zero length from there, as a fraction of its parameter range. That is
+the ribbon at the corner of a side merged of several ribbons, the first or
+last span of any other B-spline side, and the whole of a Bézier side.
+These widths replace the automatic ones (and any set in `h_widths`), also
+with `--nohwidths`, on the perimeter and on holes with corners, for the
+harmonic and the implicit parameters alike. (Before, the option only
+capped the window on a merged neighbour at its adjacent ribbon, and was on
+by default.) The regression tests for this and for the cross-degree and
 drawback parameters run with `ctest` in the build directory.
 
 ### Corner weights, base patch and Displacement GBS
@@ -512,8 +522,8 @@ and is, on the examples, not fairer -- the option is there for study.
 
 **h-widths.** If a width of side `i` is below 1, its `h` is computed on a
 perimeter in which that neighbour is cut in two at the width, so that only
-the near piece is its neighbour (`use_h_widths`; `restrict_params` does not
-apply). **Pullback** (`--pullback <x>`, `InputParams::implicit_pullback`,
+the near piece is its neighbour (`use_h_widths`, or the widths of
+`restrict_params`). **Pullback** (`--pullback <x>`, `InputParams::implicit_pullback`,
 default 2; 0 switches it off) acts on such sides only: the distances of the sides that are
 neither the side nor one of its neighbours are divided by
 `1 + pullback * d[i] / L`, `L` being the mean length of the two (near

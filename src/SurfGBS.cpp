@@ -906,7 +906,7 @@ bool SurfGBS::compute_domain_boundary()
     if (!input_deg_h.empty()) {
       perimeter_deg_h.push_back(input_deg_h.front());
     }
-    perimeter_gbs.load_ribbons(perimeter_ribbons, {target_length, true, 0.0, true, false, 1.0, true, arclength_sampling, false, false, 0, {}}, perimeter_deg_h);
+    perimeter_gbs.load_ribbons(perimeter_ribbons, {target_length, true, 0.0, restrict_params, false, 1.0, true, arclength_sampling, false, false, 0, {}}, perimeter_deg_h);
     perimeter_gbs.num_segments[0] = num_segments[0];
     perimeter_gbs.side_segment_res[0] = side_segment_res[0];
     perimeter_gbs.compute_domain_boundary();
@@ -1130,7 +1130,7 @@ bool SurfGBS::implicit_parameters_at_vertices(std::vector<std::vector<std::vecto
   options.side_parameter = implicit_side_parameter;
   options.foot_softness = implicit_foot_softness;
   const std::vector<std::array<double, 2> > widths =
-    use_h_widths ? h_widths[0] : std::vector<std::array<double, 2> >();
+    h_widths_in_effect() ? h_widths[0] : std::vector<std::array<double, 2> >();
   const std::vector<size_t> hole_sides(num_sides.begin() + 1, num_sides.end());
 
   // Where the boundary vertices are: their distance from their own side is
@@ -1218,8 +1218,52 @@ bool SurfGBS::implicit_parameters_at_vertices(std::vector<std::vector<std::vecto
   return true;
 }
 
+std::array<double, 2> SurfGBS::end_knot_spans(const Ribbon& ribbon)
+{
+  const size_t d = ribbon.basisU().degree();
+  const size_t K = ribbon.numControlPoints()[0];
+  const auto& U = ribbon.basisU().knots();
+  std::array<double, 2> spans{1.0, 1.0};
+  if (U.size() != K + d + 1 || K <= d) { return spans; }
+  const double a = U[d], b = U[K];
+  if (!(b > a)) { return spans; }
+  // (Knots nearer to an end than this are the end: no span of no length.)
+  const double tol = 1e-9 * (b - a);
+  for (size_t i = d + 1; i <= K; ++i) {
+    if (U[i] > a + tol) {
+      spans[0] = std::min(1.0, (U[i] - a) / (b - a));
+      break;
+    }
+  }
+  for (size_t i = K; i-- > d; ) {
+    if (U[i] < b - tol) {
+      spans[1] = std::min(1.0, (b - U[i]) / (b - a));
+      break;
+    }
+  }
+  return spans;
+}
+
+void SurfGBS::set_knot_span_h_widths()
+{
+  h_widths.resize(num_loops);
+  for (size_t loop = 0; loop < num_loops && loop < ribbons.size(); ++loop) {
+    const size_t ns = ribbons[loop].size();
+    h_widths[loop].assign(ns, std::array<double, 2>({1.0, 1.0}));
+    // (A loop without corners has no neighbours to speak of.)
+    if (ns == 0 || (loop < periodic.size() && periodic[loop])) { continue; }
+    for (size_t side = 0; side < ns; ++side) {
+      // The ribbons as loaded: a constrained side may have refined knots.
+      h_widths[loop][side][0] = end_knot_spans(direction_ribbon(loop, prev(loop, side)))[1];
+      h_widths[loop][side][1] = end_knot_spans(direction_ribbon(loop, next(loop, side)))[0];
+    }
+  }
+}
+
 bool SurfGBS::compute_local_parameters()
 {
+  // restrict_params: the h-widths are the knot spans, whatever they were.
+  if (restrict_params) { set_knot_span_h_widths(); }
   implicit_parameters_applied = false;
   implicit_parameters_problem.clear();
   if (implicit_parameters) {
@@ -2404,9 +2448,9 @@ void SurfGBS::compute_auto_h_widths(double turning_angle, double length_ratio)
       };
 
       // Now compute h_widths based on length ratio and turning angle.
-      // Merged (multi-segment) neighbours are measured like any other;
-      // restrict_params caps their window at the adjacent segment in
-      // compute_harmonic_parameters.
+      // Merged (multi-segment) neighbours are measured like any other.
+      // (With restrict_params these widths are replaced by the knot
+      // spans of the neighbours: set_knot_span_h_widths.)
       for(size_t ii = 0; ii < h_widths[loop][side].size(); ++ii) {
         h_widths[loop][side][ii] = 1.0; // Reset to max
         

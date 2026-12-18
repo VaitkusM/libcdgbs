@@ -17,6 +17,7 @@
 #include "libcdgbs/GeomUtil.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -1112,6 +1113,33 @@ void testDomainOptions() {
         }
         const Mesh small = triangle.triangulate_loop(square, e / 8.0);
         check(small.n_vertices() > 32 && small.n_vertices() < 200, "a tiny domain is meshed (" + std::to_string(small.n_vertices()) + " vertices)");
+    }
+
+    // restrict_params on a hole with corners: the widths of its sides are
+    // the knot spans of their neighbours too. (C0 merge: side 0 is two
+    // arcs with a knot in the middle, the other two are Bezier.)
+    {
+        Built b;
+        buildWith(b, {arcLoop(false, {0, 2, 3})}, {false}, [](SurfGBS::InputParams& p) {
+            p.restrict_params = true;
+            p.c1_merge = false;
+        });
+        check(b.ok && b.gbs.num_sides[1] == 3, "restrict on a hole: build");
+        if (b.ok && b.gbs.num_sides[1] == 3) {
+            const auto& w = b.gbs.h_widths[1];
+            check(w[1][0] == 0.5 && w[2][1] == 0.5, "restrict on a hole: half of the merged side");
+            check(w[0][0] == 1.0 && w[0][1] == 1.0 && w[1][1] == 1.0 && w[2][0] == 1.0, "restrict on a hole: all of a Bezier side");
+            check(b.gbs.h_widths[0] == std::vector<std::array<double, 2>>(4, std::array<double, 2>{1.0, 1.0}),
+                  "restrict: the Bezier sides of the perimeter in full");
+            checkBelow(loopError(b, 1), 1e-9, "restrict on a hole: the surface interpolates the hole");
+        }
+        // A closed side has no neighbours: nothing to restrict.
+        Built closed;
+        buildWith(closed, {arcs}, {false}, [](SurfGBS::InputParams& p) { p.restrict_params = true; });
+        check(closed.ok && closed.gbs.periodic_ribbon[1] && closed.gbs.h_widths[1].size() == 1 &&
+                  closed.gbs.h_widths[1][0][0] == 1.0 && closed.gbs.h_widths[1][0][1] == 1.0,
+              "restrict: a closed side keeps the full width");
+        if (closed.ok) { checkBelow(loopError(closed, 1), 1e-9, "restrict with a closed side: the surface interpolates the hole"); }
     }
 
     // ---- The holes ----

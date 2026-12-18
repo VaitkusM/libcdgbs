@@ -35,6 +35,15 @@ namespace libcdgbs {
         double target_length;
         bool merge_smooth_corners;
         double deform_value;
+        /// The h-widths from the knots: h of a side rises along each of
+        /// its two neighbours within the neighbour's knot span at the
+        /// shared corner -- the first span of non-zero length from there --
+        /// and is 1 beyond. This REPLACES the h-widths otherwise in effect
+        /// (the automatic ones, any set by hand, or none with use_h_widths
+        /// off), on every loop with corners; a neighbour of one span, a
+        /// Bezier ribbon, gives the full width. For a side merged of
+        /// several ribbons the span is the ribbon at the corner. Off by
+        /// default. See SurfGBS::set_knot_span_h_widths.
         bool restrict_params;
         bool c1_merge;
         double global_inner_loop_scale;
@@ -179,7 +188,7 @@ namespace libcdgbs {
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
             deform_value(0.0),
-            restrict_params(true),
+            restrict_params(false),
             c1_merge(true),
           global_inner_loop_scale(1.0),
           use_h_widths(true),
@@ -300,7 +309,7 @@ namespace libcdgbs {
     /// solving for the harmonic ones. With this set,
     /// compute_domain_boundary simplifies the domain whatever simple_domain
     /// says. The h-widths of the perimeter are used as they are
-    /// (use_h_widths; restrict_params does not apply), the deformation of
+    /// (use_h_widths, or those of restrict_params), the deformation of
     /// the parameters follows as for the harmonic ones. The boundary
     /// vertices get h = 0 on their side exactly. On the perimeter s is not
     /// the curve parameter of the boundary samples (as it is for the
@@ -362,7 +371,7 @@ namespace libcdgbs {
     std::vector<std::vector<std::vector<double> > > s_coords_deformed;
     std::vector<std::vector<std::vector<std::vector<std::vector<double> > > > > blend_functions;
 
-    bool restrict_params = true;
+    bool restrict_params = false;
 
     std::vector<std::vector<Ribbon> > deform_splines;
     std::vector<std::vector<bool > > side_deformed;
@@ -795,6 +804,20 @@ namespace libcdgbs {
     double merge_angle_tolerance = 5.0;
 
     void compute_auto_h_widths(double turning_angle = 30.0, double length_ratio = 2.0);
+
+    /// The first and the last knot span of non-zero length of a ribbon
+    /// along its side, as fractions of its parameter range ({1, 1} for a
+    /// ribbon of one span).
+    static std::array<double, 2> end_knot_spans(const Ribbon& ribbon);
+    /// Sets h_widths from the knots of the neighbours (restrict_params):
+    /// towards the previous side its last knot span, towards the next its
+    /// first. Loops without corners are left at full width.
+    /// compute_local_parameters calls this if restrict_params is set, so
+    /// that these widths replace whatever h_widths held.
+    void set_knot_span_h_widths();
+    /// Whether compute_local_parameters reads h_widths: with use_h_widths
+    /// or restrict_params (else every width counts as 1).
+    bool h_widths_in_effect() const { return use_h_widths || restrict_params; }
 
     size_t prev(size_t loop, size_t side) const;
     size_t next(size_t loop, size_t side) const;

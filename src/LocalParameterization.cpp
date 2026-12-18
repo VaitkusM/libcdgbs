@@ -37,6 +37,8 @@ void concatenateVectors(
 
 bool SurfGBS::compute_harmonic_parameters()
 {
+  // The h-widths count if they are switched on, or set from the knots.
+  const bool widths_on = h_widths_in_effect();
   //Initialize
   s_coords.clear();
   s_coords.resize(meshDomain.n_vertices());
@@ -108,18 +110,14 @@ bool SurfGBS::compute_harmonic_parameters()
           for (size_t i = (three_sided ? 1 : 0); i < domain_boundary_vertices[loop][side_m1].size(); ++i) {
             auto vtx = domain_boundary_vertices[loop][side_m1][i];
             const double t = domain_boundary_params[loop][side_m1][i];
-            const size_t nseg = num_segments[loop][side_m1];
-            // Window width in the parameter: the h-width when enabled,
-            // else the whole side; on a merged side restrict_params
-            // caps it at the last segment.
-            const double hw = use_h_widths ? h_widths[loop][side][0] : 1.0;
-            const bool seg_window =
-              restrict_params && nseg > 1 && 1.0 / double(nseg) <= hw;
-            const double w = seg_window ? 1.0 / double(nseg) : hw;
+            // Window width in the parameter: the h-width when enabled
+            // (with restrict_params: the neighbour's knot span at the
+            // corner, see set_knot_span_h_widths), else the whole side.
+            const double hw = widths_on ? h_widths[loop][side][0] : 1.0;
+            const double w = hw;
             const bool keep =
-              seg_window ? (t >= double(nseg - 1) / nseg)
-                         : (!use_h_widths ||
-                            t > 1.0 - h_widths[loop][side][0]);
+              (!widths_on ||
+               t > 1.0 - h_widths[loop][side][0]);
             if (keep) {
               side_pts_m1.push_back(vtx);
               // h rises 0 -> 1 from the shared corner (t = 1) across
@@ -132,16 +130,12 @@ bool SurfGBS::compute_harmonic_parameters()
           for (size_t i = 0; i < domain_boundary_vertices[loop][side_p1].size() - (three_sided ? 1 : 0); ++i) {
             auto vtx = domain_boundary_vertices[loop][side_p1][i];
             const double t = domain_boundary_params[loop][side_p1][i];
-            const size_t nseg = num_segments[loop][side_p1];
-            // As above, with the cap at the first segment.
-            const double hw = use_h_widths ? h_widths[loop][side][1] : 1.0;
-            const bool seg_window =
-              restrict_params && nseg > 1 && 1.0 / double(nseg) <= hw;
-            const double w = seg_window ? 1.0 / double(nseg) : hw;
+            // As above.
+            const double hw = widths_on ? h_widths[loop][side][1] : 1.0;
+            const double w = hw;
             const bool keep =
-              seg_window ? (t <= 1.0 / double(nseg))
-                         : (!use_h_widths ||
-                            t <= h_widths[loop][side][1]);
+              (!widths_on ||
+               t <= h_widths[loop][side][1]);
             if (keep) {
               side_pts_p1.push_back(vtx);
               side_val_p1.push_back(
@@ -299,38 +293,15 @@ bool SurfGBS::compute_harmonic_parameters()
         }
         for (size_t i = (three_sided ? 1 : 0); i < domain_boundary_vertices[loop][side_m1].size()- 1; ++i) {
           auto vtx = domain_boundary_vertices[loop][side_m1][i];
-          size_t nseg = num_segments[loop][side_m1];
-          // The same window as for the h-coordinates: the h-width, capped
-          // at the last segment of a merged side under restrict_params.
-          const double hw = use_h_widths ? h_widths[loop][side][0] : 1.0;
-          const bool seg_window =
-            restrict_params && nseg > 1 && 1.0 / double(nseg) <= hw;
-          if (!seg_window) {
-            if(!use_h_widths || domain_boundary_params[loop][side_m1][i] > 1.0 - h_widths[loop][side][0]) {
-              side_pts_m1.push_back(vtx);
-            }
-          }
-          else {
-            if (domain_boundary_params[loop][side_m1][i] >= double(nseg - 1) / nseg) {
-              side_pts_m1.push_back(vtx);
-            }
+          // The same window as for the h-coordinates.
+          if(!widths_on || domain_boundary_params[loop][side_m1][i] > 1.0 - h_widths[loop][side][0]) {
+            side_pts_m1.push_back(vtx);
           }
         }
         for (size_t i = 0; i < domain_boundary_vertices[loop][side_p1].size() - (three_sided ? 1 : 0); ++i) {
           auto vtx = domain_boundary_vertices[loop][side_p1][i];
-          size_t nseg = num_segments[loop][side_p1];
-          const double hw = use_h_widths ? h_widths[loop][side][1] : 1.0;
-          const bool seg_window =
-            restrict_params && nseg > 1 && 1.0 / double(nseg) <= hw;
-          if (!seg_window) {
-            if(!use_h_widths || domain_boundary_params[loop][side_p1][i] <= h_widths[loop][side][1]) {
-              side_pts_p1.push_back(vtx);
-            }
-          }
-          else {
-            if (domain_boundary_params[loop][side_p1][i] <= double(1) / nseg) {
-              side_pts_p1.push_back(vtx);
-            }
+          if(!widths_on || domain_boundary_params[loop][side_p1][i] <= h_widths[loop][side][1]) {
+            side_pts_p1.push_back(vtx);
           }
         }
 
