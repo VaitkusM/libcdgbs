@@ -906,7 +906,11 @@ bool SurfGBS::compute_domain_boundary()
     if (!input_deg_h.empty()) {
       perimeter_deg_h.push_back(input_deg_h.front());
     }
-    perimeter_gbs.load_ribbons(perimeter_ribbons, {target_length, true, 0.0, restrict_params, false, 1.0, true, arclength_sampling, false, false, 0, {}}, perimeter_deg_h);
+    // (This patch only carries the holes into the domain. It has the
+    // automatic h-widths whatever the widths of the patch itself are --
+    // those of restrict_params, or any set in h_widths afterwards -- so
+    // that the same widths, however they came about, give the same domain.)
+    perimeter_gbs.load_ribbons(perimeter_ribbons, {target_length, true, 0.0, false, false, 1.0, true, arclength_sampling, false, false, 0, {}}, perimeter_deg_h);
     perimeter_gbs.num_segments[0] = num_segments[0];
     perimeter_gbs.side_segment_res[0] = side_segment_res[0];
     perimeter_gbs.compute_domain_boundary();
