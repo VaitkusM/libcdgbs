@@ -32,6 +32,8 @@ void printUsage(const char* prog) {
         << "                          ';', e.g. 0.5,0,0.3,0/0.2,0.2. The sides are\n"
         << "                          those after merging (see --merge)\n"
         << "  --merge | --nomerge     merge ribbons at smooth corners [merge]\n"
+        << "  --merge-angle <deg>     ... those where the boundary turns by less\n"
+        << "                          than this angle [5]\n"
         << "  --restrict | --norestrict\n"
         << "                          restrict parameters to the adjacent segment\n"
         << "                          of a merged side [restrict]\n"
@@ -224,6 +226,7 @@ int main(int argc, char* argv[]) {
         {"--ng1-tolerance", &params.ng1_tolerance},
         {"--pullback", &params.implicit_pullback},
         {"--foot-softness", &params.implicit_foot_softness},
+        {"--merge-angle", &params.merge_angle_tolerance},
         {"--alpha", &constraints.alpha},
         {"--beta", &constraints.beta},
     };
@@ -475,6 +478,7 @@ int main(int argc, char* argv[]) {
     std::cout << "\n"
               << std::boolalpha
               << "  merge          " << params.merge_smooth_corners << "\n"
+              << "  merge angle    " << params.merge_angle_tolerance << "\n"
               << "  restrict       " << params.restrict_params << "\n"
               << "  c1 merge       " << params.c1_merge << "\n"
               << "  use h-widths   " << params.use_h_widths << "\n"

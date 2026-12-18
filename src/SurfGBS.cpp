@@ -214,6 +214,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::implicit_side_parameter = params.implicit_side_parameter;
   SurfGBS::implicit_foot_softness = params.implicit_foot_softness;
   SurfGBS::merge_inner_c1 = params.merge_inner_c1;
+  SurfGBS::merge_angle_tolerance = params.merge_angle_tolerance;
   SurfGBS::ribbon_init_placement = params.ribbon_init_placement;
   SurfGBS::init_placement_alpha_only = params.init_placement_alpha_only;
   SurfGBS::init_placement_pinned_ends = params.init_placement_pinned_ends;
@@ -2119,11 +2120,11 @@ void SurfGBS::merge_smooth_corners() {
       const size_t deg_u1 = rib1.basisU().degree();
       const size_t deg_u2 = rib2.basisU().degree();
       const size_t deg_v = rib1.basisV().degree();
-      if (angle < 1e-3 && deg_u1 != deg_u2) {
+      if (angle < merge_angle_tolerance && deg_u1 != deg_u2) {
         // (Such a ribbon stays a side of its own.)
         std::cerr << "Error: Cannot merge ribbons with different degrees!" << std::endl;
       }
-      if (angle < 1e-3 && deg_u1 == deg_u2 && side + hold < num_sides[loop] &&
+      if (angle < merge_angle_tolerance && deg_u1 == deg_u2 && side + hold < num_sides[loop] &&
           spans.back() && bezier(rib2) && alike(rib1, rib2)) {
         // Create new ribbon
         if (debug_outputs) std::cout << "Merging ribbons at loop " << loop << " sides " << side_m1 << " and " << side << std::endl;
@@ -2187,14 +2188,14 @@ void SurfGBS::merge_smooth_corners() {
         // ONE closed ribbon, periodic in s, with no corner at all (the
         // perimeter cannot be one: it keeps its corner).
         Ribbon closed;
-        if (loop > 0 && angle < 1e-3 && closeRibbon(rib1, closed)) {
+        if (loop > 0 && angle < merge_angle_tolerance && closeRibbon(rib1, closed)) {
           if (debug_outputs) std::cout << "Closing the ribbon of loop " << loop << std::endl;
           new_ribbons[loop].front() = closed;
           closed_loops.push_back(loop);
           closed_now = true;
         }
       }
-      else if (angle < 1e-3 && hold == 0 && spans.front() && spans.back() && alike(rib1, rib2)) {
+      else if (angle < merge_angle_tolerance && hold == 0 && spans.front() && spans.back() && alike(rib1, rib2)) {
         // Create new ribbon
         const size_t deg_u1 = rib1.basisU().degree();
         const size_t deg_u2 = rib2.basisU().degree();

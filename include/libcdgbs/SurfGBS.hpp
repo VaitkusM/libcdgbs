@@ -144,6 +144,14 @@ namespace libcdgbs {
         SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;
         /// See SimpleDomain::ParameterOptions::foot_softness.
         double implicit_foot_softness = 0.5;
+        /// merge_smooth_corners: the corner between two ribbons is smooth
+        /// if their boundary curves turn by less than this angle there, in
+        /// degrees (the default 5: the ribbons of a loop meant to be smooth
+        /// are often written with tangents a degree or two apart; 0 or
+        /// below: nothing is merged). The control points are kept, so that
+        /// a merged side has that kink in it: only the domain and the local
+        /// parameters take it as one side.
+        double merge_angle_tolerance = 5.0;
 
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
@@ -755,6 +763,8 @@ namespace libcdgbs {
 
     void merge_smooth_corners();
     bool c1_merge = false;
+    /// See InputParams::merge_angle_tolerance (degrees).
+    double merge_angle_tolerance = 5.0;
 
     void compute_auto_h_widths(double turning_angle = 30.0, double length_ratio = 2.0);
 

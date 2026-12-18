@@ -334,6 +334,12 @@ parameter (`periodic_ribbon`) -- the four ribbons of each hole of
 `examples/threeloops.mlp`, for one. A hole that keeps a corner keeps at
 least three sides, the last ribbons staying sides of their own if need be:
 the local parameters of a hole cannot be solved for with one or two sides.
+
+Two ribbons join smoothly if their boundary curves turn by less than
+`merge_angle_tolerance` at the joint (`--merge-angle <degrees>`, 5 by
+default; 0 merges nothing). The control points are kept, so that a merged
+side has whatever kink was within the tolerance: only the domain and the
+local parameters take it as one side.
 (Likewise a perimeter is not left with one side.)
 
 An inner loop can be given in three ways:

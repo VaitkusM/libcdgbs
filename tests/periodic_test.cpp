@@ -193,6 +193,8 @@ void testBasis() {
 double g_target_length = 0.4; // domain mesh edge length used by build()
 double g_deform_value = 0.0;  // InputParams::deform_value used by build() (0: the library's default)
 bool g_merge_smooth_corners = true; // InputParams::merge_smooth_corners used by build() (the default)
+double g_merge_angle = 5.0;   // InputParams::merge_angle_tolerance used by build() (the default)
+double g_kink_degrees = 40.0; // the turn at the kinks of arcLoop()
 
 struct Built {
     SurfGBS gbs;
@@ -213,6 +215,7 @@ void build(Built& b, const std::vector<std::vector<SurfGBS::Ribbon>>& holes,
     params.target_length = g_target_length;
     params.deform_value = g_deform_value;
     params.merge_smooth_corners = g_merge_smooth_corners;
+    params.merge_angle_tolerance = g_merge_angle;
     params.merge_inner_c1 = merge_inner_c1;
     b.ok = b.gbs.load_ribbons(ribbons, params, {}, nullptr, periodic_loops) &&
            b.gbs.compute_domain_boundary() && b.gbs.compute_domain_mesh() &&
@@ -546,8 +549,8 @@ std::vector<SurfGBS::Ribbon> arcLoop(bool clockwise, const std::vector<size_t>& 
         Eigen::Vector2d t0(-turn * p0.y(), turn * p0.x());
         const Eigen::Vector2d t3(-turn * p3.y(), turn * p3.x());
         if (std::find(kinks.begin(), kinks.end(), q) != kinks.end()) {
-            // 40 degrees towards the inside of the circle.
-            const double c = std::cos(turn * 40.0 * kPi / 180.0), s = std::sin(turn * 40.0 * kPi / 180.0);
+            // 40 degrees (g_kink_degrees) towards the inside of the circle.
+            const double c = std::cos(turn * g_kink_degrees * kPi / 180.0), s = std::sin(turn * g_kink_degrees * kPi / 180.0);
             t0 = Eigen::Vector2d(c * t0.x() - s * t0.y(), s * t0.x() + c * t0.y());
         }
         const Eigen::Vector2d unit[4] = {p0, p0 + k * t0, p3 - k * t3, p3};
@@ -683,6 +686,74 @@ void testMergedHole() {
 }
 
 // A hole whose ribbons all merge but for one corner keeps three sides.
+// merge_angle_tolerance: a joint that turns by less counts as smooth, and
+// the merged side keeps the kink.
+void testMergeTolerance() {
+    check(SurfGBS::InputParams().merge_angle_tolerance == 5.0, "merge tolerance: 5 degrees by default");
+    for (const bool clockwise : {false, true}) {
+        const std::string way = clockwise ? "clockwise" : "counter-clockwise";
+        g_kink_degrees = 2.0;
+        const auto arcs = arcLoop(clockwise, {1, 3});
+        g_kink_degrees = 40.0;
+        // Kinks of two degrees are within the default: one closed ribbon,
+        // which is the four arcs as they are.
+        {
+            const std::string label = "hole with 2-degree kinks, " + way;
+            Built b;
+            build(b, {arcs}, {false}, false);
+            check(b.ok, label + ": build");
+            if (b.ok) {
+                const SurfGBS& g = b.gbs;
+                check(g.num_sides[1] == 1 && g.periodic_ribbon[1], label + ": one closed side");
+                double worst = 0.0;
+                for (size_t q = 0; q < 4; ++q) {
+                    for (int i = 0; i <= 20; ++i) {
+                        const double u = i / 20.0;
+                        for (const double v : {0.0, 0.5, 1.0}) {
+                            const double at = std::min((double(q) + u) / 4.0, 1.0 - 1e-12);
+                            worst = std::max(worst, (g.ribbons[1][0].eval(at, v) - arcs[q].eval(u, v)).norm());
+                        }
+                    }
+                }
+                checkBelow(worst, 1e-9, label + ": the closed ribbon is the four arcs");
+                checkBelow(loopError(b, 1), 1e-9, label + ": the surface interpolates the hole");
+            }
+        }
+        // With a tolerance below them they are corners: the two sides left
+        // are too few for a hole, and it keeps three.
+        {
+            const std::string label = "hole with 2-degree kinks, tolerance 1 degree, " + way;
+            g_merge_angle = 1.0;
+            Built b;
+            build(b, {arcs}, {false}, false);
+            g_merge_angle = 5.0;
+            check(b.ok, label + ": build");
+            if (b.ok) {
+                check(b.gbs.num_sides[1] == 3 && !b.gbs.periodic_ribbon[1], label + ": three sides with corners");
+                checkBelow(loopError(b, 1), 1e-9, label + ": the surface interpolates the hole");
+            }
+        }
+        // And just above them they are smooth again.
+        {
+            const std::string label = "hole with 2-degree kinks, tolerance 2.5 degrees, " + way;
+            g_merge_angle = 2.5;
+            Built b;
+            build(b, {arcs}, {false}, false);
+            g_merge_angle = 5.0;
+            check(b.ok && b.gbs.num_sides[1] == 1 && b.gbs.periodic_ribbon[1], label + ": one closed side");
+        }
+        // Tolerance 0: nothing is merged, smooth or not.
+        {
+            const std::string label = "smooth hole, tolerance 0, " + way;
+            g_merge_angle = 0.0;
+            Built b;
+            build(b, {arcLoop(clockwise, {})}, {false}, false);
+            g_merge_angle = 5.0;
+            check(b.ok && b.gbs.num_sides[1] == 4 && !b.gbs.periodic_ribbon[1], label + ": four sides");
+        }
+    }
+}
+
 void testOneCorner() {
     for (const bool clockwise : {false, true}) {
         for (const size_t kink : {size_t(0), size_t(2)}) {
@@ -760,6 +831,7 @@ int main() {
     testFileRoundTrip();
     testMergedHole();
     testOneCorner();
+    testMergeTolerance();
 
     if (failures == 0) {
         std::cout << "periodic_test: all checks passed" << std::endl;
