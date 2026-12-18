@@ -157,7 +157,7 @@ namespace libcdgbs {
             merge_smooth_corners(true),
             deform_value(0.0),
             restrict_params(true),
-            c1_merge(false),
+            c1_merge(true),
           global_inner_loop_scale(1.0),
           use_h_widths(true),
           arclength_sampling(true),
@@ -762,7 +762,7 @@ namespace libcdgbs {
     void find_init_placement_scales();
 
     void merge_smooth_corners();
-    bool c1_merge = false;
+    bool c1_merge = true;
     /// See InputParams::merge_angle_tolerance (degrees).
     double merge_angle_tolerance = 5.0;
 

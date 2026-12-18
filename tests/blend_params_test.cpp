@@ -85,6 +85,9 @@ SurfGBS::InputParams params(size_t cross_degree, const Drawbacks& drawback = {})
     SurfGBS::InputParams p;
     // The blends are checked against the corner weights (get_mu).
     p.base_refined_mu = false;
+    // Merged sides are compared with the ribbons they were made of, piece
+    // by piece: the merge that keeps every column.
+    p.c1_merge = false;
     p.target_length = 0.26;
     p.cross_degree = cross_degree;
     p.drawback = drawback;

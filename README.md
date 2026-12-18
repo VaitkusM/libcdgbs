@@ -337,9 +337,23 @@ the local parameters of a hole cannot be solved for with one or two sides.
 
 Two ribbons join smoothly if their boundary curves turn by less than
 `merge_angle_tolerance` at the joint (`--merge-angle <degrees>`, 5 by
-default; 0 merges nothing). The control points are kept, so that a merged
-side has whatever kink was within the tolerance: only the domain and the
-local parameters take it as one side.
+default; 0 merges nothing).
+
+How they are joined is `c1_merge` (`--c1merge`, the default, or
+`--c0merge`):
+
+- **C1**: the control column at the joint is dropped and the joint is a knot
+  of multiplicity degree - 1, so that the merged ribbon is C1 along the
+  side -- at the seam of a hole that becomes one closed ribbon as well. The
+  side passes midway between the columns next to the joint: it is the
+  ribbons as given only where they were C1 with equal parameter speeds.
+  Otherwise it is near them: a kink within the tolerance is smoothed away,
+  and a joint whose two control handles differ moves by half their
+  difference, in every row (so also the cross-derivative there changes).
+- **C0**: every column is kept and the joint is a knot of full
+  multiplicity. The merged ribbon is exactly the ribbons as given, kink and
+  all; it is only C0 in its side parameter at the joint, and so is what is
+  blended along it, across the isoline of the joint.
 (Likewise a perimeter is not left with one side.)
 
 An inner loop can be given in three ways:

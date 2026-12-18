@@ -705,7 +705,11 @@ bool SurfGBS::compute_domain_boundary()
           const double seg_len = curve_fwd.arcLength(u_start, u_end);
           const auto p_seg_start = rib.eval(u_start, 0.0);
           const auto p_seg_end = rib.eval(u_end, 0.0);
-          const bool seg_reversed = (std::tie(p_seg_start[0], p_seg_start[1], p_seg_start[2]) < std::tie(p_seg_end[0], p_seg_end[1], p_seg_end[2])); 
+          // (Not a closed ribbon, as below: the reversed curve of unclamped
+          // knots is the same curve only if they happen to be symmetric --
+          // those of a C0-merged loop are, those of a C1-merged one not.)
+          const bool seg_reversed = !closed_ribbon &&
+            (std::tie(p_seg_start[0], p_seg_start[1], p_seg_start[2]) < std::tie(p_seg_end[0], p_seg_end[1], p_seg_end[2]));
           //bool seg_reversed = (rib.eval(u_start, 0.0).normSqr() > rib.eval(u_end, 0.0).normSqr());
           for(size_t j = 0; j < seg_res; ++j) {
             if(i > 0 && j == 0) {
@@ -2002,7 +2006,17 @@ namespace {
 // knot of multiplicity `degree` like the joints of merged ribbons. False if
 // the ribbon is not of that kind (its ends apart, a v direction that is not
 // one Bezier span) or if no closed ribbon reproduces it.
-bool closeRibbon(const SurfGBS::Ribbon& rib, SurfGBS::Ribbon& closed) {
+//
+// `c1`: the seam is joined as the C1 merge joins two ribbons instead -- the
+// seam column is dropped and the seam is a knot of multiplicity
+// `degree - 1`, as the interior joints are taken to be. The closed ribbon
+// is then the given one except on the two knot spans at the seam, where
+// its boundary passes midway between the columns next to the seam instead
+// of through the seam column.
+bool closeRibbonC1(const SurfGBS::Ribbon& rib, SurfGBS::Ribbon& closed);
+
+bool closeRibbon(const SurfGBS::Ribbon& rib, SurfGBS::Ribbon& closed, bool c1 = false) {
+  if (c1) { return closeRibbonC1(rib, closed); }
   const size_t d = rib.basisU().degree();
   const size_t K = rib.numControlPoints()[0], rows = rib.numControlPoints()[1];
   const auto& U = rib.basisU().knots();
@@ -2053,6 +2067,66 @@ bool closeRibbon(const SurfGBS::Ribbon& rib, SurfGBS::Ribbon& closed) {
     }
   }
   return false;
+}
+
+bool closeRibbonC1(const SurfGBS::Ribbon& rib, SurfGBS::Ribbon& closed) {
+  const size_t d = rib.basisU().degree();
+  const size_t K = rib.numControlPoints()[0], rows = rib.numControlPoints()[1];
+  const auto& U = rib.basisU().knots();
+  // (Degree 1 has no C1 joint; and there must be an interior joint, or the
+  // one span would be joined to itself.)
+  if (d < 2 || rows < 1 || K < d + 2 || U.size() != K + d + 1) { return false; }
+  if (rib.basisV().degree() + 1 != rows) { return false; }
+  const double a = U[d], b = U[K];
+  if (!(b > a) || U[0] != a || U[K + d] != b) { return false; }  // not clamped
+  double scale = 0.0, gap = 0.0;
+  for (size_t r = 0; r < rows; ++r) {
+    gap = std::max(gap, (rib.controlPoint(0, r) - rib.controlPoint(K - 1, r)).norm());
+    for (size_t c = 0; c < K; ++c) {
+      scale = std::max(scale, (rib.controlPoint(c, r) - rib.controlPoint(0, 0)).norm());
+    }
+  }
+  if (!(scale > 0) || !(gap <= 1e-9 * scale)) { return false; }
+  // One period of knots: the seam `d - 1` times, the interior knots as
+  // they are, the end of the period; and the columns but the seam's.
+  const size_t m = K - 2;
+  Geometry::DoubleVector knots(d - 1, 0.0);
+  for (size_t i = d + 1; i < K; ++i) { knots.push_back((U[i] - a) / (b - a)); }
+  knots.push_back(1.0);
+  if (knots.size() != m + 1 || m < d) { return false; }
+  // The clamped basis function of column c (2 <= c <= K - 3) has the knots
+  // U[c .. c + d + 1], which are those of the period from its (c - 2)-th
+  // on; the wrapped form (makePeriodicRibbon) gives its column j the knots
+  // from the (j - ceil(d / 2))-th on. So column c is the wrapped form's
+  // column c - 2 + ceil(d / 2), and the others follow around the loop.
+  const size_t turn = (d + 1) / 2;  // ceil(d / 2)
+  Geometry::PointVector cpts(m * rows);
+  for (size_t c = 1; c <= K - 2; ++c) {
+    const size_t j = (c + m * 2 - 2 + turn) % m;
+    for (size_t r = 0; r < rows; ++r) { cpts[j * rows + r] = rib.controlPoint(c, r); }
+  }
+  SurfGBS::Ribbon candidate;
+  try {
+    candidate = SurfGBS::makePeriodicRibbon(d, knots, cpts, rows);
+  } catch (const std::exception&) {
+    return false;
+  }
+  // Proof, where there is one to be had: away from the spans at the seam
+  // the closed ribbon is the given one.
+  const double first = (U[d + 1] - a) / (b - a), last = (U[K - 1] - a) / (b - a);
+  if (last > first) {
+    double off = 0.0;
+    const size_t samples = 4 * m + 3;
+    for (size_t k = 0; k <= samples; ++k) {
+      const double u = first + (last - first) * double(k) / double(samples);
+      for (const double v : {0.0, 0.5, 1.0}) {
+        off = std::max(off, (candidate.eval(u, v) - rib.eval(a + u * (b - a), v)).norm());
+      }
+    }
+    if (!(off <= 1e-8 * scale)) { return false; }
+  }
+  closed = candidate;
+  return true;
 }
 
 } // namespace
@@ -2188,7 +2262,7 @@ void SurfGBS::merge_smooth_corners() {
         // ONE closed ribbon, periodic in s, with no corner at all (the
         // perimeter cannot be one: it keeps its corner).
         Ribbon closed;
-        if (loop > 0 && angle < merge_angle_tolerance && closeRibbon(rib1, closed)) {
+        if (loop > 0 && angle < merge_angle_tolerance && closeRibbon(rib1, closed, c1_merge)) {
           if (debug_outputs) std::cout << "Closing the ribbon of loop " << loop << std::endl;
           new_ribbons[loop].front() = closed;
           closed_loops.push_back(loop);

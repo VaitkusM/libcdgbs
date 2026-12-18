@@ -194,6 +194,8 @@ double g_target_length = 0.4; // domain mesh edge length used by build()
 double g_deform_value = 0.0;  // InputParams::deform_value used by build() (0: the library's default)
 bool g_merge_smooth_corners = true; // InputParams::merge_smooth_corners used by build() (the default)
 double g_merge_angle = 5.0;   // InputParams::merge_angle_tolerance used by build() (the default)
+bool g_c1_merge = false;      // InputParams::c1_merge used by build(): the merged ribbons are compared with
+                              // the given ones piece by piece, so NOT the default; see testC1Merge()
 double g_kink_degrees = 40.0; // the turn at the kinks of arcLoop()
 
 struct Built {
@@ -216,6 +218,7 @@ void build(Built& b, const std::vector<std::vector<SurfGBS::Ribbon>>& holes,
     params.deform_value = g_deform_value;
     params.merge_smooth_corners = g_merge_smooth_corners;
     params.merge_angle_tolerance = g_merge_angle;
+    params.c1_merge = g_c1_merge;
     params.merge_inner_c1 = merge_inner_c1;
     b.ok = b.gbs.load_ribbons(ribbons, params, {}, nullptr, periodic_loops) &&
            b.gbs.compute_domain_boundary() && b.gbs.compute_domain_mesh() &&
@@ -754,6 +757,203 @@ void testMergeTolerance() {
     }
 }
 
+// The jump of the first derivative in u of a ribbon across u (the seam of a
+// closed ribbon at u = 0), relative to the derivative, on both rows.
+double tangentJump(const SurfGBS::Ribbon& rib, double u) {
+    const double eps = 1e-9;
+    double worst = 0.0;
+    for (const double v : {0.0, 1.0}) {
+        Geometry::VectorMatrix before, after;
+        rib.eval(u < eps ? 1.0 - eps : u - eps, v, 1, before);
+        rib.eval(u + eps, v, 1, after);
+        worst = std::max(worst, (before[1][0] - after[1][0]).norm() / std::max(before[1][0].norm(), 1e-300));
+    }
+    return worst;
+}
+
+// Two cubic Bezier ribbons that close on each other smoothly (an oval),
+// both rows with equal handles at the joints: C1 as they are.
+// (`lower`: the handles of the second ribbon, if not those of the first --
+// the two then join G1 only, and are not alike.)
+std::vector<SurfGBS::Ribbon> ovalLoop(bool swapped, size_t degree = 3, double lower = 1.2) {
+    const double cx = 5.0, cy = 4.8, r = 1.5, k = 1.2;
+    const double unit[2][4][2] = {{{-1, 0}, {-1, k}, {1, k}, {1, 0}}, {{1, 0}, {1, -lower}, {-1, -lower}, {-1, 0}}};
+    std::vector<SurfGBS::Ribbon> arcs;
+    for (size_t q = 0; q < 2; ++q) {
+        const size_t which = swapped ? 1 - q : q;
+        Geometry::PointVector cpts;
+        for (size_t i = 0; i < 4; ++i) {
+            const double x = unit[which][i][0], y = unit[which][i][1];
+            cpts.push_back({cx + r * x, cy + r * y, 0.0});
+            cpts.push_back({cx + 1.25 * r * x, cy + 1.25 * r * y, 0.1});
+        }
+        arcs.emplace_back(3, 1, Geometry::DoubleVector{0, 0, 0, 0, 1, 1, 1, 1},
+                          Geometry::DoubleVector{0, 0, 1, 1}, cpts);
+        // (The same ribbon with a higher degree is C1 at its ends as well.)
+        for (size_t d = 3; d < degree; ++d) { arcs.back() = SurfGBS::elevate_ribbon_degree(arcs.back()); }
+    }
+    return arcs;
+}
+
+// c1_merge (the default): the joint column is dropped and the joint is a
+// knot of multiplicity degree - 1, so that the merged ribbon is C1 in u --
+// also at the seam of a hole that becomes one closed ribbon.
+void testC1Merge() {
+    check(SurfGBS::InputParams().c1_merge, "C1 merge: the default");
+    g_c1_merge = true;
+    for (const bool clockwise : {false, true}) {
+        const std::string way = clockwise ? "clockwise" : "counter-clockwise";
+        // Four arcs of a circle: the boundary row is C1 as given, the
+        // second row is not (its inner columns are raised).
+        {
+            const std::string label = "C1-merged hole, " + way;
+            const auto arcs = arcLoop(clockwise, {});
+            Built b;
+            build(b, {arcs}, {false}, false);
+            check(b.ok, label + ": build");
+            if (b.ok) {
+                const SurfGBS& g = b.gbs;
+                check(g.num_sides[1] == 1 && g.periodic[1] && g.periodic_ribbon[1], label + ": one closed side");
+                check(g.num_segments[1] == std::vector<size_t>{4}, label + ": four segments");
+                check(SurfGBS::periodicRibbonColumns(g.ribbons[1][0]) == 8, label + ": eight distinct columns");
+                double boundary = 0.0, jump = 0.0;
+                for (size_t q = 0; q < 4; ++q) {
+                    jump = std::max(jump, tangentJump(g.ribbons[1][0], double(q) / 4.0));
+                    for (int i = 0; i <= 20; ++i) {
+                        const double at = std::min((double(q) + i / 20.0) / 4.0, 1.0 - 1e-12);
+                        boundary = std::max(boundary, (g.ribbons[1][0].eval(at, 0.0) - arcs[q].eval(i / 20.0, 0.0)).norm());
+                    }
+                }
+                checkBelow(boundary, 1e-9, label + ": the boundary is the four arcs");
+                // The samples of the loop go once around it, evenly by arc
+                // length within every arc (the knots of this closed ribbon
+                // are not symmetric: its reversed copy is another curve).
+                const auto& samples = g.boundary_points[1][0];
+                double length = 0.0, shortest = 1e300, longest = 0.0;
+                for (size_t i = 0; i + 1 < samples.size(); ++i) {
+                    const double step = (samples[i + 1] - samples[i]).norm();
+                    length += step;
+                    shortest = std::min(shortest, step);
+                    longest = std::max(longest, step);
+                }
+                checkBelow(std::abs(length - 2.0 * kPi * 1.5), 0.01 * 2.0 * kPi * 1.5, label + ": the samples go once around the circle");
+                checkBelow(longest, 1.05 * shortest, label + ": evenly");
+                checkBelow(jump, 1e-6, label + ": C1 at the joints and the seam, both rows");
+                checkPeriodicS(g, 1, label);
+                checkBelow(loopError(b, 1), 1e-9, label + ": the surface interpolates the hole");
+            }
+        }
+        // Corners at three joints: the two arcs that join smoothly are one
+        // side of six columns, C1 at the joint.
+        {
+            const std::string label = "C1 merge, hole with three corners, " + way;
+            Built b;
+            build(b, {arcLoop(clockwise, {0, 2, 3})}, {false}, false);
+            check(b.ok, label + ": build");
+            if (b.ok) {
+                const SurfGBS& g = b.gbs;
+                check(g.num_sides[1] == 3 && !g.periodic_ribbon[1], label + ": three sides");
+                check(g.ribbons[1][0].numControlPoints()[0] == 6 && g.ribbons[1][1].numControlPoints()[0] == 4, label + ": six columns and four");
+                check(g.ribbons[1][0].basisU().knots() == Geometry::DoubleVector{0, 0, 0, 0, 0.5, 0.5, 1, 1, 1, 1}, label + ": a double knot at the joint");
+                checkBelow(tangentJump(g.ribbons[1][0], 0.5), 1e-6, label + ": C1 at the joint");
+                checkBelow(loopError(b, 1), 1e-9, label + ": the surface interpolates the hole");
+            }
+        }
+        // Kinks of two degrees are smoothed away.
+        {
+            const std::string label = "C1 merge, hole with 2-degree kinks, " + way;
+            g_kink_degrees = 2.0;
+            const auto arcs = arcLoop(clockwise, {1, 3});
+            g_kink_degrees = 40.0;
+            Built b;
+            build(b, {arcs}, {false}, false);
+            check(b.ok && b.gbs.num_sides[1] == 1 && b.gbs.periodic_ribbon[1], label + ": one closed side");
+            if (b.ok && b.gbs.num_sides[1] == 1) {
+                double jump = 0.0, off = 0.0;
+                for (size_t q = 0; q < 4; ++q) {
+                    jump = std::max(jump, tangentJump(b.gbs.ribbons[1][0], double(q) / 4.0));
+                    for (int i = 0; i <= 20; ++i) {
+                        const double at = std::min((double(q) + i / 20.0) / 4.0, 1.0 - 1e-12);
+                        off = std::max(off, (b.gbs.ribbons[1][0].eval(at, 0.0) - arcs[q].eval(i / 20.0, 0.0)).norm());
+                    }
+                }
+                checkBelow(jump, 1e-6, label + ": C1 at the joints and the seam");
+                // (The joint moves by half the difference of the two handles: 1.5 * 0.55 * 2 sin(1 degree) / 2.)
+                checkBelow(off, 0.02, label + ": the boundary stays near the arcs");
+                check(off > 1e-4, label + ": but is not the arcs");
+            }
+        }
+    }
+    // Two ribbons that close on each other: every span is next to the seam,
+    // and the closed ribbon is the two as given (they are C1), whichever
+    // of them is first.
+    for (const size_t degree : {3, 4, 5, 6}) {
+    const std::string oval = "C1-merged oval of degree " + std::to_string(degree);
+    Built first, second;
+    build(first, {ovalLoop(false, degree)}, {false}, false);
+    build(second, {ovalLoop(true, degree)}, {false}, false);
+    check(first.ok && second.ok, oval + ": build");
+    if (first.ok && second.ok) {
+        const auto& a = first.gbs.ribbons[1][0];
+        const auto& c = second.gbs.ribbons[1][0];
+        check(first.gbs.periodic_ribbon[1] && second.gbs.periodic_ribbon[1] && SurfGBS::periodicRibbonColumns(a) == 2 * (degree - 1), oval + ": one closed side of 2 (degree - 1) columns");
+        const auto given = ovalLoop(false, degree);
+        double off = 0.0, turned = 0.0, jump = 0.0;
+        for (size_t q = 0; q < 2; ++q) {
+            jump = std::max(jump, tangentJump(a, double(q) / 2.0));
+            for (int i = 0; i <= 20; ++i) {
+                const double at = std::min((double(q) + i / 20.0) / 2.0, 1.0 - 1e-12);
+                const double other = std::min((double(1 - q) + i / 20.0) / 2.0, 1.0 - 1e-12);
+                for (const double v : {0.0, 0.5, 1.0}) {
+                    off = std::max(off, (a.eval(at, v) - given[q].eval(i / 20.0, v)).norm());
+                    turned = std::max(turned, (a.eval(at, v) - c.eval(other, v)).norm());
+                }
+            }
+        }
+        checkBelow(off, 1e-9, oval + ": the closed ribbon is the two ribbons");
+        checkBelow(turned, 1e-9, oval + ": the same from the other ribbon on");
+        checkBelow(jump, 1e-6, oval + ": C1 at the joint and the seam");
+        checkBelow(loopError(first, 1), 1e-9, oval + ": the surface interpolates the hole");
+    }
+    }
+    // The samples of a closed side go once around it, in order and evenly
+    // by arc length within every segment -- also when the loop is not
+    // symmetric (the knots of a C1-merged loop are not: its reversed copy
+    // is not the same curve).
+    for (const size_t degree : {3, 4}) {
+        const std::string label = "C1-merged lopsided oval of degree " + std::to_string(degree);
+        Built b;
+        build(b, {ovalLoop(false, degree, 0.5)}, {false}, false);
+        check(b.ok && b.gbs.periodic_ribbon[1], label + ": one closed side");
+        if (!b.ok || !b.gbs.periodic_ribbon[1]) { continue; }
+        const auto& rib = b.gbs.ribbons[1][0];
+        const auto& samples = b.gbs.boundary_points[1][0];
+        const auto& params = b.gbs.domain_boundary_params[1][0];
+        bool ordered = samples.size() == params.size() && samples.size() > 8;
+        double uneven = 0.0, off = 0.0;
+        for (size_t segment = 0; ordered && segment < 2; ++segment) {
+            double shortest = 1e300, longest = 0.0;
+            for (size_t i = 0; i + 1 < samples.size(); ++i) {
+                ordered = ordered && params[i + 1] > params[i];
+                const double mid = 0.5 * (params[i] + params[i + 1]);
+                if ((mid < 0.5) != (segment == 0)) { continue; }
+                const double step = (samples[i + 1] - samples[i]).norm();
+                shortest = std::min(shortest, step);
+                longest = std::max(longest, step);
+            }
+            uneven = std::max(uneven, longest / shortest);
+        }
+        for (size_t i = 0; ordered && i < samples.size(); ++i) {
+            const auto p = rib.eval(std::min(params[i], 1.0 - 1e-12), 0.0);
+            off = std::max(off, (Eigen::Vector3d(p[0], p[1], p[2]) - samples[i]).norm());
+        }
+        check(ordered, label + ": the samples are in order");
+        checkBelow(off, 1e-9, label + ": and on the ribbon");
+        checkBelow(uneven, 1.1, label + ": evenly spaced within a segment");
+    }
+    g_c1_merge = false;
+}
+
 void testOneCorner() {
     for (const bool clockwise : {false, true}) {
         for (const size_t kink : {size_t(0), size_t(2)}) {
@@ -832,6 +1032,7 @@ int main() {
     testMergedHole();
     testOneCorner();
     testMergeTolerance();
+    testC1Merge();
 
     if (failures == 0) {
         std::cout << "periodic_test: all checks passed" << std::endl;

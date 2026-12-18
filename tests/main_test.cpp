@@ -37,7 +37,7 @@ void printUsage(const char* prog) {
         << "  --restrict | --norestrict\n"
         << "                          restrict parameters to the adjacent segment\n"
         << "                          of a merged side [restrict]\n"
-        << "  --c1merge | --c0merge   C1 or C0 merge of ribbons [c0merge]\n"
+        << "  --c1merge | --c0merge   C1 or C0 merge of ribbons [c1merge]\n"
         << "  --usehwidths | --nohwidths\n"
         << "                          use h-widths [usehwidths]\n"
         << "  --arclength | --noarclength\n"
