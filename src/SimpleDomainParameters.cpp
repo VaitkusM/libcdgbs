@@ -634,6 +634,82 @@ double softClamp(double t, double e) {
   return std::clamp(0.5 * (std::hypot(t, e) - std::hypot(t - 1, e) + 1), 0.0, 1.0);
 }
 
+// ParameterOptions::cut_fade: weightShare for a perimeter in which some
+// pieces count only in part. `d` and `n` as for weightShare; `partial`: the
+// indices (below n, in increasing order, at most two) of the pieces that are
+// there with the weight mu in (0, 1) each. The sum of the weights is the
+// mean, over the perimeters with and without each of these pieces, of the
+// sums of their weights; the weights listed in `which` must be those of
+// pieces before the first partial one, and not of the piece after a partial
+// one (they are then the same in all of these perimeters, at the same
+// indices, so that the share is their sum over that mean).
+// @p shares: every weight over that mean, a partial piece's own weight
+// counted where it is there.
+double fadedShare(const std::vector<double>& d, std::size_t n, std::initializer_list<std::size_t> which,
+                  const std::vector<std::pair<std::size_t, double> >& partial, std::vector<double>* shares) {
+  const std::size_t m = d.size(), configurations = std::size_t(1) << partial.size();
+  // Per perimeter: its probability, the share in it, and its shares at the indices of the whole list.
+  std::vector<double> probability, share;
+  std::vector<std::vector<double> > all;
+  for (std::size_t c = 0; c < configurations; ++c) {
+    double p = 1;
+    std::vector<bool> there(m, true);
+    for (std::size_t k = 0; k < partial.size(); ++k) {
+      const bool in = (c >> k) & 1;
+      p *= in ? partial[k].second : 1 - partial[k].second;
+      there[partial[k].first] = in;
+    }
+    if (!(p > 0)) { continue; }
+    std::vector<double> kept;
+    std::vector<std::size_t> index(m, m);
+    std::size_t sides = 0;
+    for (std::size_t j = 0; j < m; ++j) {
+      if (!there[j]) { continue; }
+      index[j] = kept.size();
+      kept.push_back(d[j]);
+      if (j < n) { ++sides; }
+    }
+    std::vector<double> local;
+    // (`which` comes before the partial pieces: the same indices in every
+    // perimeter. The share as weightShare forms it: exactly 1 where it is 1.)
+    const double part = weightShare(kept, sides, which, &local);
+    std::vector<double> spread(m, 0.0);
+    for (std::size_t j = 0; j < m; ++j) {
+      if (index[j] < m) { spread[j] = local[index[j]]; }
+    }
+    probability.push_back(p);
+    share.push_back(part);
+    all.push_back(std::move(spread));
+  }
+  // The sums are as 1 / share to one another. A share of zero (the point
+  // is on another piece, where a weight is infinite) is all there is.
+  const bool zero = std::any_of(share.begin(), share.end(), [](double x) { return !(x > 0); });
+  // (The probabilities are summed as the terms are, so that a share of 1
+  // in every perimeter -- the point is on the side -- gives exactly 1.)
+  double total = 0, whole = 0;
+  std::vector<double> mixed(m, 0.0);
+  for (std::size_t c = 0; c < share.size(); ++c) {
+    if (zero && share[c] > 0) { continue; }
+    const double r = zero ? probability[c] : probability[c] / share[c];
+    total += r;
+    whole += probability[c];
+    for (std::size_t j = 0; j < m; ++j) { mixed[j] += r * all[c][j]; }
+  }
+  if (shares) {
+    shares->assign(m, 0.0);
+    for (std::size_t j = 0; j < m; ++j) { (*shares)[j] = total > 0 ? mixed[j] / total : 0.0; }
+  }
+  return zero || !(total > 0) ? 0.0 : std::min(1.0, whole / total);
+}
+
+// How far a neighbour cut at `width` counts as cut: see ParameterOptions::cut_fade.
+double cutShare(double width, double fade) {
+  if (!(width < 1)) { return 0.0; }
+  if (!(fade > 0)) { return 1.0; }
+  const double t = std::clamp((1 - width) / fade, 0.0, 1.0);
+  return t * t * (3 - 2 * t);
+}
+
 struct Piece {
   EdgeCurve curve;
   std::size_t side; // of the perimeter
@@ -683,6 +759,7 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   if (details) { *details = ParameterDetails(); }
   if (n < 3 || hole_sides.size() != num_holes || (!h_width.empty() && h_width.size() != n)) { return false; }
   if (!point.allFinite() || !(options.pullback >= 0)) { return false; }
+  if (!(options.cut_fade >= 0 && options.cut_fade <= 1)) { return false; }
   // (With a parameter along the side itself: the foot point's or the confocal one.)
   const bool with_foot = options.side_parameter != SideParameter::Blended;
   if (with_foot && !(options.foot_softness >= 0 && std::isfinite(options.foot_softness))) { return false; }
@@ -767,7 +844,10 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
     for (const Piece& piece : b) {
       d1.push_back(onPiece(piece.side, piece.from, piece.to) ? 0.0 : sideDistance(p, piece.curve, options.distance));
     }
-    if (options.pullback > 0) {
+    // How far the two neighbours count as cut (1: as they are cut).
+    const double mu_l = cutShare(hl, options.cut_fade), mu_r = cutShare(hr, options.cut_fade);
+    const double pullback = options.cut_fade > 0 ? options.pullback * std::max(mu_l, mu_r) : options.pullback;
+    if (pullback > 0) {
       // The fork scales d1[3 .. size - 3] of the distances that include the
       // holes', which is this set only when both neighbours are cut and
       // there are no holes; here it is always the sides that are not the
@@ -775,12 +855,21 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
       const double L = (edgeLength(b.back().curve) + edgeLength(b[1].curve)) / 2;
       const std::size_t next = (i + 1) % n, previous = (i + n - 1) % n;
       for (std::size_t k = 1; k < b.size(); ++k) {
-        if (b[k].side != next && b[k].side != previous) { d1[k] /= 1 + options.pullback * d1[0] / L; }
+        if (b[k].side != next && b[k].side != previous) { d1[k] /= 1 + pullback * d1[0] / L; }
       }
     }
     const std::size_t pieces = d1.size();
     d1.insert(d1.end(), hole_distance.begin(), hole_distance.end());
-    h[0].push_back(1 - weightShare(d1, pieces, {0, 1}, details ? &shares : nullptr));
+    // The pieces cut off: the third one (of the next side) and the last
+    // but one (of the previous side).
+    std::vector<std::pair<std::size_t, double> > partial;
+    if (hr < 1 && mu_r < 1) { partial.emplace_back(2, mu_r); }
+    if (hl < 1 && mu_l < 1) { partial.emplace_back(pieces - 2, mu_l); }
+    if (partial.empty()) {
+      h[0].push_back(1 - weightShare(d1, pieces, {0, 1}, details ? &shares : nullptr));
+    } else {
+      h[0].push_back(1 - fadedShare(d1, pieces, {0, 1}, partial, details ? &shares : nullptr));
+    }
     if (details) {
       std::vector<Entry> view;
       for (std::size_t k = 0; k < pieces; ++k) { view.push_back({0, b[k].side, b[k].from, b[k].to, d1[k], shares[k]}); }

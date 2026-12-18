@@ -165,6 +165,11 @@ namespace libcdgbs {
         /// (with implicit_side_parameter Foot or Confocal).
         bool implicit_arc_length = false;
         double implicit_blend_power = 1.0;
+        /// See SimpleDomain::ParameterOptions::cut_fade: the h-widths of
+        /// the implicit parameters taken up gradually between 1 and
+        /// 1 - implicit_cut_fade, so that h does not jump when a width
+        /// drops below 1. 0: off.
+        double implicit_cut_fade = 0.0;
         // ---- The domain (compute_domain_boundary, compute_domain_mesh) ----
         // Its other parameters are above: target_length (the edge length
         // of the boundary samples and of the mesh), arclength_sampling
@@ -338,6 +343,7 @@ namespace libcdgbs {
     double implicit_foot_softness = 0.5;
     bool implicit_arc_length = false;
     double implicit_blend_power = 1.0;
+    double implicit_cut_fade = 0.0;
     /// See InputParams, of the same names.
     SimpleDomain::Options::Fit simple_domain_fit = SimpleDomain::Options::Fit::Parameter;
     size_t simple_domain_fit_iterations = 200;

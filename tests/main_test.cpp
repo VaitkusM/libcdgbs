@@ -78,6 +78,9 @@ void printUsage(const char* prog) {
         << "  --pullback <x>          with --implicit and h-widths: bring the far\n"
         << "                          sides nearer with the distance from a side\n"
         << "                          (not the drawback of the blends) [2]\n"
+        << "  --cut-fade <x>          with --implicit: the h-widths taken up gradually\n"
+        << "                          between 1 and 1 - x, so that h does not jump\n"
+        << "                          when a width drops below 1 (0: off) [0]\n"
         << "  --foot-s | --blended-s  with --implicit: s of a side mixed with the\n"
         << "                          parameter of the side's point nearest to\n"
         << "                          the point, or the blended s alone [blended-s]\n"
@@ -274,6 +277,7 @@ int main(int argc, char* argv[]) {
         {"--pullback", &params.implicit_pullback},
         {"--foot-softness", &params.implicit_foot_softness},
         {"--blend-power", &params.implicit_blend_power},
+        {"--cut-fade", &params.implicit_cut_fade},
         {"--merge-angle", &params.merge_angle_tolerance},
         {"--min-bulge", &params.simple_domain_min_bulge},
         {"--mesh-angle", &params.mesh_min_angle},
@@ -560,6 +564,7 @@ int main(int argc, char* argv[]) {
               << "  side parameter " << (params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::Foot ? "foot"
                                          : params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::Confocal ? "confocal" : "blended")
               << (params.implicit_arc_length ? ", by arc length" : "") << ", blend power " << params.implicit_blend_power << "\n"
+              << "  cut fade       " << params.implicit_cut_fade << "\n"
               << "  restrict       " << params.restrict_params << "\n"
               << "  c1 merge       " << params.c1_merge << "\n"
               << "  use h-widths   " << params.use_h_widths << "\n"

@@ -17,6 +17,7 @@
 #include "libcdgbs/SurfGBS.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <iostream>
@@ -1167,6 +1168,124 @@ void testConfocalParameter() {
     }
 }
 
+// ParameterOptions::cut_fade: the h-widths taken up gradually, so that h
+// does not jump when a width drops below 1.
+void testCutFade() {
+    check(SimpleDomain::ParameterOptions().cut_fade == 0.0 && SurfGBS::InputParams().implicit_cut_fade == 0.0,
+          "cut fade: off by default");
+    // A quadrilateral with a parabolic side, and a triangle (where the
+    // pieces cut off the two neighbours are next to each other).
+    const Vec3 a(0, 0, 0), b(10, 0, 0), c(8, 6, 0), d(1, 6, 0);
+    const std::vector<std::vector<Loop>> shapes = {
+        {{line(a, b, 16), line(b, c, 16), bezier(c, Vec3(4.5, 3.5, 0), d, 16), line(d, a, 16)}},
+        {{line(a, b, 16), line(b, Vec3(4, 7, 0), 16), line(Vec3(4, 7, 0), a, 16)}},
+    };
+    for (std::size_t which = 0; which < shapes.size(); ++which) {
+        SimpleDomain shape;
+        check(shape.fit(shapes[which]), "cut fade: fitted");
+        const std::size_t n = shape.sides.size();
+        const std::string name = std::string("cut fade, ") + (n == 3 ? "triangle" : "quadrilateral");
+        std::vector<Vec3> points;
+        for (int ix = 1; ix < 20; ++ix) {
+            for (int iy = 1; iy < 12; ++iy) {
+                const Vec3 p(0.5 * ix, 0.5 * iy, 0);
+                if (n == 4 && (p[0] <= p[1] / 6 + 0.05 || p[0] >= 10 - p[1] / 3 - 0.05 || p[1] >= 3.3)) { continue; }
+                if (n == 3 && (p[1] >= 1.75 * p[0] - 0.1 || p[1] >= (10 - p[0]) * 7.0 / 6.0 - 0.1)) { continue; }
+                points.push_back(p);
+            }
+        }
+        check(points.size() > 30, name + ": points inside");
+        for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
+            for (const double pullback : {0.0, 2.0}) {
+                const std::string with = name + " (distance " + std::to_string(int(distance)) + ", pullback " + std::to_string(int(pullback)) + ")";
+                SimpleDomain::ParameterOptions plain, faded;
+                plain.distance = faded.distance = distance;
+                plain.pullback = faded.pullback = pullback;
+                faded.cut_fade = 0.2;
+                // h of every side at every point, for widths (towards the previous, the next side) of side 0.
+                const auto all = [&](const SimpleDomain::ParameterOptions& options, double hl, double hr, bool* sound = nullptr) {
+                    std::vector<SimpleDomain::HWidth> widths(n, SimpleDomain::HWidth{1.0, 1.0});
+                    widths[0] = {hl, hr};
+                    std::vector<double> values;
+                    for (const Vec3& p : points) {
+                        Params s, h;
+                        SimpleDomain::ParameterDetails details;
+                        const bool ok = shape.computeParameters(p, widths, {}, options, s, h, nullptr, &details);
+                        check(ok, with + ": parameters");
+                        if (!ok) { continue; }
+                        values.insert(values.end(), h[0].begin(), h[0].end());
+                        if (sound) {
+                            for (std::size_t i = 0; i < n; ++i) {
+                                double sum = 0;
+                                for (const auto& entry : details.views[0][i]) {
+                                    sum += entry.weight;
+                                    *sound = *sound && entry.weight >= 0 && std::isfinite(entry.weight);
+                                }
+                                const auto& view = details.views[0][i];
+                                *sound = *sound && std::abs(sum - 1) < 1e-12 && h[0][i] >= 0 && h[0][i] <= 1 &&
+                                         std::abs(1 - (view[0].weight + view[1].weight) - h[0][i]) < 1e-12;
+                            }
+                        }
+                    }
+                    return values;
+                };
+                const auto apart = [](const std::vector<double>& x, const std::vector<double>& y) {
+                    double worst = 0;
+                    for (std::size_t k = 0; k < x.size() && k < y.size(); ++k) { worst = std::max(worst, std::abs(x[k] - y[k])); }
+                    return x.size() == y.size() ? worst : 1e300;
+                };
+                const auto whole = all(plain, 1.0, 1.0);
+                check(apart(all(faded, 1.0, 1.0), whole) == 0.0, with + ": nothing to fade at full widths");
+                for (int cut = 0; cut < 3; ++cut) {
+                    const auto widths = [&](double w) { return std::array<double, 2>{cut == 1 ? 1.0 : w, cut == 0 ? 1.0 : w}; };
+                    const std::string what = with + (cut == 0 ? ", towards the previous side" : cut == 1 ? ", towards the next side" : ", both");
+                    const double just = 1 - 1e-9;
+                    // Without it h jumps as a width drops below 1; with it h is continuous there.
+                    check(apart(all(plain, widths(just)[0], widths(just)[1]), whole) > 1e-3, what + ": without the fade h jumps");
+                    checkNear(apart(all(faded, widths(just)[0], widths(just)[1]), whole), 0, 1e-6, what + ": with it h is continuous at width 1");
+                    // The change is spread over the widths down to 1 - cut_fade ...
+                    const double step = apart(all(faded, widths(0.99)[0], widths(0.99)[1]), whole);
+                    check(step > 0 && step < 0.05, what + ": a small step for a small change of the width (" + std::to_string(step) + ")");
+                    // ... from where on the parameters are as without it.
+                    for (const double w : {0.8, 0.7, 0.3}) {
+                        check(apart(all(faded, widths(w)[0], widths(w)[1]), all(plain, widths(w)[0], widths(w)[1])) == 0.0,
+                              what + ": as without the fade from 1 - cut_fade on");
+                    }
+                    // In between: sound parameters, and between the two.
+                    bool sound = true;
+                    const auto between = all(faded, widths(0.9)[0], widths(0.9)[1], &sound);
+                    check(sound, what + ": the weights of a view sum to 1, and h follows from them");
+                    check(apart(between, whole) > 1e-4 && apart(between, all(plain, widths(0.9)[0], widths(0.9)[1])) > 1e-4,
+                          what + ": half way, neither the whole neighbour nor the cut one");
+                }
+                // On the boundary: h of a side is 0 on it, whatever the fade.
+                {
+                    std::vector<SimpleDomain::HWidth> widths(n, SimpleDomain::HWidth{0.95, 0.95});
+                    bool zero = true, ok = true;
+                    for (std::size_t side = 0; side < n; ++side) {
+                        for (int k = 0; k <= 16; ++k) {
+                            const SimpleDomain::On on{0, side, k / 16.0};
+                            Params s, h;
+                            ok = ok && shape.computeParameters(shape.sides[side].eval(k / 16.0), widths, {}, faded, s, h, &on);
+                            if (!ok) { break; }
+                            zero = zero && h[0][side] == 0.0;
+                            for (std::size_t i = 0; i < n; ++i) { zero = zero && h[0][i] >= 0 && h[0][i] <= 1; }
+                        }
+                    }
+                    check(ok && zero, with + ": on the boundary h is 0 for the side, with the fade too");
+                }
+                // A fade that is none is refused.
+                for (const double fade : {-0.1, 1.5, std::numeric_limits<double>::quiet_NaN()}) {
+                    SimpleDomain::ParameterOptions bad = plain;
+                    bad.cut_fade = fade;
+                    Params s, h;
+                    check(!shape.computeParameters(points.front(), {}, {}, bad, s, h), with + ": a cut fade outside [0, 1] is refused");
+                }
+            }
+        }
+    }
+}
+
 double offPolyline(const Vec3& p, const std::vector<Vec3>& points) {
     double best = std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i + 1 < points.size(); ++i) {
@@ -1387,6 +1506,7 @@ int main() {
     testFootParameter();
     testFitAndArcLength();
     testConfocalParameter();
+    testCutFade();
     testImplicitExamples();
     if (failures > 0) {
         std::cerr << failures << " check(s) failed" << std::endl;

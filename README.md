@@ -579,6 +579,18 @@ pieces of the) neighbours, which makes `h` reach 1 sooner. It is unrelated
 to the *drawback* of the blend functions (`--drawback`), which scales `h`
 inside the blends.
 
+At a width of exactly 1 the neighbour is whole; just below, it is cut, the
+piece cut off counts as a side of its own however short it is, and the
+pullback sets in at its full value: `h` jumps as a width drops below 1.
+`--cut-fade <x>` (`InputParams::implicit_cut_fade`, default 0: off) takes
+both up gradually over the widths from 1 down to `1 - x`. With
+`mu = smoothstep((1 - width) / x)`, the sum of the weights is the mean of
+the sum with the piece cut off (weight `mu`) and the sum without it
+(`1 - mu`), and the pullback is multiplied by the larger `mu` of the two
+widths of the side. These are the same kind of terms as without, so `h`
+is as smooth in the point as before, and continuous in the widths; from a
+width of `1 - x` down the parameters are as with `--cut-fade 0`.
+
 What to expect:
 
 - A boundary vertex has `h = 0` for its own side exactly, and the limits of

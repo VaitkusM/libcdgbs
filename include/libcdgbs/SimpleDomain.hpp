@@ -249,6 +249,22 @@ struct SimpleDomain {
     /// confused with the drawback of the blend functions,
     /// SurfGBS::drawback, which scales h itself in the blends.)
     double pullback = 2.0;
+    /// The h-widths taken up gradually. At a width of 1 a neighbour is
+    /// whole; just below, it is cut in two, the piece cut off counts as a
+    /// side of its own however short it is, and the pullback sets in at its
+    /// full value: h jumps. With cut_fade > 0 both come in over the widths
+    /// from 1 down to 1 - cut_fade instead. With
+    ///     mu = smoothstep((1 - width) / cut_fade), 0 at width 1, 1 from 1 - cut_fade on,
+    /// the sum of the weights is the mean of the sum with the piece cut
+    /// off (weight mu) and the sum without it (1 - mu) -- where the
+    /// corners the piece has with its two neighbours contribute
+    /// 1 / (d_a d_f) + 1 / (d_f d_b), their neighbours' own corner
+    /// 1 / (d_a d_b) --, and the pullback is multiplied by the larger mu of
+    /// the two widths of the side. The same kind of terms as without, so
+    /// as smooth in the point; continuous in the widths. Widths of
+    /// 1 - cut_fade and below are as with cut_fade = 0 (the default: off).
+    /// From 0 to 1.
+    double cut_fade = 0.0;
   };
 
   /// A point that is known to lie on the boundary: its distance from that
@@ -314,7 +330,7 @@ struct SimpleDomain {
   /// each in (0, 1]; empty: all 1. @p on: see On. Needs a perimeter of at
   /// least three sides. False if the arguments do not fit the domain (the
   /// pullback or the foot softness negative, a blend power that is not
-  /// above 0 among them) or a
+  /// above 0, a cut fade outside [0, 1] among them) or a
   /// parameter is not finite (s and h are then not to be used). @p details,
   /// if given, receives what the parameters were formed from (complete
   /// only if the function returns true).
