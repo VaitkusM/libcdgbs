@@ -562,6 +562,62 @@ double footParameter(const Vec3& p, const EdgeCurve& curve, SimpleDomain::Distan
   return nearestParabolaParameter(p, parabola);
 }
 
+// SideParameter::Confocal: the parameter of the point where the parabola is
+// met by the confocal parabola through p that opens the other way (see
+// SimpleDomain.hpp). In parabolic coordinates about the focus and the axis,
+// r - Y is the same all along the side and X / sqrt(r - Y) all along such a
+// confocal parabola; and X is linear in the parameter of the side. Nothing
+// for a parabola without curvature.
+std::optional<double> confocalParabolaParameter(const Vec3& p, const Parabola& edge) {
+  const Vec2 p0 = edge[0].head<2>(), p1 = edge[1].head<2>(), p2 = edge[2].head<2>(), q = p.head<2>();
+  const Vec2 d0 = p0 - p1, d2 = p2 - p1, w = p0 - 2.0 * p1 + p2;
+  const double ww = w.squaredNorm();
+  if (!(ww > 0)) { return std::nullopt; }
+  // The focus: the tangents at the ends meet in P1, and the circle through
+  // P1 and the two points of tangency passes through it.
+  const Vec2 focus = p1 + (d2.squaredNorm() * d0 + d0.squaredNorm() * d2) / ww;
+  const Vec2 axis = w / std::sqrt(ww);        // towards the hollow of the arc
+  Vec2 across(-axis[1], axis[0]);
+  const Vec2 c = 2.0 * (p1 - p0);              // the derivative at the first end
+  double speed = c.dot(across);                // dX / dt, the same all along
+  if (speed < 0) {
+    across = -across;
+    speed = -speed;
+  }
+  if (!(speed > 0)) { return std::nullopt; }
+  const auto frame = [&](const Vec2& x) {
+    const Vec2 v = x - focus;
+    return std::array<double, 3>{v.dot(across), v.dot(axis), v.norm()};
+  };
+  const auto f0 = frame(p0), f = frame(q);
+  const double tau0 = std::sqrt(std::max(f0[2] - f0[1], 0.0)), tau = std::sqrt(std::max(f[2] - f[1], 0.0));
+  // (On the axis beyond the focus tau is 0 and so is X: the value between
+  // the two that t jumps between there.)
+  const double sigma = tau > 0 ? f[0] / tau : 0.0;
+  const double t = (tau0 * sigma - f0[0]) / speed;
+  if (!std::isfinite(t)) { return std::nullopt; }
+  return t;
+}
+
+// The parameter along a side for SideParameter::Foot or Confocal, not yet
+// brought into [0, 1].
+double alongParameter(const Vec3& p, const EdgeCurve& curve, const SimpleDomain::ParameterOptions& options) {
+  if (options.side_parameter == SimpleDomain::SideParameter::Confocal && std::holds_alternative<Parabola>(curve)) {
+    if (const auto t = confocalParabolaParameter(p, std::get<Parabola>(curve))) { return *t; }
+  }
+  return footParameter(p, curve, options.distance);
+}
+
+// The arc length of a side up to the parameter t, as a fraction of its length.
+double arcFraction(const EdgeCurve& curve, double t) {
+  if (std::holds_alternative<Segment>(curve)) { return std::clamp(t, 0.0, 1.0); }
+  const Parabola& parabola = std::get<Parabola>(curve);
+  SimpleDomain::Side side;
+  side.parabola = true;
+  side.points = {parabola[0], parabola[1], parabola[2]};
+  return side.arcFraction(t);
+}
+
 double chordLength(const EdgeCurve& curve) {
   if (std::holds_alternative<Segment>(curve)) {
     const Segment& segment = std::get<Segment>(curve);
@@ -627,8 +683,10 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   if (details) { *details = ParameterDetails(); }
   if (n < 3 || hole_sides.size() != num_holes || (!h_width.empty() && h_width.size() != n)) { return false; }
   if (!point.allFinite() || !(options.pullback >= 0)) { return false; }
-  const bool with_foot = options.side_parameter == SideParameter::Foot;
+  // (With a parameter along the side itself: the foot point's or the confocal one.)
+  const bool with_foot = options.side_parameter != SideParameter::Blended;
   if (with_foot && !(options.foot_softness >= 0 && std::isfinite(options.foot_softness))) { return false; }
+  if (with_foot && !(options.blend_power > 0 && std::isfinite(options.blend_power))) { return false; }
   for (const HWidth& width : h_width) {
     if (!(width[0] > 0) || !(width[1] > 0)) { return false; }
   }
@@ -735,7 +793,7 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   // zero -- the corner opposite a side of a three-sided perimeter -- s has
   // no limit; the middle value stands in.)
   //
-  // With the foot parameter (SideParameter::Foot): its weight is 1 on the
+  // With a parameter along the side (SideParameter::Foot, Confocal): its weight is 1 on the
   // side and 0 on the two neighbours, where s is then the blended s as it
   // is, 0 or 1 exactly. At the two corners of the side the weight has no
   // limit, but both parts have the same value there (0 or 1).
@@ -756,7 +814,15 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
       s[0].push_back(blended);
       continue;
     }
-    const double lambda = product / total;
+    double lambda = product / total;
+    if (options.blend_power != 1.0) {
+      // P^k / (P^k + d^(2 k)) = 1 / (1 + (d^2 / P)^k)
+      lambda = 1.0 / (1.0 + std::pow(d[i] * d[i] / product, options.blend_power));
+      if (!std::isfinite(lambda)) {
+        s[0].push_back(blended);
+        continue;
+      }
+    }
     // On the side itself the parameter is known.
     double t = 0.0;
     bool known = false;
@@ -766,8 +832,9 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
         known = true;
       }
     }
-    if (!known) { t = footParameter(p, boundaries[i], options.distance); }
-    const double foot = softClamp(t, options.foot_softness * d[i] / chord);
+    if (!known) { t = alongParameter(p, boundaries[i], options); }
+    double foot = softClamp(t, options.foot_softness * d[i] / chord);
+    if (options.arc_length) { foot = arcFraction(boundaries[i], foot); }
     s[0].push_back(std::clamp((1 - lambda) * blended + lambda * foot, 0.0, 1.0));
     if (details) {
       details->foot[i] = foot;

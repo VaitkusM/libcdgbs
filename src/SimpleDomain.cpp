@@ -119,6 +119,89 @@ bool wellFormed(const std::vector<Loop>& loops, std::string* why) {
   return true;
 }
 
+// The length of the quadratic Bezier arc from its start to the parameter t:
+// the integral of |C'| = 2 sqrt(a t^2 + b t + c) in closed form.
+double parabolaLength(const std::array<Vec3, 3>& p, double t) {
+  const Vec3 A = p[0] - 2 * p[1] + p[2], D = p[1] - p[0];
+  const double a = A.dot(A), b = 2 * A.dot(D), c = D.dot(D);
+  // (No curvature to speak of: a straight line at constant speed.)
+  if (!(a > 1e-24 * (c + a))) { return 2 * std::sqrt(c) * t; }
+  const double disc = 4 * a * c - b * b;  // >= 0; 0: the control points are in line
+  const auto F = [&](double x) {
+    const double w = 2 * a * x + b;
+    const double q = std::max(a * x * x + b * x + c, 0.0);
+    if (!(disc > 1e-14 * a * (c + a))) { return w * std::abs(w) / (8 * a * std::sqrt(a)); }
+    return w * std::sqrt(q) / (4 * a) + disc / (8 * a * std::sqrt(a)) * std::asinh(w / std::sqrt(disc));
+  };
+  return 2 * (F(t) - F(0));
+}
+
+// The parameter in [0, 1] of the point of the arc nearest to q: from the
+// nearest of a row of samples, by Newton's method within a step of it.
+double nearestOnArc(const std::array<Vec3, 3>& p, const Vec3& q) {
+  const Vec3 A = p[0] - 2 * p[1] + p[2], B = 2 * (p[1] - p[0]);
+  const auto at = [&](double t) { return Vec3(p[0] + B * t + A * (t * t)); };
+  const int kSteps = 600;
+  int best = 0;
+  double best_distance = std::numeric_limits<double>::infinity();
+  for (int k = 0; k <= kSteps; ++k) {
+    const double distance = (at(double(k) / kSteps) - q).squaredNorm();
+    if (distance < best_distance) {
+      best_distance = distance;
+      best = k;
+    }
+  }
+  double t = double(best) / kSteps;
+  const double lo = std::max(0.0, t - 1.0 / kSteps), hi = std::min(1.0, t + 1.0 / kSteps);
+  for (int iteration = 0; iteration < 40; ++iteration) {
+    const Vec3 r = at(t) - q, v = B + 2 * A * t;
+    const double f = r.dot(v), df = v.dot(v) + 2 * r.dot(A);
+    if (!(df > 0)) { break; }
+    const double next = std::clamp(t - f / df, lo, hi);
+    const bool settled = std::abs(next - t) <= 1e-15;
+    t = next;
+    if (settled) { break; }
+  }
+  return t;
+}
+
+// The largest distance of the samples of a side from the arc.
+double deviation(const std::array<Vec3, 3>& p, const Edge& e) {
+  double worst = 0;
+  for (const Vec3& q : e) {
+    const double t = nearestOnArc(p, q);
+    worst = std::max(worst, (p[0] * (1 - t) * (1 - t) + p[1] * 2 * (1 - t) * t + p[2] * t * t - q).norm());
+  }
+  return worst;
+}
+
+// Options::Fit::Distance: the middle control point of the parabola refitted
+// to the shape of the side. Kept only if it is finite and no farther from
+// the samples than the parabola it started from.
+void refitByDistance(SimpleDomain::Side& side, const Edge& e, std::size_t iterations) {
+  if (!side.parabola || e.size() < 3) { return; }
+  const double scale = (side.points[2] - side.points[0]).norm();
+  std::array<Vec3, 3> p = side.points;
+  for (std::size_t round = 0; round < iterations; ++round) {
+    double AtA = 0;
+    Vec3 Atb = Vec3::Zero();
+    for (const Vec3& q : e) {
+      const double t = nearestOnArc(p, q);
+      const double A = 2 * t * (1 - t);
+      AtA += A * A;
+      Atb += A * (q - (1 - t) * (1 - t) * p[0] - t * t * p[2]);
+    }
+    if (!(AtA > 0)) { return; }
+    Vec3 p1 = Atb / AtA;
+    p1[2] = 0;
+    if (!p1.allFinite()) { return; }
+    const double moved = (p1 - p[1]).norm();
+    p[1] = p1;
+    if (!(moved > 1e-12 * scale)) { break; }
+  }
+  if (deviation(p, e) <= deviation(side.points, e)) { side.points = p; }
+}
+
 // The straight line or parabola of a side of the perimeter; `inward` is +1 if
 // the domain is to the left of the side's direction, -1 if to the right.
 SimpleDomain::Side fitSide(const Edge& e, double inward, double min_bulge) {
@@ -190,6 +273,45 @@ SimpleDomain::Vec3 SimpleDomain::Side::eval(double u) const {
   return points[0] * (1 - u) * (1 - u) + points[1] * 2 * (1 - u) * u + points[2] * u * u;
 }
 
+double SimpleDomain::Side::arcFraction(double u) const {
+  u = std::clamp(u, 0.0, 1.0);
+  if (!parabola) { return u; }
+  const double whole = parabolaLength(points, 1.0);
+  if (!(whole > 0) || !std::isfinite(whole)) { return u; }
+  return std::clamp(parabolaLength(points, u) / whole, 0.0, 1.0);
+}
+
+double SimpleDomain::Side::parameterAtArc(double fraction) const {
+  fraction = std::clamp(fraction, 0.0, 1.0);
+  if (!parabola || fraction == 0.0 || fraction == 1.0) { return fraction; }
+  // The fraction increases with the parameter: bisection, then Newton's
+  // steps kept within the bracket.
+  double lo = 0.0, hi = 1.0, u = fraction;
+  const Vec3 A = points[0] - 2 * points[1] + points[2], B = 2 * (points[1] - points[0]);
+  const double whole = parabolaLength(points, 1.0);
+  if (!(whole > 0) || !std::isfinite(whole)) { return fraction; }
+  for (int iteration = 0; iteration < 200; ++iteration) {
+    const double f = arcFraction(u) - fraction;
+    if (f == 0.0) { break; }
+    (f > 0 ? hi : lo) = u;
+    if (!(hi - lo > 1e-16)) { break; }
+    const double speed = (B + 2 * A * u).norm() / whole;
+    double next = speed > 0 ? u - f / speed : 0.5 * (lo + hi);
+    if (!(next > lo && next < hi)) { next = 0.5 * (lo + hi); }
+    if (next == u) { break; }
+    u = next;
+  }
+  return u;
+}
+
+double SimpleDomain::sampleParameter(std::size_t side, std::size_t i, std::size_t n) const {
+  if (n == 0 || i == 0) { return 0.0; }
+  if (i >= n) { return 1.0; }
+  const double u = double(i) / double(n);
+  if (!arc_length_samples || side >= sides.size()) { return u; }
+  return sides[side].parameterAtArc(u);
+}
+
 SimpleDomain::Vec3 SimpleDomain::Circle::eval(double t) const {
   const double phi = start_angle + turn * (kTwoPi * t);
   return center + Vec3(std::cos(phi), std::sin(phi), 0) * radius;
@@ -228,6 +350,7 @@ bool SimpleDomain::fit(const std::vector<Loop>& loops, const Options& options, s
           return fail(why, "side " + std::to_string(side) + " of the perimeter is closed");
         }
         fitted_sides.push_back(fitSide(edge, inward, options.min_bulge));
+        if (options.fit == Options::Fit::Distance) { refitByDistance(fitted_sides.back(), edge, options.fit_iterations); }
       }
     } else {
       fitted_holes.push_back(fitCircle(loops[loop], area > 0 ? 1.0 : -1.0));
@@ -239,6 +362,7 @@ bool SimpleDomain::fit(const std::vector<Loop>& loops, const Options& options, s
   sides = std::move(fitted_sides);
   holes = std::move(fitted_holes);
   perimeter_inward = signedArea(polygonOf(loops[0])) > 0 ? 1.0 : -1.0;
+  arc_length_samples = options.arc_length_samples;
   return true;
 }
 
@@ -258,7 +382,7 @@ bool SimpleDomain::sample(std::vector<Loop>& loops) const {
     const std::size_t n = edge.size() - 1;
     // (The end points stay as they are, to the last bit.)
     for (std::size_t i = 1; i < n; ++i) {
-      double u = (double)i / n;
+      double u = arc_length_samples ? sampleParameter(side, i, n) : (double)i / n;
       edge[i] = sides[side].eval(u);
     }
   }

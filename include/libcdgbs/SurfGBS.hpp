@@ -139,6 +139,13 @@ namespace libcdgbs {
         bool simple_domain = false;
         /// See SimpleDomain::Options::min_bulge.
         double simple_domain_min_bulge = 0.1;
+        /// See SimpleDomain::Options::fit, fit_iterations and
+        /// arc_length_samples: the parabolas of the simplified domain
+        /// fitted to the shape of the sides, and the samples of the
+        /// parabolic sides at equal arc lengths.
+        SimpleDomain::Options::Fit simple_domain_fit = SimpleDomain::Options::Fit::Parameter;
+        size_t simple_domain_fit_iterations = 200;
+        bool simple_domain_arc_samples = false;
         /// The implicit (side-based) local parameters of the simplified
         /// domain in place of the harmonic ones; implies simple_domain. See
         /// SurfGBS::implicit_parameters.
@@ -154,6 +161,10 @@ namespace libcdgbs {
         SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;
         /// See SimpleDomain::ParameterOptions::foot_softness.
         double implicit_foot_softness = 0.5;
+        /// See SimpleDomain::ParameterOptions::arc_length and blend_power
+        /// (with implicit_side_parameter Foot or Confocal).
+        bool implicit_arc_length = false;
+        double implicit_blend_power = 1.0;
         // ---- The domain (compute_domain_boundary, compute_domain_mesh) ----
         // Its other parameters are above: target_length (the edge length
         // of the boundary samples and of the mesh), arclength_sampling
@@ -325,6 +336,12 @@ namespace libcdgbs {
     double implicit_pullback = 2.0;
     SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;
     double implicit_foot_softness = 0.5;
+    bool implicit_arc_length = false;
+    double implicit_blend_power = 1.0;
+    /// See InputParams, of the same names.
+    SimpleDomain::Options::Fit simple_domain_fit = SimpleDomain::Options::Fit::Parameter;
+    size_t simple_domain_fit_iterations = 200;
+    bool simple_domain_arc_samples = false;
     /// The parameters in s_coords and h_coords are the implicit ones.
     bool implicit_parameters_applied = false;
     std::string implicit_parameters_problem;

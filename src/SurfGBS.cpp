@@ -213,6 +213,11 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::implicit_pullback = params.implicit_pullback;
   SurfGBS::implicit_side_parameter = params.implicit_side_parameter;
   SurfGBS::implicit_foot_softness = params.implicit_foot_softness;
+  SurfGBS::implicit_arc_length = params.implicit_arc_length;
+  SurfGBS::implicit_blend_power = params.implicit_blend_power;
+  SurfGBS::simple_domain_fit = params.simple_domain_fit;
+  SurfGBS::simple_domain_fit_iterations = params.simple_domain_fit_iterations;
+  SurfGBS::simple_domain_arc_samples = params.simple_domain_arc_samples;
   SurfGBS::merge_inner_c1 = params.merge_inner_c1;
   SurfGBS::merge_angle_tolerance = params.merge_angle_tolerance;
   SurfGBS::mesh_min_angle = params.mesh_min_angle;
@@ -1005,6 +1010,9 @@ bool SurfGBS::simplify_domain(std::string* why)
 {
   SimpleDomain::Options options;
   options.min_bulge = simple_domain_min_bulge;
+  options.fit = simple_domain_fit;
+  options.fit_iterations = simple_domain_fit_iterations;
+  options.arc_length_samples = simple_domain_arc_samples;
   simple_domain_problem.clear();
   simple_domain_applied =
     simplifyDomain(domain_boundary_curves, simple_domain_shape, options, &simple_domain_problem);
@@ -1133,6 +1141,8 @@ bool SurfGBS::implicit_parameters_at_vertices(std::vector<std::vector<std::vecto
   options.pullback = implicit_pullback;
   options.side_parameter = implicit_side_parameter;
   options.foot_softness = implicit_foot_softness;
+  options.arc_length = implicit_arc_length;
+  options.blend_power = implicit_blend_power;
   const std::vector<std::array<double, 2> > widths =
     h_widths_in_effect() ? h_widths[0] : std::vector<std::array<double, 2> >();
   const std::vector<size_t> hole_sides(num_sides.begin() + 1, num_sides.end());
@@ -1164,7 +1174,9 @@ bool SurfGBS::implicit_parameters_at_vertices(std::vector<std::vector<std::vecto
         SimpleDomain::On on;
         on.loop = loop;
         on.side = loop == 0 ? side : 0;
-        on.u = loop == 0 ? double(i) / double(vertices.size() - 1) : 0.0;
+        // (The parameter of the side's curve at the sample: i / n, unless
+        // the samples are placed by arc length.)
+        on.u = loop == 0 ? shape.sampleParameter(side, i, vertices.size() - 1) : 0.0;
         boundary_of[idx] = int(boundary.size());
         boundary.push_back(on);
         if (loop > 0) {

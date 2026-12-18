@@ -81,6 +81,21 @@ void printUsage(const char* prog) {
         << "  --foot-s | --blended-s  with --implicit: s of a side mixed with the\n"
         << "                          parameter of the side's point nearest to\n"
         << "                          the point, or the blended s alone [blended-s]\n"
+        << "  --confocal-s            ... or with the parameter of the point where the\n"
+        << "                          side is met by the confocal parabola through\n"
+        << "                          the point (no root to choose)\n"
+        << "  --arc-s | --no-arc-s    with --foot-s or --confocal-s: that parameter\n"
+        << "                          by arc length along the side [no-arc-s]\n"
+        << "  --blend-power <k>       ... the exponent of its weight against the\n"
+        << "                          blended s [1]\n"
+        << "  --fit-by-distance | --fit-by-parameter\n"
+        << "                          simplified domain: the parabolas fitted to the\n"
+        << "                          shape of the sides, or to their samples at\n"
+        << "                          given parameters [fit-by-parameter]\n"
+        << "  --arc-samples | --no-arc-samples\n"
+        << "                          ... the samples of a parabolic side at equal\n"
+        << "                          arc lengths, or at uniform parameters\n"
+        << "                          [no-arc-samples]\n"
         << "  --foot-softness <x>     with --foot-s: how softly that parameter is\n"
         << "                          kept within the side [0.5]\n"
         << "  --mergeinnerc1 | --nomergeinnerc1\n"
@@ -237,6 +252,8 @@ int main(int argc, char* argv[]) {
         {"--init-placement", "--no-init-placement", &params.ribbon_init_placement},
         {"--fit-relative", "--fit-absolute", &params.hole_fit.relative},
         {"--fit-rotate", "--fit-no-rotate", &params.hole_fit.rotate},
+        {"--arc-s", "--no-arc-s", &params.implicit_arc_length},
+        {"--arc-samples", "--no-arc-samples", &params.simple_domain_arc_samples},
         {"--ng1", "--g1", &approximate},
     };
     struct Value {
@@ -256,6 +273,7 @@ int main(int argc, char* argv[]) {
         {"--ng1-tolerance", &params.ng1_tolerance},
         {"--pullback", &params.implicit_pullback},
         {"--foot-softness", &params.implicit_foot_softness},
+        {"--blend-power", &params.implicit_blend_power},
         {"--merge-angle", &params.merge_angle_tolerance},
         {"--min-bulge", &params.simple_domain_min_bulge},
         {"--mesh-angle", &params.mesh_min_angle},
@@ -415,9 +433,15 @@ int main(int argc, char* argv[]) {
                                                       : libcdgbs::TemplatePatchOptions::Kind::Template;
             continue;
         }
-        if (arg == "--foot-s" || arg == "--blended-s") {
+        if (arg == "--foot-s" || arg == "--blended-s" || arg == "--confocal-s") {
             params.implicit_side_parameter = arg == "--foot-s" ? libcdgbs::SimpleDomain::SideParameter::Foot
+                                             : arg == "--confocal-s" ? libcdgbs::SimpleDomain::SideParameter::Confocal
                                                                : libcdgbs::SimpleDomain::SideParameter::Blended;
+            continue;
+        }
+        if (arg == "--fit-by-distance" || arg == "--fit-by-parameter") {
+            params.simple_domain_fit = arg == "--fit-by-distance" ? libcdgbs::SimpleDomain::Options::Fit::Distance
+                                                                  : libcdgbs::SimpleDomain::Options::Fit::Parameter;
             continue;
         }
         if (arg == "--implicit") {
@@ -531,6 +555,11 @@ int main(int argc, char* argv[]) {
               << ", relative " << params.hole_fit.relative << ", rotate " << params.hole_fit.rotate
               << ", diameter stride " << params.hole_fit.diameter_stride << "\n"
               << "  min bulge      " << params.simple_domain_min_bulge << "\n"
+              << "  parabola fit   " << (params.simple_domain_fit == libcdgbs::SimpleDomain::Options::Fit::Distance ? "by distance" : "by parameter")
+              << ", samples " << (params.simple_domain_arc_samples ? "by arc length" : "at uniform parameters") << "\n"
+              << "  side parameter " << (params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::Foot ? "foot"
+                                         : params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::Confocal ? "confocal" : "blended")
+              << (params.implicit_arc_length ? ", by arc length" : "") << ", blend power " << params.implicit_blend_power << "\n"
               << "  restrict       " << params.restrict_params << "\n"
               << "  c1 merge       " << params.c1_merge << "\n"
               << "  use h-widths   " << params.use_h_widths << "\n"

@@ -824,6 +824,349 @@ void testFootParameter() {
 }
 
 // Distance of p from the polyline through the points.
+// The fit of a parabola to the shape of a side, the arc length along a
+// side, and the samples at equal arc lengths.
+void testFitAndArcLength() {
+    using Fit = SimpleDomain::Options::Fit;
+    {
+        const SimpleDomain::Options options;
+        check(options.fit == Fit::Parameter && options.fit_iterations == 200 && !options.arc_length_samples,
+              "the defaults: fitted by parameter, samples at uniform parameters");
+        const SurfGBS::InputParams params;
+        check(params.simple_domain_fit == Fit::Parameter && params.simple_domain_fit_iterations == 200 &&
+                  !params.simple_domain_arc_samples && !params.implicit_arc_length && params.implicit_blend_power == 1.0,
+              "the defaults of InputParams for the fit, the samples, the arc length and the blend power");
+    }
+    // The arc length in closed form against a sum over many chords.
+    const auto numeric = [](const SimpleDomain::Side& side, double u) {
+        const int steps = 20000;
+        double part = 0, whole = 0;
+        for (int k = 0; k < steps; ++k) {
+            const double a = double(k) / steps, b = double(k + 1) / steps;
+            const double length = (side.eval(b) - side.eval(a)).norm();
+            whole += length;
+            if (b <= u + 1e-12) { part += length; }
+        }
+        return part / whole;
+    };
+    struct Shape {
+        const char* name;
+        Vec3 p0, p1, p2;
+    };
+    const Shape shapes[] = {
+        {"a shallow arc", Vec3(0, 0, 0), Vec3(5, 2, 0), Vec3(10, 0, 0)},
+        {"a deep U", Vec3(0, 0, 0), Vec3(5, 30, 0), Vec3(10, 0, 0)},
+        {"a lopsided arc", Vec3(0, 0, 0), Vec3(1, 12, 0), Vec3(10, 3, 0)},
+        {"control points in line, the middle one off centre", Vec3(0, 0, 0), Vec3(2, 0, 0), Vec3(10, 0, 0)},
+        {"control points in line, the middle one beyond an end", Vec3(0, 0, 0), Vec3(-2, 0, 0), Vec3(10, 0, 0)},
+        {"a straight line as a parabola", Vec3(0, 0, 0), Vec3(5, 0, 0), Vec3(10, 0, 0)},
+    };
+    for (const Shape& shape : shapes) {
+        SimpleDomain::Side side;
+        side.parabola = true;
+        side.points = {shape.p0, shape.p1, shape.p2};
+        const std::string name = std::string("arc length, ") + shape.name;
+        check(side.arcFraction(0) == 0 && side.arcFraction(1) == 1 && side.arcFraction(-3) == 0 && side.arcFraction(7) == 1,
+              name + ": 0 and 1 at the ends and beyond");
+        double worst = 0, inverse = 0, previous = -1;
+        bool increasing = true;
+        for (int k = 0; k <= 200; ++k) {
+            const double u = k / 200.0, f = side.arcFraction(u);
+            worst = std::max(worst, std::abs(f - numeric(side, u)));
+            increasing = increasing && f >= previous;
+            previous = f;
+            // (Where the curve stops -- the turning point of the degenerate
+            // one -- the fraction does not tell the parameter apart.)
+            if (std::string(shape.name).find("beyond") == std::string::npos) {
+                inverse = std::max(inverse, std::abs(side.parameterAtArc(f) - u));
+            }
+        }
+        checkNear(worst, 0, 1e-7, name + ": the closed form is the length");
+        check(increasing, name + ": increases with the parameter");
+        checkNear(inverse, 0, 1e-9, name + ": parameterAtArc is its inverse");
+    }
+    {
+        SimpleDomain::Side straight;
+        straight.points = {Vec3(0, 0, 0), Vec3(5, 0, 0), Vec3(10, 0, 0)};
+        check(straight.arcFraction(0.3) == 0.3 && straight.parameterAtArc(0.3) == 0.3, "arc length of a straight side: its parameter");
+    }
+
+    // A rectangle whose bottom side is a deep parabola (a U) into it, given
+    // by samples at equal arc lengths -- as the developed boundary of a
+    // patch has them.
+    SimpleDomain::Side truth;
+    truth.parabola = true;
+    truth.points = {Vec3(0, 0, 0), Vec3(5, 30, 0), Vec3(10, 0, 0)};
+    const std::size_t n = 40;
+    Edge bottom;
+    for (std::size_t i = 0; i <= n; ++i) { bottom.push_back(truth.eval(truth.parameterAtArc(double(i) / n))); }
+    bottom.front() = truth.points[0];
+    bottom.back() = truth.points[2];
+    const Vec3 b(10, 0, 0), c(10, 40, 0), d(0, 40, 0), a(0, 0, 0);
+    const std::vector<Loop> loops = {{bottom, line(b, c, 10), line(c, d, 10), line(d, a, 10)}};
+    const auto deviation = [&](const SimpleDomain::Side& side) {
+        double worst = 0;
+        for (const Vec3& q : bottom) {
+            double best = 1e300;
+            for (int k = 0; k <= 4000; ++k) { best = std::min(best, (side.eval(k / 4000.0) - q).norm()); }
+            worst = std::max(worst, best);
+        }
+        return worst;
+    };
+    SimpleDomain by_parameter, by_distance;
+    SimpleDomain::Options options;
+    check(by_parameter.fit(loops, options), "fit by parameter: fitted");
+    options.fit = Fit::Distance;
+    check(by_distance.fit(loops, options), "fit by distance: fitted");
+    if (by_parameter.sides.size() == 4 && by_distance.sides.size() == 4) {
+        check(by_parameter.sides[0].parabola && by_distance.sides[0].parabola, "the U is a parabola either way");
+        const double off_parameter = deviation(by_parameter.sides[0]), off_distance = deviation(by_distance.sides[0]);
+        std::cout << "fit of a U: by parameter " << off_parameter << " off its samples, by distance " << off_distance << std::endl;
+        check(off_parameter > 0.5, "fit by parameter: the parabola is dragged off a U");
+        checkNear(off_distance, 0, 1e-2, "fit by distance: the parabola is the one the samples lie on");
+        checkNear((by_distance.sides[0].points[1] - truth.points[1]).norm(), 0, 1e-4, "fit by distance: its control point");
+        for (std::size_t side = 1; side < 4; ++side) {
+            check(!by_distance.sides[side].parabola && by_distance.sides[side].points == by_parameter.sides[side].points,
+                  "fit by distance: a straight side is the same");
+        }
+        // No rounds of it: the fit by parameter.
+        SimpleDomain none;
+        options.fit_iterations = 0;
+        check(none.fit(loops, options) && none.sides[0].points == by_parameter.sides[0].points, "fit by distance, no iterations: the fit by parameter");
+        options.fit_iterations = 200;
+    }
+    // Samples of a shallow parabola (at its uniform parameters): the fit by
+    // parameter, which takes them at centripetal parameters, is near it; the
+    // fit by distance finds it.
+    {
+        const std::vector<Loop> exact = square(3.0);
+        SimpleDomain first, second;
+        SimpleDomain::Options o;
+        check(first.fit(exact, o), "a shallow parabola: fitted by parameter");
+        o.fit = Fit::Distance;
+        check(second.fit(exact, o), "a shallow parabola: fitted by distance");
+        if (first.sides.size() == 4 && second.sides.size() == 4) {
+            checkNear((first.sides[0].points[1] - Vec3(5, 3, 0)).norm(), 0, 0.05, "a shallow parabola: by parameter, near it");
+            checkNear((second.sides[0].points[1] - Vec3(5, 3, 0)).norm(), 0, 1e-6, "a shallow parabola: by distance, the parabola itself");
+        }
+    }
+
+    // The samples: at uniform parameters, or at equal arc lengths.
+    for (const bool by_arc : {false, true}) {
+        const std::string name = by_arc ? "samples by arc length" : "samples at uniform parameters";
+        std::vector<Loop> simplified = loops;
+        SimpleDomain shape;
+        SimpleDomain::Options o;
+        o.fit = Fit::Distance;
+        o.arc_length_samples = by_arc;
+        std::string why;
+        check(simplifyDomain(simplified, shape, o, &why), name + ": simplified (" + why + ")");
+        if (shape.sides.size() != 4) { continue; }
+        check(shape.arc_length_samples == by_arc, name + ": the shape knows");
+        double shortest = 1e300, longest = 0, off = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double step = (simplified[0][0][i + 1] - simplified[0][0][i]).norm();
+            shortest = std::min(shortest, step);
+            longest = std::max(longest, step);
+        }
+        for (std::size_t i = 0; i <= n; ++i) {
+            const double u = shape.sampleParameter(0, i, n);
+            off = std::max(off, (shape.sides[0].eval(u) - simplified[0][0][i]).norm());
+            if (!by_arc) { off = std::max(off, std::abs(u - double(i) / n)); }
+            else { off = std::max(off, std::abs(shape.sides[0].arcFraction(u) - double(i) / n)); }
+        }
+        checkNear(off, 0, 1e-9, name + ": sampleParameter tells where the samples are");
+        std::cout << name << ": longest / shortest step along the U " << longest / shortest << std::endl;
+        // (Steps between the samples are chords: a little shorter where the U turns.)
+        if (by_arc) { check(longest < 1.05 * shortest, name + ": evenly spaced"); }
+        else { check(longest > 3 * shortest, name + ": uneven on a U"); }
+        // The straight sides are the same either way.
+        for (std::size_t i = 0; i <= 10; ++i) {
+            checkNear(shape.sampleParameter(1, i, 10), double(i) / 10, 0, name + ": a straight side at uniform parameters");
+        }
+        check(simplified[0][0].front() == loops[0][0].front() && simplified[0][0].back() == loops[0][0].back(), name + ": the ends stay");
+    }
+}
+
+// SideParameter::Confocal, the parameter along the side by arc length, and
+// the exponent of its weight.
+void testConfocalParameter() {
+    using Side = SimpleDomain::SideParameter;
+    const std::vector<SimpleDomain::HWidth> none;
+    // A quadrilateral whose side 2 is a parabola that bulges into it (as in
+    // testFootParameter), both ways around.
+    const Vec3 a(0, 0, 0), b(10, 0, 0), c(8, 6, 0), d(1, 6, 0), middle(4.5, 3.5, 0);
+    for (const bool clockwise : {false, true}) {
+        const std::string name = std::string("confocal") + (clockwise ? ", clockwise" : "");
+        std::vector<Loop> loops = {{line(a, b, 16), line(b, c, 16), bezier(c, middle, d, 16), line(d, a, 16)}};
+        if (clockwise) { loops[0] = reversed(loops[0]); }
+        SimpleDomain shape;
+        check(shape.fit(loops), name + ": fitted");
+        if (shape.sides.size() != 4) { continue; }
+        const std::size_t curved = clockwise ? 1 : 2;
+        check(shape.sides[curved].parabola, name + ": the parabola");
+        const SimpleDomain::Side& arc = shape.sides[curved];
+        // Into the domain from the arc: across its tangent, on the side the domain is on.
+        const auto inward = [&](double t) {
+            const Vec3 v = 2 * (1 - t) * (arc.points[1] - arc.points[0]) + 2 * t * (arc.points[2] - arc.points[1]);
+            return Vec3((Vec3(-v[1], v[0], 0) * shape.perimeter_inward).normalized());
+        };
+        for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
+            const std::string with = name + " (distance " + std::to_string(int(distance)) + ")";
+            SimpleDomain::ParameterOptions blended, foot, confocal;
+            blended.distance = foot.distance = confocal.distance = distance;
+            foot.side_parameter = Side::Foot;
+            confocal.side_parameter = Side::Confocal;
+            foot.foot_softness = confocal.foot_softness = 0;
+            Params s, h, sf, hf, sb, hb;
+            SimpleDomain::ParameterDetails details, details_foot;
+
+            // Next to the arc the confocal parameter is the foot parameter,
+            // and both are the parameter of the arc there: the lines of
+            // constant s leave the side at right angles.
+            double off_arc = 0, off_foot = 0;
+            for (int k = 1; k < 20; ++k) {
+                const double t = k / 20.0;
+                for (const double eps : {1e-3, 1e-2}) {
+                    const Vec3 p = arc.eval(t) + eps * inward(t);
+                    const bool ok = shape.computeParameters(p, none, {}, confocal, s, h, nullptr, &details) &&
+                                    shape.computeParameters(p, none, {}, foot, sf, hf, nullptr, &details_foot);
+                    check(ok && details.foot.size() == 4, with + ": parameters next to the arc");
+                    if (!ok || details.foot.size() != 4) { continue; }
+                    if (eps == 1e-3) { off_arc = std::max(off_arc, std::abs(details.foot[curved] - t)); }
+                    off_foot = std::max(off_foot, std::abs(details.foot[curved] - details_foot.foot[curved]));
+                }
+            }
+            checkNear(off_arc, 0, 1e-5, with + ": next to the arc, the parameter of the arc");
+            checkNear(off_foot, 0, 1e-3, with + ": next to the arc, the foot parameter");
+
+            // Inside: h does not depend on it; s is the mix the details give.
+            bool same_h = true, follows = true, in_range = true, differs = false, lines_same = true;
+            for (int ix = 1; ix < 20; ++ix) {
+                for (int iy = 1; iy < 12; ++iy) {
+                    const Vec3 p(0.5 * ix, 0.5 * iy, 0);
+                    if (p[0] <= p[1] / 6 + 0.05 || p[0] >= 10 - p[1] / 3 - 0.05 || p[1] >= 3.3) { continue; }
+                    for (const double softness : {0.0, 0.5}) {
+                        for (const double power : {1.0, 0.5, 2.0}) {
+                            for (const bool by_arc : {false, true}) {
+                                confocal.foot_softness = foot.foot_softness = softness;
+                                confocal.blend_power = foot.blend_power = power;
+                                confocal.arc_length = foot.arc_length = by_arc;
+                                const bool ok = shape.computeParameters(p, none, {}, blended, sb, hb) &&
+                                                shape.computeParameters(p, none, {}, confocal, s, h, nullptr, &details) &&
+                                                shape.computeParameters(p, none, {}, foot, sf, hf, nullptr, &details_foot);
+                                check(ok, with + ": parameters inside");
+                                if (!ok) { continue; }
+                                same_h = same_h && h == hb;
+                                for (std::size_t i = 0; i < 4; ++i) {
+                                    const double w = details.foot_weight[i], f = details.foot[i];
+                                    in_range = in_range && s[0][i] >= 0 && s[0][i] <= 1 && w > 0 && w < 1 && f >= 0 && f <= 1;
+                                    follows = follows && std::abs((1 - w) * sb[0][i] + w * f - s[0][i]) <= 1e-15;
+                                    const double before = details.distance[(i + 3) % 4], own = details.distance[i], after = details.distance[(i + 1) % 4];
+                                    const double P = before * after;
+                                    const double expected = power == 1.0 ? P / (P + own * own) : std::pow(P, power) / (std::pow(P, power) + std::pow(own, 2 * power));
+                                    follows = follows && std::abs(w - expected) <= 1e-12;
+                                    // A straight side: the projection on its line, as the foot; and its arc length is its parameter.
+                                    if (i != curved) { lines_same = lines_same && s[0][i] == sf[0][i]; }
+                                    else { differs = differs || std::abs(s[0][i] - sf[0][i]) > 1e-4; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            confocal.foot_softness = foot.foot_softness = 0.5;
+            confocal.blend_power = foot.blend_power = 1.0;
+            confocal.arc_length = foot.arc_length = false;
+            check(same_h, with + ": h does not depend on the choice of s");
+            check(in_range, with + ": s, the parameter along the side and its weight are in [0, 1]");
+            check(follows, with + ": s is the mix of the blended s and the parameter, with the weight of the formula");
+            check(lines_same, with + ": on a straight side it is the foot parameter");
+            check(differs, with + ": on the parabola, away from it, it is not the foot parameter");
+
+            // On the sides: s is the parameter of the side, or its arc
+            // length; the neighbours have 0 and 1, exactly.
+            for (const bool by_arc : {false, true}) {
+                confocal.arc_length = by_arc;
+                double off_own = 0, off_neighbours = 0;
+                for (std::size_t side = 0; side < 4; ++side) {
+                    for (int k = 1; k < 16; ++k) {
+                        const double u = k / 16.0;
+                        const SimpleDomain::On on{0, side, u};
+                        const bool ok = shape.computeParameters(shape.sides[side].eval(u), none, {}, confocal, s, h, &on);
+                        check(ok, with + ": parameters on a side");
+                        if (!ok) { continue; }
+                        const double expected = by_arc ? shape.sides[side].arcFraction(u) : u;
+                        off_own = std::max(off_own, std::abs(s[0][side] - expected));
+                        off_neighbours = std::max({off_neighbours, std::abs(s[0][(side + 1) % 4] - 0.0), std::abs(s[0][(side + 3) % 4] - 1.0)});
+                    }
+                }
+                checkNear(off_own, 0, 1e-15, with + (by_arc ? ": on a side, its arc length" : ": on a side, its parameter"));
+                checkNear(off_neighbours, 0, 0, with + ": on a side, 0 and 1 for the neighbours");
+            }
+            confocal.arc_length = false;
+            // By arc length the parameter of the parabola is another one in between.
+            {
+                const SimpleDomain::On on{0, curved, 0.25};
+                confocal.arc_length = true;
+                check(shape.computeParameters(arc.eval(0.25), none, {}, confocal, s, h, &on) && std::abs(s[0][curved] - 0.25) > 1e-3,
+                      with + ": the arc length of the parabola is not its parameter");
+                confocal.arc_length = false;
+            }
+            // A weight exponent that is none is refused.
+            for (const double power : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+                confocal.blend_power = power;
+                check(!shape.computeParameters(Vec3(5, 2, 0), none, {}, confocal, s, h), with + ": a blend power that is not above 0 is refused");
+            }
+            confocal.blend_power = 1.0;
+            // ... but does not matter for the blended s.
+            blended.blend_power = -1.0;
+            check(shape.computeParameters(Vec3(5, 2, 0), none, {}, blended, s, h), with + ": the blended s takes no blend power");
+        }
+    }
+    // The confocal parameter is constant along the parabola that shares the
+    // focus and the axis and opens the other way. In parabolic coordinates
+    // about the focus (0, 6), x = sigma tau and y = 6 - (tau^2 - sigma^2) / 2,
+    // the curves tau = const are parabolas with their hollow above, the
+    // curves sigma = const the confocal ones across them. The side is
+    // tau = sqrt(2), the parabola y = x^2 / 4 + 5; the domain is below it,
+    // tau above sqrt(2), so that the side bulges into it.
+    {
+        const double tau0 = std::sqrt(2.0);
+        const auto at = [](double sigma, double tau) { return Vec3(sigma * tau, 6 - (tau * tau - sigma * sigma) / 2, 0); };
+        // Counter-clockwise: the arc from sigma = 2 to sigma = -2, then down and around.
+        const Vec3 p0 = at(2, tau0), p2 = at(-2, tau0), apex = at(0, tau0);
+        const Vec3 p1 = 2 * apex - (p0 + p2) / 2;  // the Bezier control point of the arc through the apex at t = 1/2
+        const Vec3 bl(-12, -10, 0), br(12, -10, 0);
+        const std::vector<Loop> loops = {{bezier(p0, p1, p2, 24), line(p2, bl, 8), line(bl, br, 8), line(br, p0, 8)}};
+        SimpleDomain shape;
+        std::string why;
+        const bool fitted = shape.fit(loops, &why) && shape.sides.size() == 4 && shape.sides[0].parabola;
+        check(fitted, "confocal family: fitted (" + why + ")");
+        if (fitted) {
+            // (The very parabola: the fit is to its own samples.)
+            shape.sides[0].points = {p0, p1, p2};
+            SimpleDomain::ParameterOptions confocal;
+            confocal.side_parameter = Side::Confocal;
+            confocal.foot_softness = 0;
+            double worst = 0;
+            for (const double sigma : {-1.5, -0.5, 0.3, 1.2}) {
+                for (const double tau : {1.6, 2.0, 2.5, 3.0}) {
+                    const Vec3 p = at(sigma, tau);
+                    Params s, h;
+                    SimpleDomain::ParameterDetails details;
+                    const bool ok = shape.computeParameters(p, none, {}, confocal, s, h, nullptr, &details);
+                    check(ok && details.foot.size() == 4, "confocal family: parameters");
+                    if (!ok || details.foot.size() != 4) { continue; }
+                    // The side's point with the same sigma: x = sigma tau0, linear in t, sigma = 2 at t = 0.
+                    worst = std::max(worst, std::abs(details.foot[0] - (2 - sigma) / 4));
+                }
+            }
+            checkNear(worst, 0, 1e-12, "confocal family: the same parameter all along a confocal parabola");
+        }
+    }
+}
+
 double offPolyline(const Vec3& p, const std::vector<Vec3>& points) {
     double best = std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i + 1 < points.size(); ++i) {
@@ -849,18 +1192,30 @@ void testImplicitExamples() {
     };
     for (const Example& example : examples) {
         for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
-            // Pullback 0 and 1 with the blended s; then (pass 2) the foot
-            // parameter as s, with pullback 1.
-            for (int pass = 0; pass < 3; ++pass) {
+            // Pullback 0 and 1 with the blended s; then, with pullback 1, the
+            // foot parameter as s (pass 2), the confocal one (pass 3), and
+            // (pass 4) the confocal one by arc length with a blend power of
+            // 2, the parabolas fitted by distance and sampled by arc length.
+            for (int pass = 0; pass < 5; ++pass) {
                 const double pullback = pass == 0 ? 0.0 : 1.0;
-                const bool foot = pass == 2;
+                const bool foot = pass >= 2;  // a parameter along the side is mixed into s
+                const bool by_arc = pass == 4;
                 const std::string name = std::string(example.name) + " (distance " + std::to_string(int(distance)) +
-                                         ", pullback " + std::to_string(int(pullback)) + (foot ? ", foot s)" : ")");
+                                         ", pullback " + std::to_string(int(pullback)) +
+                                         (pass == 2 ? ", foot s)" : pass == 3 ? ", confocal s)" : pass == 4 ? ", confocal s by arc length, fitted by distance)" : ")");
                 SurfGBS::InputParams params;
                 params.implicit_parameters = true;
                 params.implicit_distance = distance;
                 params.implicit_pullback = pullback;
-                if (foot) { params.implicit_side_parameter = SimpleDomain::SideParameter::Foot; }
+                if (foot) {
+                    params.implicit_side_parameter = pass == 2 ? SimpleDomain::SideParameter::Foot : SimpleDomain::SideParameter::Confocal;
+                }
+                if (by_arc) {
+                    params.implicit_arc_length = true;
+                    params.implicit_blend_power = 2.0;
+                    params.simple_domain_fit = SimpleDomain::Options::Fit::Distance;
+                    params.simple_domain_arc_samples = true;
+                }
                 SurfGBS surf;
                 check(read(surf, example.name, params), name + ": read");
                 const bool ok = surf.compute_domain_boundary() && surf.compute_domain_mesh() &&
@@ -972,8 +1327,18 @@ void testImplicitExamples() {
                             size = std::max(size, (surf.boundary_points[loop][side][i] - surf.boundary_points[0][0][0]).norm());
                             // With the foot parameter, a sample of the perimeter has
                             // the parameter of its place on the side.
+                            // (By arc length: the fraction of the side's length up to
+                            // it; the samples of a parabola are then at equal
+                            // fractions, up to the rounding of the inversion.)
                             if (foot && loop == 0) {
-                                at_places = at_places && surf.s_coords[v][0][side] == double(i) / double(on_side.size() - 1);
+                                const double u = double(i) / double(on_side.size() - 1);
+                                if (!by_arc) {
+                                    at_places = at_places && surf.s_coords[v][0][side] == u;
+                                } else {
+                                    const auto& shape = surf.simple_domain_shape;
+                                    const double place = shape.sides[side].arcFraction(shape.sampleParameter(side, i, on_side.size() - 1));
+                                    at_places = at_places && surf.s_coords[v][0][side] == place && std::abs(place - u) <= 1e-12;
+                                }
                             }
                             // On a hole, at the very sample.
                             if (loop > 0 && i + 1 < on_side.size()) {
@@ -985,7 +1350,10 @@ void testImplicitExamples() {
                 }
                 check(zero, name + ": h is exactly 0 along the boundary");
                 check(at_samples, name + ": s of a hole is the loop's parameter at its samples");
-                check(at_places, name + ": with the foot parameter, s of a side is its curve parameter at its samples");
+                check(at_places, name + ": with a parameter along the side, s of a side is that at its samples");
+                if (by_arc) {
+                    check(surf.simple_domain_shape.arc_length_samples, name + ": the samples are by arc length");
+                }
                 check(off <= 1e-4 * size, name + ": the patch is on the boundary curves (off by " + std::to_string(off) + ")");
                 bool finite = true;
                 for (auto v : surf.meshSurface.vertices()) {
@@ -1017,6 +1385,8 @@ int main() {
     testExamples();
     testParameters();
     testFootParameter();
+    testFitAndArcLength();
+    testConfocalParameter();
     testImplicitExamples();
     if (failures > 0) {
         std::cerr << failures << " check(s) failed" << std::endl;

@@ -24,7 +24,8 @@ namespace libcdgbs {
 /// The polylines keep their number of samples, so sample i of a side still
 /// belongs to sample i of the boundary in 3D. On the perimeter the end points
 /// of the sides stay where they are and the samples between them are placed
-/// at uniform parameters of the line or parabola. The samples of a hole are
+/// at uniform parameters of the line or parabola -- or, by choice, at equal
+/// arc lengths along it (Options::arc_length_samples). The samples of a hole are
 /// spread uniformly over its circle, starting in the direction of the first
 /// sample and running the way the loop ran: nothing of a hole stays in place,
 /// and each of its sides gets the arc that its share of the samples gives.
@@ -47,6 +48,14 @@ struct SimpleDomain {
     std::array<Vec3, 3> points{Vec3::Zero(), Vec3::Zero(), Vec3::Zero()};
     /// The point at parameter @p u in [0, 1].
     Vec3 eval(double u) const;
+    /// The arc length of the side from its start to the parameter @p u
+    /// (taken within [0, 1]) as a fraction of its whole length: in closed
+    /// form, with a square root and an inverse hyperbolic sine for a
+    /// parabola; @p u itself for a straight line.
+    double arcFraction(double u) const;
+    /// The parameter at which that fraction is @p fraction (within [0, 1]):
+    /// the inverse of arcFraction, by iteration.
+    double parameterAtArc(double fraction) const;
   };
 
   /// A hole.
@@ -70,6 +79,26 @@ struct SimpleDomain {
     /// inside of the domain, as a fraction of the length of the chord. (The
     /// arc itself then departs half as far from the chord.)
     double min_bulge = 0.1;
+    /// How the middle control point of a parabola is fitted.
+    enum class Fit {
+      /// By least squares with every sample of the side at a parameter
+      /// given in advance (the centripetal one). On a side that turns far
+      /// -- a U -- the parabola's own parameter runs very unevenly along
+      /// it, and this drags the curve away from the samples.
+      Parameter,
+      /// To the shape of the side: starting from the fit above, every
+      /// sample gets the parameter of its nearest point of the arc, the
+      /// control point is fitted by least squares with those, and again,
+      /// until it stays (at most fit_iterations times). Which sides are
+      /// parabolas is decided by the fit above, as it is without this.
+      Distance
+    };
+    Fit fit = Fit::Parameter;
+    std::size_t fit_iterations = 200;
+    /// The samples of a parabolic side at equal arc lengths along it
+    /// instead of at uniform parameters: evenly spaced in the domain, as
+    /// the samples of the boundary are in 3D.
+    bool arc_length_samples = false;
   };
 
   std::vector<Side> sides;    ///< of loop 0, in order
@@ -77,6 +106,16 @@ struct SimpleDomain {
   /// +1 if the domain is to the left of the perimeter's direction (it runs
   /// counter-clockwise), -1 if to the right. Set by fit().
   double perimeter_inward = 1.0;
+  /// How sample() places the samples of the parabolic sides: see
+  /// Options::arc_length_samples. Set by fit().
+  bool arc_length_samples = false;
+
+  /// The parameter, on side @p side of the perimeter, of sample @p i of
+  /// @p n + 1 (i = 0 and i = n are the ends): i / n, or with
+  /// arc_length_samples the parameter at the arc length fraction i / n.
+  /// What sample() evaluates the side at, and what On::u of a boundary
+  /// sample is.
+  double sampleParameter(std::size_t side, std::size_t i, std::size_t n) const;
 
   /// Fits the lines, parabolas and circles to @p loops (loop 0: the
   /// perimeter, which may run either way). False, with the reason in
@@ -162,7 +201,23 @@ struct SimpleDomain {
     /// For a point far beyond the hollow side of a parabola the nearest
     /// point can jump from one part of the arc to another; s then jumps
     /// with it, by at most lambda.
-    Foot
+    Foot,
+    /// As Foot, with another parameter t along a parabolic side: that of
+    /// the point where the side is met by the parabola through the point
+    /// that has the same focus and axis and opens the other way. These
+    /// confocal parabolas cross the side at right angles, as the normals
+    /// that the foot point follows do, but t is one expression, without a
+    /// root to be chosen: in the frame of the side's parabola -- focus F,
+    /// axis direction a, u across it --, with X = (p - F) . u,
+    /// Y = (p - F) . a and r = |p - F|,
+    ///     t = (tau0 X / sqrt(r - Y) - X0) / (c . u),
+    /// where X0 and tau0 = sqrt(r - Y) belong to the first end of the side
+    /// (tau0 is the same all along it) and c = 2 (P1 - P0). On the side
+    /// and near it this is the foot parameter. It is smooth everywhere but
+    /// on the axis of the parabola beyond its focus -- the ray inside the
+    /// hollow of the arc --, across which it jumps. A straight side has
+    /// the projection on its line, as with Foot.
+    Confocal
   };
 
   struct ParameterOptions {
@@ -171,6 +226,20 @@ struct SimpleDomain {
     /// See SideParameter::Foot; 0 or more (0: t is clamped, which leaves a
     /// bend in s along the end normals of the sides).
     double foot_softness = 0.5;
+    /// Foot and Confocal: the parameter along a parabolic side by arc
+    /// length. After the soft clamp, t is replaced by the length of the
+    /// arc up to t as a fraction of the length of the side
+    /// (Side::arcFraction): s then runs evenly along the side, as the
+    /// parameter of a boundary curve usually does, where the parabola's
+    /// own parameter is slow around its apex and fast along its legs.
+    bool arc_length = false;
+    /// Foot and Confocal: the exponent k of the weight of the parameter
+    /// along the side,
+    ///     lambda = P^k / (P^k + d[i]^(2 k)),  P = d[i-1] d[i+1];
+    /// 1 is the form given above. Larger: the parameter of the side holds
+    /// farther into the domain and gives way to the blended s more
+    /// abruptly near the neighbours; smaller: the reverse. Above 0.
+    double blend_power = 1.0;
     /// Only for a side with an h-width below 1: the distances of the sides
     /// of the perimeter that are neither the side itself nor one of its two
     /// neighbours are divided by 1 + pullback * d / L, d being the distance
@@ -220,8 +289,9 @@ struct SimpleDomain {
     /// then from the holes in order. The blended s of side i of the
     /// perimeter is distance[i - 1] / (distance[i - 1] + distance[i + 1]).
     std::vector<double> distance;
-    /// Only with SideParameter::Foot, per side of the perimeter: the foot
-    /// parameter in [0, 1] (after the soft clamp) and its weight lambda;
+    /// Only with SideParameter::Foot or Confocal, per side of the perimeter:
+    /// the parameter along the side in [0, 1] (after the soft clamp, and by
+    /// arc length if that is chosen) and its weight lambda;
     ///     s = (1 - foot_weight) * (the blended s) + foot_weight * foot.
     /// Where the weight is 0 the foot is not computed and given as 0.
     std::vector<double> foot, foot_weight;
@@ -243,7 +313,8 @@ struct SimpleDomain {
   /// of the perimeter, the widths towards the previous and the next side,
   /// each in (0, 1]; empty: all 1. @p on: see On. Needs a perimeter of at
   /// least three sides. False if the arguments do not fit the domain (the
-  /// pullback or the foot softness negative among them) or a
+  /// pullback or the foot softness negative, a blend power that is not
+  /// above 0 among them) or a
   /// parameter is not finite (s and h are then not to be used). @p details,
   /// if given, receives what the parameters were formed from (complete
   /// only if the function returns true).

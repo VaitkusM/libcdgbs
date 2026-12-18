@@ -450,6 +450,21 @@ from the direction of the first one, in the direction the loop runs.
 Everything after that — the automatic h-widths, the mesh, the local
 parameters, the templates — is computed on the simplified domain.
 
+Two options are for sides that turn far, a U (both off by default):
+
+- `--fit-by-distance` (`simple_domain_fit = SimpleDomain::Options::Fit::Distance`)
+  fits the parabola to the *shape* of the side. The fit above takes every
+  sample at a parameter given in advance; the parameter of a parabola runs
+  very unevenly along a U, slow around the apex and fast along the legs,
+  so that this drags the curve away from the samples. Here every sample
+  gets the parameter of its nearest point of the arc instead, the control
+  point is fitted with those, and again until it stays
+  (`simple_domain_fit_iterations`, 200). Which sides are parabolas is
+  decided as before.
+- `--arc-samples` (`simple_domain_arc_samples`) places the samples of a
+  parabolic side at equal arc lengths along it, as the samples of the
+  boundary are in 3D, instead of at uniform parameters.
+
 Straightening can make the loops cross (a chord that cuts through a hole,
 a circle wider than the gap it sits in). A result that is not a valid
 domain is refused: the developed domain is kept,
@@ -519,6 +534,39 @@ away from it the bend that clamping leaves along the end normals of the
 side is rounded. (0 clamps everywhere.) The patch interpolates its
 boundary as before; its interior differs from that of the blended `s`
 and is, on the examples, not fairer -- the option is there for study.
+
+**The confocal parameter, and the arc length.** Three more options change
+the parameter that is mixed in, for sides that turn far:
+
+- `--confocal-s` (`SideParameter::Confocal`) takes, for a parabolic side,
+  the parameter of the point where the side is met by the parabola through
+  the point that has the same focus and axis and opens the other way.
+  These confocal parabolas cross the side at right angles, as the normals
+  that the foot point follows do, and next to the side the two parameters
+  agree; but this one is a single expression with no root to choose. In
+  the frame of the side's parabola (focus `F`, axis `a`, `u` across it),
+  with `X = (p - F) . u`, `Y = (p - F) . a`, `r = |p - F|`:
+
+      t = (tau0 X / sqrt(r - Y) - X0) / (c . u)
+
+  where `X0` and `tau0 = sqrt(r - Y)` belong to the first end of the side
+  and `c = 2 (P1 - P0)`. It is smooth except on the axis beyond the focus,
+  inside the hollow of the arc. A straight side has the projection on its
+  line, as with the foot point.
+- `--arc-s` (`implicit_arc_length`) converts the parameter along a
+  parabola, after the soft clamp, into arc length: the length of the arc
+  up to it as a fraction of the length of the side, in closed form (a
+  square root and an inverse hyperbolic sine). `s` then runs evenly along
+  the side, as the parameter of a boundary curve usually does.
+- `--blend-power <k>` (`implicit_blend_power`, default 1) is an exponent
+  in the weight: `lambda = P^k / (P^k + d[i]^(2k))`, `P = d[i-1] d[i+1]`.
+
+On a panel with a U-shaped side (stretch ratio of the triangles of the
+patch, radial distance): 99th percentile 13.4 and maximum 76 with the
+blended `s`; 4.8 and 8.1 with `--fit-by-distance --arc-samples
+--confocal-s --arc-s`; 2.3 and 2.6 with the harmonic parameters. The fit
+and the arc length are both needed for that: the fit by distance with the
+blended `s` is worse than the blended `s` alone.
 
 **h-widths.** If a width of side `i` is below 1, its `h` is computed on a
 perimeter in which that neighbour is cut in two at the width, so that only
