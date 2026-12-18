@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <cstddef>
+#include <vector>
 
 namespace libcdgbs {
   class LoopFlattener {
@@ -64,6 +66,32 @@ namespace libcdgbs {
     );
 
 
+    /// How the placement of the holes is fitted (solveHolePlacements, and
+    /// the distances SurfGBS::position_inner_loops gives it). The defaults
+    /// are the values that were fixed before these were options.
+    struct PlacementOptions {
+      /// Most damped Gauss-Newton steps.
+      int max_iterations = 100;
+      /// The damping the solve starts with (it adapts as steps are taken
+      /// or refused); above 0.
+      double damping = 1e-3;
+      /// Done when a step is shorter than this (in the units of the
+      /// unknowns: the domain's for the shifts).
+      double step_tolerance = 1e-9;
+      /// Done when a step lowers the cost by less than this fraction of it.
+      double cost_tolerance = 1e-13;
+      /// Residuals relative to the target distances (every distance counts
+      /// alike) instead of absolute (long distances count more).
+      bool relative = true;
+      /// Let the holes turn as well as shift and shrink. Off: the angle a
+      /// hole has from its projection is kept.
+      bool rotate = false;
+      /// SurfGBS::position_inner_loops: the size of a hole is held by the
+      /// distances between every `diameter_stride`-th of its samples and
+      /// the sample half way around it. 0: no such distances.
+      size_t diameter_stride = 5;
+    };
+
     static double sigmoid(double u);
     static Eigen::Vector2d transformPoint(const Loop2D& L, int k);
     static bool solveHolePlacements(std::vector<Loop2D>& loops,
@@ -73,6 +101,9 @@ namespace libcdgbs {
                          double tolStep = 1e-9,
                          double tolCostRel = 1e-12,
                          bool relative = true);
+    static bool solveHolePlacements(std::vector<Loop2D>& loops,
+                         const std::vector<DistConstraint>& constraints,
+                         const PlacementOptions& options);
 
   };
 }

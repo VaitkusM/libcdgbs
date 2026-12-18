@@ -1,13 +1,19 @@
 #include "libcdgbs/TriangleWrapper.hpp"
 #include <triangle.h>
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <iomanip>
 #include <map>
+#include <sstream>
 
 namespace libcdgbs {
   Mesh TriangleWrapper::triangulate_loop(
     std::vector<std::vector<std::vector<Eigen::Vector3d>>> const& loops,
-    double L_target
+    double L_target,
+    double min_angle,
+    double area_factor
   ) {
     // Prepare the input struct
     struct triangulateio in{}, out{};
@@ -105,8 +111,20 @@ namespace libcdgbs {
     // 1) Call triangle 
     // Recompute options for this run: no‐Steiner on loops + quality + area limit
     double A = (std::sqrt(3.0) / 4.0) * L_target * L_target;
+    if (area_factor > 0.0 && std::isfinite(area_factor)) { A *= area_factor; }
+    const double angle = !(min_angle > 0.0) ? 0.0 : std::min(min_angle, 33.0);
+    // (Triangle reads plain decimals only, no exponents.)
     std::ostringstream opts;
-    opts << "QpzYDq25a" << std::fixed << std::setprecision(6) << A;
+    opts << "QpzYD" << std::fixed;
+    if (angle >= 0.001) { opts << "q" << std::setprecision(3) << angle; }
+    // The area with six decimals, as always -- unless that would write it
+    // as zero, which Triangle refuses: then with the decimals that four
+    // digits of it need.
+    int decimals = 6;
+    if (A > 0.0 && A < 5e-7) {
+      for (double shown = A * 1e6; shown < 1000.0 && decimals < 300; shown *= 10.0) { ++decimals; }
+    }
+    opts << "a" << std::setprecision(decimals) << A;
     triangulate(const_cast<char*>(opts.str().c_str()), &in, &out,
       (struct triangulateio*)nullptr);
 

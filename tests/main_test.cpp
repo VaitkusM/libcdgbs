@@ -21,7 +21,30 @@ void printUsage(const char* prog) {
         << "Options, in any order (defaults in brackets):\n"
         << "  --target-length <x>     target edge length of the domain mesh [3]\n"
         << "  --deform <x>            deformation value [0]\n"
-        << "  --inner-scale <x>       global scale of the inner loops [1]\n"
+        << "  --inner-scale <x>       the holes in the domain: as they project onto\n"
+        << "                          the patch of the perimeter (1), shrunk about\n"
+        << "                          their centroids (below 1), or placed by a fit\n"
+        << "                          to the distances between the loops (0) [1]\n"
+        << "  --fit-iterations <n>    that fit: most steps [100]\n"
+        << "  --fit-damping <x>       ... the damping it starts with [0.001]\n"
+        << "  --fit-step-tolerance <x>, --fit-cost-tolerance <x>\n"
+        << "                          ... done when a step is shorter, or lowers\n"
+        << "                          the cost by a smaller fraction [1e-9, 1e-13]\n"
+        << "  --fit-relative | --fit-absolute\n"
+        << "                          ... residuals relative to the distances, or\n"
+        << "                          absolute [fit-relative]\n"
+        << "  --fit-rotate | --fit-no-rotate\n"
+        << "                          ... the holes may turn as well [fit-no-rotate]\n"
+        << "  --fit-diameter-stride <n>\n"
+        << "                          ... the size of a hole is held by distances\n"
+        << "                          across it from every n-th sample (0: none) [5]\n"
+        << "  --mesh-angle <deg>      smallest angle of the triangles of the domain\n"
+        << "                          mesh (0: no bound; at most 33) [25]\n"
+        << "  --mesh-area <x>         largest area of its triangles, as a multiple of\n"
+        << "                          the equilateral triangle of the target length [1]\n"
+        << "  --min-bulge <x>         simplified domain: how far a side must curve\n"
+        << "                          into the domain, as a fraction of its chord,\n"
+        << "                          to become a parabola [0.1]\n"
         << "  --cross-degree <n>      Bezier degree of the blend functions in the\n"
         << "                          cross (h) direction; 0 uses the cross-degree\n"
         << "                          of the input [0]\n"
@@ -210,12 +233,17 @@ int main(int argc, char* argv[]) {
         {"--lsqbase", "--jetbase", &params.base_least_squares},
         {"--displacement", "--nodisplacement", &params.displacement},
         {"--init-placement", "--no-init-placement", &params.ribbon_init_placement},
+        {"--fit-relative", "--fit-absolute", &params.hole_fit.relative},
+        {"--fit-rotate", "--fit-no-rotate", &params.hole_fit.rotate},
         {"--ng1", "--g1", &approximate},
     };
     struct Value {
         const char* name;
         double* target;
     };
+    // (Whole numbers, read as the other values and converted below.)
+    double fit_iterations = double(params.hole_fit.max_iterations);
+    double fit_diameter_stride = double(params.hole_fit.diameter_stride);
     const Value values[] = {
         {"--target-length", &params.target_length},
         {"--deform", &params.deform_value},
@@ -227,6 +255,14 @@ int main(int argc, char* argv[]) {
         {"--pullback", &params.implicit_pullback},
         {"--foot-softness", &params.implicit_foot_softness},
         {"--merge-angle", &params.merge_angle_tolerance},
+        {"--min-bulge", &params.simple_domain_min_bulge},
+        {"--mesh-angle", &params.mesh_min_angle},
+        {"--mesh-area", &params.mesh_area_factor},
+        {"--fit-damping", &params.hole_fit.damping},
+        {"--fit-step-tolerance", &params.hole_fit.step_tolerance},
+        {"--fit-cost-tolerance", &params.hole_fit.cost_tolerance},
+        {"--fit-iterations", &fit_iterations},
+        {"--fit-diameter-stride", &fit_diameter_stride},
         {"--alpha", &constraints.alpha},
         {"--beta", &constraints.beta},
     };
@@ -457,6 +493,14 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    if (!(fit_iterations >= 0.0 && fit_iterations <= 1e6 && fit_iterations == std::floor(fit_iterations)) ||
+        !(fit_diameter_stride >= 0.0 && fit_diameter_stride <= 1e6 && fit_diameter_stride == std::floor(fit_diameter_stride))) {
+        std::cerr << "Error: --fit-iterations and --fit-diameter-stride need whole numbers, 0 or more" << std::endl;
+        return 1;
+    }
+    params.hole_fit.max_iterations = int(fit_iterations);
+    params.hole_fit.diameter_stride = size_t(fit_diameter_stride);
+
     std::cout << "Example: " << filename << "\n"
               << "  target length  " << params.target_length << "\n"
               << "  deform value   " << params.deform_value << "\n"
@@ -479,6 +523,12 @@ int main(int argc, char* argv[]) {
               << std::boolalpha
               << "  merge          " << params.merge_smooth_corners << "\n"
               << "  merge angle    " << params.merge_angle_tolerance << "\n"
+              << "  mesh           angle " << params.mesh_min_angle << ", area " << params.mesh_area_factor << "\n"
+              << "  hole fit       " << params.hole_fit.max_iterations << " steps, damping " << params.hole_fit.damping
+              << ", tolerances " << params.hole_fit.step_tolerance << " / " << params.hole_fit.cost_tolerance
+              << ", relative " << params.hole_fit.relative << ", rotate " << params.hole_fit.rotate
+              << ", diameter stride " << params.hole_fit.diameter_stride << "\n"
+              << "  min bulge      " << params.simple_domain_min_bulge << "\n"
               << "  restrict       " << params.restrict_params << "\n"
               << "  c1 merge       " << params.c1_merge << "\n"
               << "  use h-widths   " << params.use_h_widths << "\n"

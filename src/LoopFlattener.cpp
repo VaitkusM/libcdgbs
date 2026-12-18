@@ -392,14 +392,14 @@ static double cost(const std::vector<Loop2D>& loops,
 }
 
 static void applyStep(std::vector<Loop2D>& loops, const VarIndexing& VI,
-                      const VectorXd& dx, double alpha) 
+                      const VectorXd& dx, double alpha, bool rotate) 
 {
   for (int i = 0; i < (int)loops.size(); ++i) {
     int off = VI.offset[i];
     if (off < 0) continue;
     loops[i].tx    += alpha * dx[off + 0];
     loops[i].ty    += alpha * dx[off + 1];
-    loops[i].theta += 0; //alpha * dx[off + 2];
+    loops[i].theta += rotate ? alpha * dx[off + 2] : 0.0;
     loops[i].u     += alpha * dx[off + 3];
 
     // Optional: keep theta in a reasonable range (not required, but helps debugging)
@@ -417,6 +417,28 @@ bool LoopFlattener::solveHolePlacements(std::vector<Loop2D>& loops,
                                         double tolCostRel,
                                         bool relative) 
 {
+  PlacementOptions options;
+  options.max_iterations = maxIters;
+  options.damping = lambda0;
+  options.step_tolerance = tolStep;
+  options.cost_tolerance = tolCostRel;
+  options.relative = relative;
+  options.rotate = false;
+  return solveHolePlacements(loops, constraints, options);
+}
+
+bool LoopFlattener::solveHolePlacements(std::vector<Loop2D>& loops,
+                                        const std::vector<DistConstraint>& constraints,
+                                        const PlacementOptions& options) 
+{
+  const int maxIters = options.max_iterations;
+  // (A damping of zero or less, or not a number, would leave the first
+  // system singular or the solve without a start.)
+  const double lambda0 = options.damping > 0.0 ? options.damping : 1e-3;
+  const double tolStep = options.step_tolerance;
+  const double tolCostRel = options.cost_tolerance;
+  const bool relative = options.relative;
+  const bool rotate = options.rotate;
   VarIndexing VI = buildIndexing(loops);
   const int n = VI.nvars;
   if (n == 0) return true;
@@ -511,7 +533,7 @@ bool LoopFlattener::solveHolePlacements(std::vector<Loop2D>& loops,
 
     for (int ls = 0; ls < 12; ++ls) {
       loops = saved;
-      applyStep(loops, VI, dx, alpha);
+      applyStep(loops, VI, dx, alpha, rotate);
 
       double newCost = cost(loops, constraints, relative);
       if (newCost <= oldCost) {

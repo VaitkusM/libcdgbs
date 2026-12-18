@@ -3,6 +3,7 @@
 #include "Mesh.hpp"
 #include "ConstrainedRibbon.hpp"
 #include "SimpleDomain.hpp"
+#include "LoopFlattener.hpp"
 #include <Eigen/Eigen>
 #include <string>
 
@@ -144,6 +145,28 @@ namespace libcdgbs {
         SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;
         /// See SimpleDomain::ParameterOptions::foot_softness.
         double implicit_foot_softness = 0.5;
+        // ---- The domain (compute_domain_boundary, compute_domain_mesh) ----
+        // Its other parameters are above: target_length (the edge length
+        // of the boundary samples and of the mesh), arclength_sampling
+        // (the samples of a side evenly by arc length, or by its
+        // parameter), global_inner_loop_scale (the holes as they project
+        // onto the patch of the perimeter at 1; shrunk about their
+        // centroids by the factor below 1; placed by the fit of hole_fit at
+        // 0 or below) and simple_domain / simple_domain_min_bulge.
+
+        /// Smallest angle of the triangles of the domain mesh, in degrees
+        /// (Triangle's quality bound). 0: no bound. Values above 33 are
+        /// taken as 33: beyond that the refinement may not end, the more
+        /// so as the boundary samples are kept as they are.
+        double mesh_min_angle = 25.0;
+        /// Largest area of a triangle of the domain mesh, as a multiple of
+        /// the area of the equilateral triangle whose edge is
+        /// target_length. Above 1 the interior is coarser than the
+        /// boundary, below finer. Must be above 0 (else 1 is used).
+        double mesh_area_factor = 1.0;
+        /// The fit that places the holes when global_inner_loop_scale <= 0
+        /// (position_inner_loops): see LoopFlattener::PlacementOptions.
+        LoopFlattener::PlacementOptions hole_fit;
         /// merge_smooth_corners: the corner between two ribbons is smooth
         /// if their boundary curves turn by less than this angle there, in
         /// degrees (the default 5: the ribbons of a loop meant to be smooth
@@ -760,6 +783,11 @@ namespace libcdgbs {
     /// Runs compute_initial_placement with the default options; kept for
     /// its name. The scales are the mean alpha of every side.
     void find_init_placement_scales();
+
+    /// See InputParams, of the same names.
+    double mesh_min_angle = 25.0;
+    double mesh_area_factor = 1.0;
+    LoopFlattener::PlacementOptions hole_fit;
 
     void merge_smooth_corners();
     bool c1_merge = true;

@@ -13,6 +13,8 @@
 
 #include "libcdgbs/MatrixUtil.hpp"
 #include "libcdgbs/SurfGBS.hpp"
+#include "libcdgbs/TriangleWrapper.hpp"
+#include "libcdgbs/GeomUtil.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -954,6 +956,309 @@ void testC1Merge() {
     g_c1_merge = false;
 }
 
+using libcdgbs::LoopFlattener;
+using libcdgbs::TriangleWrapper;
+
+// The pipeline of build() with the parameters changed by `change`.
+template <class Change>
+void buildWith(Built& b, const std::vector<std::vector<SurfGBS::Ribbon>>& holes, const std::vector<bool>& closed,
+               Change change) {
+    std::vector<std::vector<SurfGBS::Ribbon>> ribbons{squareLoop()};
+    std::vector<bool> periodic_loops{false};
+    for (size_t k = 0; k < holes.size(); ++k) {
+        ribbons.push_back(holes[k]);
+        periodic_loops.push_back(closed[k]);
+    }
+    SurfGBS::InputParams params;
+    params.target_length = g_target_length;
+    params.deform_value = g_deform_value;
+    change(params);
+    b.ok = b.gbs.load_ribbons(ribbons, params, {}, nullptr, periodic_loops) &&
+           b.gbs.compute_domain_boundary() && b.gbs.compute_domain_mesh() &&
+           b.gbs.compute_local_parameters() && b.gbs.compute_blend_functions() &&
+           b.gbs.evaluate_mesh(b.surface, true, SurfGBS::GBS);
+}
+
+// Of the mesh of the domain: its smallest angle (degrees) and largest area.
+struct MeshMeasure {
+    double min_angle = 180.0, max_area = 0.0, mean_area = 0.0;
+    size_t vertices = 0, boundary = 0, faces = 0;
+    size_t below30 = 0;  // triangles with an angle below 30 degrees
+};
+MeshMeasure measure(const SurfGBS& g) {
+    MeshMeasure m;
+    const Mesh& mesh = g.meshDomain;
+    m.vertices = mesh.n_vertices();
+    for (const auto& loop : g.domain_boundary_vertices) {
+        for (const auto& side : loop) { m.boundary += side.size() - 1; }
+    }
+    for (const auto f : mesh.faces()) {
+        Eigen::Vector2d p[3];
+        size_t k = 0;
+        for (const auto v : mesh.fv_range(f)) {
+            const auto q = mesh.point(v);
+            p[k++] = Eigen::Vector2d(q[0], q[1]);
+        }
+        const double area = 0.5 * std::abs((p[1] - p[0]).x() * (p[2] - p[0]).y() - (p[1] - p[0]).y() * (p[2] - p[0]).x());
+        m.max_area = std::max(m.max_area, area);
+        m.mean_area += area;
+        ++m.faces;
+        double smallest = 180.0;
+        for (size_t i = 0; i < 3; ++i) {
+            const Eigen::Vector2d a = p[(i + 1) % 3] - p[i], c = p[(i + 2) % 3] - p[i];
+            const double angle = std::atan2(std::abs(a.x() * c.y() - a.y() * c.x()), a.dot(c)) * 180.0 / kPi;
+            smallest = std::min(smallest, angle);
+        }
+        m.min_angle = std::min(m.min_angle, smallest);
+        m.below30 += smallest < 30.0 ? 1 : 0;
+    }
+    if (m.faces > 0) { m.mean_area /= double(m.faces); }
+    return m;
+}
+
+// The bounding box of a loop of the domain: its centre and its diagonal.
+std::pair<Eigen::Vector3d, double> loopBox(const SurfGBS& g, size_t loop) {
+    Eigen::Vector3d lo = Eigen::Vector3d::Constant(1e300), hi = Eigen::Vector3d::Constant(-1e300);
+    for (const auto& side : g.domain_boundary_curves[loop]) {
+        for (const auto& p : side) {
+            lo = lo.cwiseMin(p);
+            hi = hi.cwiseMax(p);
+        }
+    }
+    return {0.5 * (lo + hi), (hi - lo).norm()};
+}
+
+// The parameters of the domain: the mesh, and how the holes are placed.
+void testDomainOptions() {
+    {
+        const SurfGBS::InputParams p;
+        check(p.mesh_min_angle == 25.0 && p.mesh_area_factor == 1.0, "domain options: the defaults of the mesh");
+        check(p.hole_fit.max_iterations == 100 && p.hole_fit.damping == 1e-3 && p.hole_fit.step_tolerance == 1e-9 &&
+                  p.hole_fit.cost_tolerance == 1e-13 && p.hole_fit.relative && !p.hole_fit.rotate &&
+                  p.hole_fit.diameter_stride == 5,
+              "domain options: the defaults of the fit");
+        check(p.arclength_sampling && p.global_inner_loop_scale == 1.0 && p.simple_domain_min_bulge == 0.1,
+              "domain options: the defaults of the rest");
+    }
+    const auto arcs = arcLoop(false, {});
+    const double unit_area = std::sqrt(3.0) / 4.0 * g_target_length * g_target_length;
+
+    // ---- The mesh ----
+    Built plain;
+    buildWith(plain, {arcs}, {false}, [](SurfGBS::InputParams&) {});
+    check(plain.ok, "mesh options: build");
+    if (!plain.ok) { return; }
+    const MeshMeasure base = measure(plain.gbs);
+    // (The bounds hold where Triangle may add points: not on the loops,
+    // whose samples stay as they are, so not for every triangle at them.)
+    checkBelow(base.mean_area, unit_area, "mesh options: the area bound by default, in the mean");
+    for (const double factor : {0.25, 4.0}) {
+        const std::string label = "mesh area factor " + std::to_string(factor);
+        Built b;
+        buildWith(b, {arcs}, {false}, [&](SurfGBS::InputParams& p) { p.mesh_area_factor = factor; });
+        check(b.ok, label + ": build");
+        if (!b.ok) { continue; }
+        const MeshMeasure m = measure(b.gbs);
+        check(m.boundary == base.boundary, label + ": the samples of the boundary are the same");
+        checkBelow(m.mean_area, factor * unit_area, label + ": the area bound, in the mean");
+        check(factor < 1.0 ? m.max_area < base.max_area : m.max_area > base.max_area, label + ": smaller or larger triangles");
+        check(factor < 1.0 ? m.vertices > base.vertices : m.vertices < base.vertices, label + ": a finer or coarser interior");
+        checkBelow(loopError(b, 1), 1e-9, label + ": the surface interpolates the hole");
+        checkBelow(loopError(b, 0), 1e-9, label + ": and the perimeter");
+    }
+    for (const double factor : {0.0, -2.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        Built b;
+        buildWith(b, {arcs}, {false}, [&](SurfGBS::InputParams& p) { p.mesh_area_factor = factor; });
+        check(b.ok && b.gbs.meshDomain.n_vertices() == base.vertices, "mesh area factor that is none: as 1");
+    }
+    {
+        // The angle: without a bound the mesh has worse triangles and no
+        // more vertices; beyond 33 degrees it is as at 33.
+        Built none, more, capped, beyond;
+        buildWith(none, {arcs}, {false}, [](SurfGBS::InputParams& p) { p.mesh_min_angle = 0.0; });
+        buildWith(more, {arcs}, {false}, [](SurfGBS::InputParams& p) { p.mesh_min_angle = 30.0; });
+        buildWith(capped, {arcs}, {false}, [](SurfGBS::InputParams& p) { p.mesh_min_angle = 33.0; });
+        buildWith(beyond, {arcs}, {false}, [](SurfGBS::InputParams& p) { p.mesh_min_angle = 80.0; });
+        check(none.ok && more.ok && capped.ok && beyond.ok, "mesh angle: builds");
+        if (none.ok && more.ok && capped.ok && beyond.ok) {
+            const MeshMeasure m0 = measure(none.gbs), m30 = measure(more.gbs);
+            std::cout << "mesh angle: triangles with an angle below 30 degrees: " << m0.below30 << " of " << m0.faces
+                      << " (no bound), " << base.below30 << " of " << base.faces << " (25), " << m30.below30 << " of "
+                      << m30.faces << " (30); vertices " << m0.vertices << ", " << base.vertices << ", " << m30.vertices
+                      << std::endl;
+            check(m0.boundary == base.boundary && m30.boundary == base.boundary, "mesh angle: the samples of the boundary are the same");
+            check(m30.below30 < m0.below30, "mesh angle: a bound of 30 degrees leaves fewer triangles below it");
+            check(m0.vertices <= base.vertices && base.vertices <= m30.vertices, "mesh angle: and no fewer vertices");
+            check(capped.gbs.meshDomain.n_vertices() == beyond.gbs.meshDomain.n_vertices(), "mesh angle: beyond 33 degrees as at 33");
+            checkBelow(loopError(none, 1), 1e-9, "mesh angle 0: the surface interpolates the hole");
+            checkBelow(loopError(more, 1), 1e-9, "mesh angle 30: the surface interpolates the hole");
+        }
+        Built negative;
+        buildWith(negative, {arcs}, {false}, [](SurfGBS::InputParams& p) { p.mesh_min_angle = -5.0; });
+        check(negative.ok && none.ok && negative.gbs.meshDomain.n_vertices() == none.gbs.meshDomain.n_vertices(), "mesh angle below 0: as 0");
+    }
+    {
+        // A domain so small that six decimals would write the area as zero.
+        TriangleWrapper triangle;
+        const double e = 1e-4;
+        std::vector<std::vector<std::vector<Eigen::Vector3d>>> square(1);
+        const Eigen::Vector3d corners[4] = {{0, 0, 0}, {e, 0, 0}, {e, e, 0}, {0, e, 0}};
+        for (size_t side = 0; side < 4; ++side) {
+            std::vector<Eigen::Vector3d> points;
+            for (int i = 0; i <= 8; ++i) {
+                points.push_back(corners[side] + (corners[(side + 1) % 4] - corners[side]) * (i / 8.0));
+            }
+            square[0].push_back(points);
+        }
+        const Mesh small = triangle.triangulate_loop(square, e / 8.0);
+        check(small.n_vertices() > 32 && small.n_vertices() < 200, "a tiny domain is meshed (" + std::to_string(small.n_vertices()) + " vertices)");
+    }
+
+    // ---- The holes ----
+    const auto box = loopBox(plain.gbs, 1);
+    {
+        Built scaled;
+        buildWith(scaled, {arcs}, {false}, [](SurfGBS::InputParams& p) { p.global_inner_loop_scale = 0.5; });
+        check(scaled.ok, "holes scaled: build");
+        if (scaled.ok) {
+            const auto b = loopBox(scaled.gbs, 1);
+            checkBelow(std::abs(b.second - 0.5 * box.second), 1e-9, "holes scaled: half the size");
+            // Every sample half way to the centroid of the hole.
+            const Eigen::Vector3d centre = GeomUtil::centroid(plain.gbs.domain_boundary_curves[1]);
+            double off = 0.0;
+            for (size_t side = 0; side < plain.gbs.domain_boundary_curves[1].size(); ++side) {
+                for (size_t i = 0; i < plain.gbs.domain_boundary_curves[1][side].size(); ++i) {
+                    const Eigen::Vector3d expected = centre + 0.5 * (plain.gbs.domain_boundary_curves[1][side][i] - centre);
+                    off = std::max(off, (scaled.gbs.domain_boundary_curves[1][side][i] - expected).norm());
+                }
+            }
+            checkBelow(off, 1e-9, "holes scaled: about their centroid");
+            checkBelow(loopError(scaled, 1), 1e-9, "holes scaled: the surface interpolates the hole");
+        }
+    }
+    Built fitted;
+    buildWith(fitted, {arcs}, {false}, [](SurfGBS::InputParams& p) { p.global_inner_loop_scale = 0.0; });
+    check(fitted.ok, "holes fitted: build");
+    if (!fitted.ok) { return; }
+    const auto fit = loopBox(fitted.gbs, 1);
+    std::cout << "holes fitted: size " << fit.second / box.second << " of the projected one, moved by "
+              << (fit.first - box.first).norm() << std::endl;
+    check(fit.second > 0.05 * box.second && fit.second < box.second, "holes fitted: smaller than projected, not gone");
+    checkBelow(loopError(fitted, 1), 1e-9, "holes fitted: the surface interpolates the hole");
+    {
+        // The values that were fixed, given as options: the same domain.
+        Built same;
+        buildWith(same, {arcs}, {false}, [](SurfGBS::InputParams& p) {
+            p.global_inner_loop_scale = 0.0;
+            p.hole_fit.max_iterations = 100;
+            p.hole_fit.damping = 1e-3;
+            p.hole_fit.step_tolerance = 1e-9;
+            p.hole_fit.cost_tolerance = 1e-13;
+            p.hole_fit.relative = true;
+            p.hole_fit.rotate = false;
+            p.hole_fit.diameter_stride = 5;
+        });
+        check(same.ok && same.gbs.domain_boundary_curves == fitted.gbs.domain_boundary_curves, "hole fit: the defaults are the former values");
+    }
+    {
+        // No steps: the hole as the fit starts from it -- half its size,
+        // scaled about the origin of the domain.
+        Built start;
+        buildWith(start, {arcs}, {false}, [](SurfGBS::InputParams& p) {
+            p.global_inner_loop_scale = 0.0;
+            p.hole_fit.max_iterations = 0;
+        });
+        check(start.ok, "hole fit, no steps: build");
+        if (start.ok) {
+            const auto b = loopBox(start.gbs, 1);
+            checkBelow(std::abs(b.second - 0.5 * box.second), 1e-9, "hole fit, no steps: half the size");
+            checkBelow((b.first - 0.5 * box.first).norm(), 1e-9, "hole fit, no steps: about the origin");
+        }
+    }
+    {
+        // One step is not the whole fit; a loose tolerance ends it early.
+        Built one, loose;
+        buildWith(one, {arcs}, {false}, [](SurfGBS::InputParams& p) {
+            p.global_inner_loop_scale = 0.0;
+            p.hole_fit.max_iterations = 1;
+        });
+        buildWith(loose, {arcs}, {false}, [](SurfGBS::InputParams& p) {
+            p.global_inner_loop_scale = 0.0;
+            p.hole_fit.step_tolerance = 1e3;
+        });
+        check(one.ok && loose.ok, "hole fit, one step / loose tolerance: build");
+        if (one.ok && loose.ok) {
+            check(one.gbs.domain_boundary_curves != fitted.gbs.domain_boundary_curves, "hole fit, one step: not the whole fit");
+            const auto b = loopBox(loose.gbs, 1);
+            checkBelow(std::abs(b.second - 0.5 * box.second), 1e-9, "hole fit, loose step tolerance: ends before the first step");
+        }
+    }
+    // The other choices: each gives a valid domain and patch.
+    struct Variant {
+        const char* name;
+        void (*set)(LoopFlattener::PlacementOptions&);
+    };
+    const Variant variants[] = {
+        {"absolute residuals", [](LoopFlattener::PlacementOptions& o) { o.relative = false; }},
+        {"rotation", [](LoopFlattener::PlacementOptions& o) { o.rotate = true; }},
+        {"no diameters", [](LoopFlattener::PlacementOptions& o) { o.diameter_stride = 0; }},
+        {"every diameter", [](LoopFlattener::PlacementOptions& o) { o.diameter_stride = 1; }},
+        {"strong damping", [](LoopFlattener::PlacementOptions& o) { o.damping = 10.0; }},
+        {"damping that is none", [](LoopFlattener::PlacementOptions& o) { o.damping = 0.0; }},
+        {"loose cost tolerance", [](LoopFlattener::PlacementOptions& o) { o.cost_tolerance = 0.5; }},
+    };
+    for (const Variant& variant : variants) {
+        const std::string label = std::string("hole fit, ") + variant.name;
+        Built b;
+        buildWith(b, {arcs}, {false}, [&](SurfGBS::InputParams& p) {
+            p.global_inner_loop_scale = 0.0;
+            variant.set(p.hole_fit);
+        });
+        check(b.ok, label + ": build");
+        if (!b.ok) { continue; }
+        const auto v = loopBox(b.gbs, 1);
+        std::cout << label << ": size " << v.second / box.second << ", moved by " << (v.first - box.first).norm() << std::endl;
+        check(std::isfinite(v.second) && v.second > 0.02 * box.second && v.second <= box.second * (1.0 + 1e-9), label + ": a hole of a sensible size");
+        checkBelow(loopError(b, 1), 1e-9, label + ": the surface interpolates the hole");
+    }
+    {
+        Built none;
+        buildWith(none, {arcs}, {false}, [](SurfGBS::InputParams& p) {
+            p.global_inner_loop_scale = 0.0;
+            p.hole_fit.damping = 0.0;
+        });
+        check(none.ok && none.gbs.domain_boundary_curves == fitted.gbs.domain_boundary_curves, "hole fit: a damping of 0 is the default one");
+    }
+    {
+        // The overload with the values one by one is the same solve.
+        std::vector<LoopFlattener::Loop2D> a(2), b;
+        a[0].fixed = true;
+        for (int i = 0; i < 12; ++i) {
+            const double t = 2.0 * kPi * i / 12.0;
+            a[0].ref.push_back({10.0 * std::cos(t), 8.0 * std::sin(t)});
+            a[1].ref.push_back({2.0 + 2.0 * std::cos(t), 1.0 + 1.5 * std::sin(t)});
+        }
+        std::vector<LoopFlattener::DistConstraint> constraints;
+        for (int i = 0; i < 12; ++i) {
+            constraints.push_back({1, i, 0, i, 5.0 + 0.1 * i});
+            if (i < 6) { constraints.push_back({1, i, 1, i + 6, 2.5}); }
+        }
+        b = a;
+        LoopFlattener::solveHolePlacements(a, constraints, 100, 1e-3, 1e-9, 1e-13, true);
+        LoopFlattener::solveHolePlacements(b, constraints, LoopFlattener::PlacementOptions());
+        check(a[1].tx == b[1].tx && a[1].ty == b[1].ty && a[1].u == b[1].u && a[1].theta == 0.0 && b[1].theta == 0.0 &&
+                  (a[1].tx != 0.0 || a[1].u != 0.0),
+              "hole fit: the two forms of the solve agree");
+        LoopFlattener::PlacementOptions turning;
+        turning.rotate = true;
+        std::vector<LoopFlattener::Loop2D> c = b;
+        c[1] = LoopFlattener::Loop2D();
+        c[1].ref = a[1].ref;
+        LoopFlattener::solveHolePlacements(c, constraints, turning);
+        check(c[1].theta != 0.0 && std::isfinite(c[1].theta) && std::isfinite(c[1].tx), "hole fit: with rotation the hole turns");
+    }
+}
+
 void testOneCorner() {
     for (const bool clockwise : {false, true}) {
         for (const size_t kink : {size_t(0), size_t(2)}) {
@@ -1033,6 +1338,7 @@ int main() {
     testOneCorner();
     testMergeTolerance();
     testC1Merge();
+    testDomainOptions();
 
     if (failures == 0) {
         std::cout << "periodic_test: all checks passed" << std::endl;

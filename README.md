@@ -380,6 +380,40 @@ parameter, is still available for the C1 Bézier loops as `--legacycut`
 only: its jump across the cut has a fixed sign, so it is wrong for one of
 the two directions of a loop (including `examples/threeloops.mlp`).
 
+### Parameters of the domain
+
+The domain is made in three steps, each with its parameters in
+`SurfGBS::InputParams` (and options of `libcdgbs_test`); the defaults are
+what the library did before they could be set.
+
+| Step | Parameter | Option | Default |
+|---|---|---|---|
+| Sampling the loops | `target_length`: the edge length | `--target-length` | 3 |
+| | `arclength_sampling`: the samples of a side evenly by arc length, or by its parameter | `--arclength`, `--noarclength` | on |
+| Placing the holes | `global_inner_loop_scale`: 1 as they project onto the patch of the perimeter; below 1 shrunk about their centroids by that factor; 0 placed by a fit | `--inner-scale` | 1 |
+| The fit (`hole_fit`, a `LoopFlattener::PlacementOptions`) | `max_iterations` | `--fit-iterations` | 100 |
+| | `damping` the solve starts with | `--fit-damping` | 0.001 |
+| | `step_tolerance`, `cost_tolerance`: done when a step is shorter, or lowers the cost by a smaller fraction | `--fit-step-tolerance`, `--fit-cost-tolerance` | 1e-9, 1e-13 |
+| | `relative`: residuals relative to the distances, or absolute | `--fit-relative`, `--fit-absolute` | relative |
+| | `rotate`: the holes may turn as well as shift and shrink | `--fit-rotate`, `--fit-no-rotate` | off |
+| | `diameter_stride`: the size of a hole is held by the distances across it from every n-th of its samples (0: none) | `--fit-diameter-stride` | 5 |
+| Meshing | `mesh_min_angle`: smallest angle of the triangles, in degrees (0: no bound; at most 33) | `--mesh-angle` | 25 |
+| | `mesh_area_factor`: largest area of a triangle, as a multiple of the equilateral triangle of the target length | `--mesh-area` | 1 |
+
+The fit places every hole by a shift and a scale (and a turn, if allowed)
+that bring the distances in the domain between samples of the hole and of
+the other loops, and across the hole, near those measured in space; it
+starts from the hole at half its size.
+
+The samples of the loops are kept as they are in the mesh, so that the two
+bounds of the mesh hold inside the domain but not for every triangle at a
+loop. (An area too small to be written with six decimals is now passed to
+Triangle with the decimals it needs; such a domain could not be meshed
+before.)
+
+The simplified domain has one more, `simple_domain_min_bulge`
+(`--min-bulge`): see below.
+
 ### Simplified domain
 
 By default the domain of a patch is curved: its boundary loops are the

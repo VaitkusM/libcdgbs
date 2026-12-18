@@ -215,6 +215,9 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::implicit_foot_softness = params.implicit_foot_softness;
   SurfGBS::merge_inner_c1 = params.merge_inner_c1;
   SurfGBS::merge_angle_tolerance = params.merge_angle_tolerance;
+  SurfGBS::mesh_min_angle = params.mesh_min_angle;
+  SurfGBS::mesh_area_factor = params.mesh_area_factor;
+  SurfGBS::hole_fit = params.hole_fit;
   SurfGBS::ribbon_init_placement = params.ribbon_init_placement;
   SurfGBS::init_placement_alpha_only = params.init_placement_alpha_only;
   SurfGBS::init_placement_pinned_ends = params.init_placement_pinned_ends;
@@ -1055,7 +1058,7 @@ bool SurfGBS::compute_domain_mesh()
   update_loop_inward();
 
   auto triangle_wrapper = TriangleWrapper();
-  meshDomain = triangle_wrapper.triangulate_loop(domain_boundary_curves, target_length);
+  meshDomain = triangle_wrapper.triangulate_loop(domain_boundary_curves, target_length, mesh_min_angle, mesh_area_factor);
 
   domain_boundary_vertices.clear();
   domain_boundary_vertices.resize(num_loops);
@@ -1861,7 +1864,8 @@ void SurfGBS::position_inner_loops()
 
     // Adding diameter constraints within the same loop
     const size_t num_inner_pts = inner_loop_2D.ref.size();
-    for(size_t i = 0; i < num_inner_pts; i = i + 5) {
+    const size_t diameter_stride = hole_fit.diameter_stride;
+    for(size_t i = 0; diameter_stride > 0 && i < num_inner_pts; i = i + diameter_stride) {
       size_t j = (i + num_inner_pts / 2) % num_inner_pts;
       if(i == j) {
         continue;
@@ -1960,7 +1964,9 @@ void SurfGBS::position_inner_loops()
   //     << " target distance: " << constraint.targetDist << std::endl;
   // }
 
-  LoopFlattener::solveHolePlacements(loops_2D, constraints, 100, 1E-3, 1E-9, 1E-13, true);
+  // (The defaults of the options are the values that stood here: 100
+  // steps, damping 1E-3, tolerances 1E-9 and 1E-13, relative residuals.)
+  LoopFlattener::solveHolePlacements(loops_2D, constraints, hole_fit);
   if (debug_outputs) {
     std::cout << "Positioned inner loops using " << constraints.size() << " distance constraints." << std::endl;
     std::cout << "New inner loop positions:" << std::endl;
