@@ -708,6 +708,9 @@ namespace libcdgbs {
     bool compute_blend_functions();
     bool evaluate_mesh(Mesh& mesh, bool reset = true, SurfaceType surface_type = GBS);
     bool evaluate_mesh_gbs(Mesh& mesh, bool reset = true);
+    /// The biharmonic surface on the domain mesh (doc/blending.md). False,
+    /// with a message on std::cerr, if its linear system cannot be solved;
+    /// the mesh is then not given a surface.
     bool evaluate_mesh_biharmonic(Mesh& mesh, bool reset = true);
 
     bool compute_harmonic_parameters();

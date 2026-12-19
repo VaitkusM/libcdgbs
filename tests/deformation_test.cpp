@@ -16,6 +16,7 @@
 #include "libcdgbs/MedialTemplate.hpp"
 #include "libcdgbs/SurfGBS.hpp"
 
+#include <sstream>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -467,9 +468,54 @@ void testPeriodic() {
 
 } // namespace
 
+// The biharmonic surface reports a linear system that it cannot solve
+// instead of returning a mesh without a surface as a success.
+void testBiharmonicFailure() {
+    const Centers identity{{{0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}}};
+    Built b;
+    build(b, identity);
+    check(b.ok, "biharmonic failure: built");
+    if (!b.ok) { return; }
+    const auto evaluate = [&](Mesh& mesh, std::string& messages) {
+        std::ostringstream collected; // the library reports on std::cerr
+        std::streambuf* const previous = std::cerr.rdbuf(collected.rdbuf());
+        const bool ok = b.surf.evaluate_mesh(mesh, true, SurfGBS::BIHARMONIC);
+        std::cerr.rdbuf(previous);
+        messages = collected.str();
+        return ok;
+    };
+    const auto distance = [](const Mesh& x, const Mesh& y) {
+        double result = 0.0;
+        for (const auto& v : x.vertices()) { result = std::max(result, double((x.point(v) - y.point(v)).norm())); }
+        return result;
+    };
+    std::string messages;
+    Mesh mesh;
+
+    // A domain mesh collapsed to a point: no matrix that can be factorized.
+    const Mesh domain = b.surf.meshDomain;
+    for (const auto& v : b.surf.meshDomain.vertices()) { b.surf.meshDomain.point(v) = Mesh::Point(0.0, 0.0, 0.0); }
+    check(!evaluate(mesh, messages), "biharmonic failure: a collapsed domain is reported");
+    check(messages.find("Error: biharmonic surface") != std::string::npos, "biharmonic failure: collapsed, a message");
+    b.surf.meshDomain = domain;
+
+    // A boundary point that is not a number: a solution that is none.
+    const auto point = b.surf.boundary_points[0][1][2];
+    b.surf.boundary_points[0][1][2][0] = std::nan("");
+    check(!evaluate(mesh, messages), "biharmonic failure: a boundary that is not a number is reported");
+    check(messages.find("Error: biharmonic surface") != std::string::npos, "biharmonic failure: boundary, a message");
+    b.surf.boundary_points[0][1][2] = point;
+
+    // With the input restored the surface is the one computed first.
+    check(evaluate(mesh, messages) && messages.empty(), "biharmonic failure: evaluated again");
+    check(mesh.n_vertices() == b.biharmonic.n_vertices() && distance(mesh, b.biharmonic) == 0.0,
+          "biharmonic failure: the same surface as before");
+}
+
 int main() {
     testDeformation();
     testPeriodic();
+    testBiharmonicFailure();
     if (failures == 0) {
         std::cout << "deformation_test: all checks passed" << std::endl;
         return 0;

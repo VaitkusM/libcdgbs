@@ -153,9 +153,10 @@ evaluation in `compute_blend_functions`;
 domain mesh instead of the GBS patch. It takes the positions of the
 boundary samples and, along the boundary, the cross-derivatives of the
 ribbons, which follow the cross-degree and the drawback in use. It needs the local
-parameters (`compute_local_parameters`) but not the blend functions. It
-returns `true` even if its linear system could not be solved (an error is
-then printed). The test driver has no option for it.
+parameters (`compute_local_parameters`) but not the blend functions. If its
+linear system cannot be solved it prints an error and returns `false`; the
+mesh then holds no surface (with `reset`, the copy of the domain mesh). The
+test driver has no option for it.
 
 ## Tests
 

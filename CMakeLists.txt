@@ -1,4 +1,6 @@
-cmake_minimum_required(VERSION 3.15)
+# The libgeom submodule requires 3.25 (this file itself: 3.16, for
+# target_precompile_headers).
+cmake_minimum_required(VERSION 3.25)
 project(libcdgbs)
 
 set(CMAKE_CXX_STANDARD 17)

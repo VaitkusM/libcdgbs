@@ -1,3 +1,4 @@
+#include <iostream>
 #include <cmath>
 
 #include "libcdgbs/Mesh.hpp"
@@ -255,17 +256,21 @@ bool SurfGBS::evaluate_mesh_biharmonic(Mesh& mesh, bool reset)
 
   Eigen::MatrixXd xyz;
 
-  auto solver_biharmonic = new Eigen::SparseLU<Eigen::SparseMatrix<double> >;
-  solver_biharmonic->compute(KKT);
+  // A system that cannot be solved is reported, and the mesh is not given
+  // a surface (with `reset` it is left as the copy of the domain mesh).
+  Eigen::SparseLU<Eigen::SparseMatrix<double> > solver_biharmonic;
+  solver_biharmonic.compute(KKT);
 
-  if (solver_biharmonic->info() != Eigen::Success) {
-    omerr() << "  !!!ERROR during factorization!!!" << std::endl;
+  if (solver_biharmonic.info() != Eigen::Success) {
+    std::cerr << "Error: biharmonic surface: the linear system could not be factorized" << std::endl;
+    return false;
   }
 
-  xyz = solver_biharmonic->solve(rhs);
+  xyz = solver_biharmonic.solve(rhs);
 
-  if (solver_biharmonic->info() != Eigen::Success) {
-    omerr() << "  !!!ERROR during backsolve!!!" << std::endl;
+  if (solver_biharmonic.info() != Eigen::Success || !xyz.allFinite()) {
+    std::cerr << "Error: biharmonic surface: the linear system could not be solved" << std::endl;
+    return false;
   }
 
   //solveLinearSystem(KKT, rhs, xyz);
