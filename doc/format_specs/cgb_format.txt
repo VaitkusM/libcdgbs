@@ -18,7 +18,7 @@
 ...
 <1st multiplier : double> ... <nth multiplier : double> (fix n x 1.0)
 
-The four values at the start and the multipliers are read and not used.
-(The example Pocket.cgb has ten values after its eight ribbons: a line with
-0, then nine times 1.0. The reader takes the first eight.)
+The four values at the start are read and not used; the reader stops after
+the last ribbon, so the multipliers are not read. (The example Pocket.cgb
+has ten values after its eight ribbons: a line with 0, then nine times 1.0.)
 

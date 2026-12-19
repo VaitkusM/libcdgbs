@@ -174,10 +174,12 @@ cross-degrees or closed ribbons and returns nothing, so it does not report
 a failure.
 
 The readers and `load_ribbons` take a `SurfGBS::InputParams`, which holds
-every parameter listed below. The reading functions return `false` if the
-file cannot be opened. `readMGBS` and `readNGBS` also detect some malformed
-content; the other readers do not validate the file, and a malformed one
-can be accepted, crash the program or keep it running without end. Of the computing steps,
+every parameter listed below. The reading functions return `false`, with a
+message on `std::cerr` that names the file and the line, if the file cannot
+be opened, is truncated, has something else where a number is expected, or
+gives counts, degrees or knots that cannot be
+([doc/file-formats.md](doc/file-formats.md#validation)); the object is then
+left as it was. Of the computing steps,
 `compute_local_parameters` and `evaluate_mesh` return `false` on failure
 (a linear system that cannot be solved; with GBS, a vertex where every
 blend is zero); the others always return `true`, and a triangulation that
@@ -352,8 +354,9 @@ Examples:
 | `deformation` | `tests/deformation_test.cpp` | Deformation of the local parameters |
 | `constrained_ribbon` | `tests/constrained_ribbon_test.cpp` | Constrained ribbons, control vectors, initial placement |
 | `simple_domain` | `tests/simple_domain_test.cpp` | Simplified domain, implicit local parameters |
+| `readers` | `tests/reader_test.cpp` | The readers on truncated and damaged files |
 
-At present seven of the eight pass: one check of `medial_template` fails
+At present eight of the nine pass: one check of `medial_template` fails
 (see [Known limitations](#known-limitations)).
 
 ## Project structure

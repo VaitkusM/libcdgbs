@@ -676,6 +676,12 @@ namespace libcdgbs {
 
     void init_data();
 
+    /// The readers (doc/file-formats.md). Each parses the whole file first:
+    /// for a file that cannot be opened, is truncated, has something else
+    /// where a number is expected, or gives counts, degrees or knots that
+    /// cannot be, it reports the problem on std::cerr, returns false and
+    /// leaves the object as it was. Otherwise the ribbons are passed to
+    /// load_ribbons, whose result is returned.
     bool readMGBS(const std::string& filename, const InputParams& params = InputParams());
     bool readMLP(const std::string& filename, const InputParams& params = InputParams());
     bool readCGB(const std::string& filename, const InputParams& params = InputParams());

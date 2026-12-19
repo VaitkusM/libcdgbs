@@ -1,72 +1,49 @@
 #include "libcdgbs/SurfGBS.hpp"
-#include <fstream>
-#include <iostream>
-#include <sstream>
+#include "ReadUtil.hpp"
 #include <string>
 #include <vector>
-#include <array>
 
 using namespace libcdgbs;
 
+// See doc/format_specs/mlp_format.txt. Nothing is changed unless the whole
+// file can be read (ReadUtil.hpp).
 bool SurfGBS::readMLP(const std::string& filename, const InputParams& params)
 {
-  std::ifstream in(filename);
-  if (!in) {
-    std::cerr << "Cannot open file\n";
-    return false;
-  }
+  read_util::Input in(filename, "mlp");
+  if (!in.opened()) { return false; }
 
-  std::vector<std::vector<Ribbon> > ribbons;
-  size_t num_loops;
-  std::vector<size_t> num_sides;
-  std::vector<std::vector<size_t>> num_rows;
-  std::vector<std::vector<size_t>> num_cols;
+  size_t loop_count = 0;
+  if (!in.count(loop_count, 1, "the number of loops")) { return false; }   // <# of loops>
+  std::vector<std::vector<Ribbon> > file_ribbons(loop_count);
+  for (size_t loop = 0; loop < loop_count; ++loop) {
+    size_t side_count = 0;
+    if (!in.count(side_count, 1, "the number of sides of a loop")) { return false; }
+    for (size_t side = 0; side < side_count; ++side) {
+      // A Bezier ribbon with its degree + 1 control columns ...
+      size_t columns = 0;
+      if (!in.count(columns, 2, "the number of control points of a side")) { return false; }
+      const size_t rows = 2; // ... and two layers: the format has no more
+      if (!in.holds(rows, columns)) {
+        return in.fail("the side has more control points than the file can hold");
+      }
+      const size_t degV = rows - 1;    // vertical degree
+      const size_t degU = columns - 1; // horizontal degree
 
-  ribbons.clear();
-  num_sides.clear();
-  num_rows.clear();
-  num_cols.clear();
-
-  in >> num_loops;                          // <# of loops>
-  ribbons.resize(num_loops);
-  num_sides.resize(num_loops);
-  num_rows.resize(num_loops);
-  num_cols.resize(num_loops);
-  for (size_t loop = 0; loop < num_loops; ++loop) {
-    in >> num_sides[loop];                // <# of ribbons in loop li>
-    num_rows[loop].resize(num_sides[loop], 2); // MLP format support only 2 rows
-    num_cols[loop].resize(num_sides[loop]);
-    for (size_t side = 0; side < num_sides[loop]; ++side) {
-      in >> num_cols[loop][side];                // <# of ribbons in loop li>
-      int degV = num_rows[loop][side] - 1;   // vertical degree
-      int degU = num_cols[loop][side] - 1;          // horizontal degree
-
-      // build a uniform, clamped knot‐vector in U
-      Geometry::DoubleVector knotsU;
-      knotsU.insert(knotsU.end(), degU + 1, 0.0);
-      knotsU.insert(knotsU.end(), degU + 1, 1.0);
-
-      // build a uniform, clamped knot‐vector in V
-      Geometry::DoubleVector knotsV;
-      knotsV.insert(knotsV.end(), degV + 1, 0.0);
-      knotsV.insert(knotsV.end(), degV + 1, 1.0);
-
-      // read the (nCtrlV × nCtrlU) grid of 3D points
-      Geometry::PointVector ctrl;
-      ctrl.resize(num_cols[loop][side] * num_rows[loop][side]);
-      for (size_t i = 0; i < num_cols[loop][side]; ++i) {
-        double dummy1, dummy2, x0, y0, z0, x1, y1, z1;
-        in >> dummy1 >> dummy2 >> x0 >> y0 >> z0 >> x1 >> y1 >> z1;
-        ctrl[i * num_rows[loop][side]] = { x0, y0, z0 };
-        ctrl[i * num_rows[loop][side] + 1] = { x1, y1, z1 };
+      // Per column: two numbers that are not used, the boundary point
+      // and the point of the second layer.
+      Geometry::PointVector ctrl(columns * rows);
+      for (size_t i = 0; i < columns; ++i) {
+        double unused = 0.0;
+        if (!in.number(unused, "a control point record") || !in.number(unused, "a control point record") ||
+            !in.point(ctrl[i * rows], "a control point") || !in.point(ctrl[i * rows + 1], "a control point")) {
+          return false;
+        }
       }
 
-      // construct & store the B‑spline surface
-      ribbons[loop].emplace_back(degU, degV, knotsU, knotsV, ctrl);
+      // construct & store the B-spline surface
+      file_ribbons[loop].emplace_back(degU, degV, read_util::bezierKnots(degU), read_util::bezierKnots(degV), ctrl);
     }
   }
 
-  load_ribbons(ribbons, params);
-
-  return true;
+  return load_ribbons(file_ribbons, params);
 }

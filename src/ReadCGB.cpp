@@ -1,97 +1,53 @@
 #include "libcdgbs/SurfGBS.hpp"
-#include <fstream>
-#include <iostream>
-#include <sstream>
+#include "ReadUtil.hpp"
 #include <string>
 #include <vector>
-#include <array>
 
 using namespace libcdgbs;
 
+// See doc/format_specs/cgb_format.txt. Nothing is changed unless the whole
+// file can be read (ReadUtil.hpp).
 bool SurfGBS::readCGB(const std::string& filename, const InputParams& params)
 {
-  std::ifstream in(filename);
-  if (!in) {
-    std::cerr << "Cannot open file\n";
+  read_util::Input in(filename, "cgb");
+  if (!in.opened()) { return false; }
+
+  // Settings that are not used.
+  int cw_type = 0, dom_type = 0;
+  double par_dil = 0.0, dom_tol = 0.0;
+  if (!in.integer(cw_type, "the central weight type") || !in.integer(dom_type, "the domain type") ||
+      !in.number(par_dil, "the parameter dilation") || !in.number(dom_tol, "the domain tolerance")) {
     return false;
   }
 
-  int cw_type, dom_type;
-  double par_dil, dom_tol;
-  in >> cw_type >> dom_type >> par_dil >> dom_tol;
+  size_t side_count = 0;
+  if (!in.count(side_count, 1, "the number of sides")) { return false; }   // <# of ribbons>
 
-  std::vector<std::vector<Ribbon> > ribbons;
-  const size_t num_loops = 1;
-  std::vector<size_t> num_sides;
-  std::vector<std::vector<size_t>> num_rows;
-  std::vector<std::vector<size_t>> num_cols;
+  Geometry::Point3D ccp;
+  if (!in.point(ccp, "the central control point")) { return false; }       // <ccp_x> <ccp_y> <ccp_z>
 
-  ribbons.clear();
-  num_sides.clear();
-  num_rows.clear();
-  num_cols.clear();
-
-  ribbons.resize(1);
-  num_sides.resize(1);
-  num_rows.resize(1);
-  num_cols.resize(1);
-
-  in >> num_sides[0];                // <# of ribbons>
-  num_rows[0].resize(num_sides[0]);
-  num_cols[0].resize(num_sides[0]);
-
-  Eigen::Vector3d ccp;
-  in >> ccp(0) >> ccp(1) >> ccp(2);   // <ccp_x> <ccp_y> <ccp_z>
-
-  for (size_t side = 0; side < num_sides[0]; ++side) {
-    int degS, nLayers;
-    in >> degS >> nLayers;
-    // ensure consistency: degH == nLayers-1
-    int degV = nLayers - 1;   // vertical degree
-    int degU = degS;          // horizontal degree
-
-    // build a uniform, clamped knot‐vector in U
-    Geometry::DoubleVector knotsU;
-    knotsU.insert(knotsU.end(), degU + 1, 0.0);
-    knotsU.insert(knotsU.end(), degU + 1, 1.0);
-
-    // build a uniform, clamped knot‐vector in V
-    Geometry::DoubleVector knotsV;
-    knotsV.insert(knotsV.end(), degV + 1, 0.0);
-    knotsV.insert(knotsV.end(), degV + 1, 1.0);
-
-    // compute control‐point counts
-    num_cols[0][side] = degU + 1;
-    num_rows[0][side] = nLayers;
-
-    // read the (nCtrlV × nCtrlU) grid of 3D points
-    Geometry::PointVector ctrl;
-    ctrl.resize(num_cols[0][side] * num_rows[0][side]);
-    for (size_t i = 0; i < num_rows[0][side]; ++i) {
-      for (size_t j = 0; j < num_cols[0][side]; ++j) {
-        double x, y, z;
-        in >> x >> y >> z;
-        ctrl[j * num_rows[0][side] + i] = { x, y, z };
-      }
-    }
-
-    // construct & store the B‑spline surface
-    ribbons[0].emplace_back(degU, degV, knotsU, knotsV, ctrl);
-  }
-  
-  std::vector<double> multipliers(num_sides[0]);
-  for (size_t i = 0; i < num_sides[0]; ++i) {
-    in >> multipliers[i];
-  }
-
+  std::vector<std::vector<Ribbon> > file_ribbons(1);
   // A generalized Bezier ribbon is blended with its own degree in both
   // directions: the cross-degree of a side is its degree.
-  std::vector<std::vector<size_t>> cross_degrees(1);
-  for (const auto& rib : ribbons[0]) {
-    cross_degrees[0].push_back(rib.basisU().degree());
-  }
-  const Eigen::Vector3d central_cp = ccp;
-  load_ribbons(ribbons, params, cross_degrees, &central_cp);
+  std::vector<std::vector<size_t> > cross_degrees(1);
+  for (size_t side = 0; side < side_count; ++side) {
+    size_t degU = 0, layers = 0;
+    if (!in.count(degU, 1, "the degree of a side") || !in.count(layers, 1, "the number of layers of a side")) {
+      return false;
+    }
+    const size_t degV = layers - 1; // vertical degree
 
-  return true;
+    // the layers, each with degU + 1 control points
+    Geometry::PointVector ctrl;
+    if (!in.grid(ctrl, layers, degU + 1)) { return false; }
+
+    // construct & store the B-spline surface
+    file_ribbons[0].emplace_back(degU, degV, read_util::bezierKnots(degU), read_util::bezierKnots(degV), ctrl);
+    cross_degrees[0].push_back(degU);
+  }
+
+  // (The multipliers that follow the sides are not used, and not read.)
+
+  const Eigen::Vector3d central_cp(ccp[0], ccp[1], ccp[2]);
+  return load_ribbons(file_ribbons, params, cross_degrees, &central_cp);
 }

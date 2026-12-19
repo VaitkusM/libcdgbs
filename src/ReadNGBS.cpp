@@ -1,5 +1,5 @@
 #include "libcdgbs/SurfGBS.hpp"
-#include <fstream>
+#include "ReadUtil.hpp"
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -17,124 +17,96 @@ using namespace libcdgbs;
 // the sides and are applied in the form InputParams::constraint_form. The
 // "control vector mode" and the list of control vectors are kept
 // (input_control_vector_mode, input_control_vectors) but not interpreted.
+// Nothing is changed unless the whole file can be read (ReadUtil.hpp).
 bool SurfGBS::readNGBS(const std::string& filename, const InputParams& params)
 {
-  std::ifstream in(filename);
-  if (!in) {
-    std::cerr << "Cannot open file\n";
+  read_util::Input in(filename, "ngbs");
+  if (!in.opened()) { return false; }
+
+  // The first line is a comment (starting with #).
+  if (!in.skipLine("the comment line")) { return false; }
+
+  // Settings that are not used, except for the control vector mode.
+  int dom_type = 0, autohs = 0, mu = 0, cvmode = 0;
+  double dom_res = 0.0, bd_res = 0.0, ahsa = 0.0, ahsr = 0.0;
+  if (!in.integer(dom_type, "the domain type") || !in.number(dom_res, "the domain resolution") ||
+      !in.number(bd_res, "the boundary resolution") || !in.integer(autohs, "the h-split flag") ||
+      !in.number(ahsa, "the h-split angle") || !in.number(ahsr, "the h-split ratio") ||
+      !in.integer(mu, "the mu type") || !in.integer(cvmode, "the control vector mode")) {
     return false;
   }
 
-  // Read in first line starting with #
-  std::string line;
-  std::getline(in, line);
-
-  int dom_type;
-  double dom_res, bd_res;
-  in >> dom_type >> dom_res >> bd_res;
-
-  int autohs;
-  double ahsa, ahsr;
-  in >> autohs >> ahsa >> ahsr;
-
-  int mu, cvmode;
-  in >> mu >> cvmode;
-
-  in >> num_loops;
-  ribbons.resize(num_loops);
-  num_sides.resize(num_loops);
-  num_rows.resize(num_loops);
-  num_cols.resize(num_loops);
-  std::vector<std::vector<size_t>> cross_degrees(num_loops); // h-degree of each side
-  std::vector<std::vector<RibbonScalars>> file_scalars(num_loops); // per input ribbon
-  std::vector<std::vector<std::vector<ControlVector>>> file_cvs(num_loops);
-  for (size_t loop = 0; loop < num_loops; ++loop) {
-    in >> num_sides[loop];
-    num_rows[loop].resize(num_sides[loop]);
-    num_cols[loop].resize(num_sides[loop]);
-    for (size_t side = 0; side < num_sides[loop]; ++side) {
-      int degH, degS, nLayers;
-      in >> degS >> degH >> nLayers;
-      // Bezier cross-degree of the blend functions of this side
+  size_t loop_count = 0;
+  if (!in.count(loop_count, 1, "the number of loops")) { return false; }
+  std::vector<std::vector<Ribbon> > file_ribbons(loop_count);
+  std::vector<std::vector<size_t> > cross_degrees(loop_count); // h-degree of each side
+  std::vector<std::vector<RibbonScalars> > file_scalars(loop_count); // per input ribbon
+  std::vector<std::vector<std::vector<ControlVector> > > file_cvs(loop_count);
+  for (size_t loop = 0; loop < loop_count; ++loop) {
+    size_t side_count = 0;
+    if (!in.count(side_count, 1, "the number of sides of a loop")) { return false; }
+    for (size_t side = 0; side < side_count; ++side) {
+      size_t degU = 0, layers = 0;
+      long long degH = 0;
+      if (!in.count(degU, 1, "the s-degree of a side") ||
+          !in.integer(degH, -read_util::max_cross_degree, read_util::max_cross_degree, "the h-degree of a side") ||
+          !in.count(layers, 1, "the number of layers of a side")) {
+        return false;
+      }
+      // Bezier cross-degree of the blend functions of this side (0: not given)
       cross_degrees[loop].push_back(degH > 0 ? size_t(degH) : 0);
-      int degV = nLayers - 1;   // vertical degree
-      int degU = degS;          // horizontal degree
+      const size_t degV = layers - 1; // vertical degree
 
-      // read full knot‐vector line for U
-      in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-      std::string knotLine;
-      std::getline(in, knotLine);
-      std::istringstream ksi(knotLine);
-      Geometry::DoubleVector knotsU{
-          std::istream_iterator<double>(ksi),
-          std::istream_iterator<double>()
-      };
-
-      // read h-splits
-      double hsl, hsr;
-      in >> hsl >> hsr;
-
-      // build a uniform, clamped knot‐vector in V
-      Geometry::DoubleVector knotsV;
-      knotsV.insert(knotsV.end(), degV + 1, 0.0);
-      knotsV.insert(knotsV.end(), degV + 1, 1.0);
-
-      // compute control‐point counts
-      num_cols[loop][side] = knotsU.size() - degU - 1;
-      num_rows[loop][side] = nLayers;
-
-      // read the (nCtrlV × nCtrlU) grid of 3D points
-      Geometry::PointVector ctrl;
-      ctrl.resize(num_cols[loop][side] * num_rows[loop][side]);
-      for (size_t i = 0; i < num_rows[loop][side]; ++i) {
-        for (size_t j = 0; j < num_cols[loop][side]; ++j) {
-          double x, y, z;
-          in >> x >> y >> z;
-          ctrl[j * num_rows[loop][side] + i] = { x, y, z };
-        }
+      // the knot vector in U: the next line
+      Geometry::DoubleVector knotsU;
+      size_t columns = 0;
+      if (!in.line(knotsU, "the knot vector of a side") || !read_util::sideKnots(in, knotsU, degU, columns)) {
+        return false;
       }
 
-      // construct & store the B‑spline surface
-      ribbons[loop].emplace_back(degU, degV, knotsU, knotsV, ctrl);
+      // h-splits (not used)
+      double hsl = 0.0, hsr = 0.0;
+      if (!in.number(hsl, "an h-split") || !in.number(hsr, "an h-split")) { return false; }
 
-      // Ribbon CPs
-      int rcp_n, rcp_deg;
-      double rcp_w;
-      in >> rcp_n >> rcp_w >> rcp_deg;
-      if(rcp_n > 0) {
-        std::vector<Eigen::Vector3d> rcp(rcp_n);
-        for (size_t i = 0; i < rcp_n; ++i) {
-          double x, y, z;
-          in >> x >> y >> z;
-          rcp[i] = { x, y, z };
-        }
+      // the layers, each with as many control points as the knots define
+      Geometry::PointVector ctrl;
+      if (!in.grid(ctrl, layers, columns)) { return false; }
+
+      // construct & store the B-spline surface
+      file_ribbons[loop].emplace_back(degU, degV, knotsU, read_util::bezierKnots(degV), ctrl);
+
+      // Ribbon CPs (not used)
+      int rcp_n = 0, rcp_deg = 0;
+      double rcp_w = 0.0;
+      if (!in.integer(rcp_n, "the number of ribbon control points") || !in.number(rcp_w, "the ribbon control point weight") ||
+          !in.integer(rcp_deg, "the ribbon control point degree")) {
+        return false;
+      }
+      for (int i = 0; i < rcp_n; ++i) {
+        Geometry::Point3D unused;
+        if (!in.point(unused, "a ribbon control point")) { return false; }
       }
 
       // alpha-beta splines
-      int alpha_deg, beta_deg;
-      in >> alpha_deg; beta_deg = alpha_deg;
-      // read full knot‐vector line for alpha
-      in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-      knotLine.clear();
-      std::getline(in, knotLine);
-      ksi = std::istringstream(knotLine);
-      Geometry::DoubleVector alpha_knots{
-          std::istream_iterator<double>(ksi),
-          std::istream_iterator<double>()
-      };
-
-      if (!in || alpha_deg < 0 || alpha_knots.size() < static_cast<size_t>(alpha_deg) + 2) {
-        std::cerr << "Error: the alpha/beta functions of loop " << loop << " side " << side
-                  << " cannot be read\n";
-        return false;
+      int alpha_deg = 0;
+      if (!in.integer(alpha_deg, "the degree of the alpha/beta functions")) { return false; }
+      // the knot vector of alpha and beta: the next line
+      Geometry::DoubleVector alpha_knots;
+      if (!in.line(alpha_knots, "the knot vector of the alpha/beta functions")) { return false; }
+      if (alpha_deg < 0 || alpha_knots.size() < static_cast<size_t>(alpha_deg) + 2) {
+        std::ostringstream text;
+        text << "the alpha/beta functions of loop " << loop << " side " << side << " cannot be read: degree "
+             << alpha_deg << " with " << alpha_knots.size() << " knots";
+        return in.failLine(text.str());
       }
-      auto alpha_ncp = alpha_knots.size() - alpha_deg - 1;
+      const size_t alpha_ncp = alpha_knots.size() - alpha_deg - 1;
       std::vector<double> alpha_cps(alpha_ncp), beta_cps(alpha_ncp);
       for (size_t i = 0; i < alpha_ncp; ++i) {
-        double alpha, beta, zero;
-        in >> alpha >> beta >> zero;
-        alpha_cps[i] = alpha;
-        beta_cps[i] = beta;
+        double zero = 0.0;
+        if (!in.number(alpha_cps[i], "an alpha coefficient") || !in.number(beta_cps[i], "a beta coefficient") ||
+            !in.number(zero, "the third number of an alpha/beta coefficient")) {
+          return false;
+        }
       }
       RibbonScalars scalars;
       scalars.degree = static_cast<size_t>(alpha_deg);
@@ -145,24 +117,23 @@ bool SurfGBS::readNGBS(const std::string& filename, const InputParams& params)
 
       // Control Vectors
       int cv_n = 0;
-      in >> cv_n;
+      if (!in.integer(cv_n, "the number of control vectors")) { return false; }
       file_cvs[loop].emplace_back();
       for (int i = 0; i < cv_n; ++i) {
-        double u, x, y, z;
-        in >> u >> x >> y >> z;
+        double u = 0.0;
+        Geometry::Point3D v;
+        if (!in.number(u, "the parameter of a control vector") || !in.point(v, "a control vector")) { return false; }
         ControlVector cv;
         cv.s = u;
-        cv.vector = Geometry::Vector3D(x, y, z);
+        cv.vector = Geometry::Vector3D(v[0], v[1], v[2]);
         file_cvs[loop].back().push_back(cv);
-      }
-      if (!in) {
-        std::cerr << "Error: unexpected end of loop " << loop << " side " << side << "\n";
-        return false;
       }
     }
   }
 
-  load_ribbons(ribbons, params, cross_degrees);
+  // (The interior control points that may follow are not read.)
+
+  if (!load_ribbons(file_ribbons, params, cross_degrees)) { return false; }
   input_control_vector_mode = cvmode;
   input_control_vectors = file_cvs;
 

@@ -20,25 +20,51 @@ layouts are in [format_specs/](format_specs/).
 
 Every reader takes the file name and a `SurfGBS::InputParams`, loads the
 ribbons (merging smooth corners unless that is switched off) and returns
-`false` if the file cannot be opened. The readers do not validate their
-input: only `readMGBS` and, for part of the file, `readNGBS` detect a
-malformed or truncated file. The other readers return `true` on a damaged
-file or fail in an undefined way (a crash, or a run that does not end). The cross-degree of the input is used
+`true`. The cross-degree of the input is used
 unless `InputParams::cross_degree` sets another
 ([blending.md](blending.md#cross-degree)).
+
+### Validation
+
+A reader parses the whole file before it changes anything. It returns
+`false`, with a message on `std::cerr` that names the file, the format and
+the line, and leaves the `SurfGBS` object as it was, if
+
+- the file cannot be opened, or ends before everything the format requires
+  has been read;
+- something that is not a finite number stands where a number is expected
+  (also on a knot line, which may hold nothing but its knots);
+- a number of loops, sides or layers is less than 1, the degree of a side
+  along the boundary is less than 1 (in `.mlp`: a side has fewer than two
+  control points), or a count is larger than the file could hold;
+- an h-degree in the header of a side is outside -100 ... 100 (the limit is
+  `read_util::max_cross_degree` in `src/ReadUtil.hpp`);
+- the knots of a side are fewer than `2 * (s-degree + 1)`, decrease, or
+  span no parameter interval;
+- the `alpha` and `beta` functions of a side of an `.ngbs` file have a
+  negative degree or fewer knots than their degree + 2;
+- a closed ribbon of an `.mgbs` file does not meet its conditions (see the
+  note below and the format specification), or the two resolutions at the
+  end of an `.mgbs` file are missing.
+
+The check is one of form. A file that passes can still describe ribbons
+that do not make a patch (sides that do not meet, a loop of one side); such
+input is not detected by the readers. Parts of a file that are not used are
+checked only as far as they have to be read to reach what follows them.
 
 Notes on what is read:
 
 - **`.mgbs`.** A side whose knot line is not clamped is a closed (periodic)
   ribbon; it must be the only side of its loop, and the loop must not be
   the perimeter. The two resolutions at the end of the file must be present
-  and are not used. An h-degree of 0 in the header of a side (also in
-  `.gbs` and `.ngbs`) means "not given": `2 * layers - 1` is used.
+  and are not used. An h-degree of 0, or a negative one, in the header of
+  a side (also in `.gbs` and `.ngbs`) means "not given": `2 * layers - 1`
+  is used.
 - **`.gbs`.** The optional trailer after the `#` line can flag the last
   layer of a side as a row of "ribbon control points", which is not part of
   the blend surface; such layers are dropped (in `DoubleVB.gbs`, on four sides). The other
   values of the trailer and the four values at the start of the file are
-  not used.
+  not used. A trailer that is not complete is ignored as a whole.
 - **`.ngbs`.** The ribbons are direction blends, and the `alpha` and `beta`
   functions stored with them are applied as constraints
   ([constrained-ribbons.md](constrained-ribbons.md)): for a side whose
@@ -50,8 +76,8 @@ Notes on what is read:
   interpreted. The other values of the header, the h-splits and the ribbon
   control points are read and not used; the interior control points at the
   end of the file are not read.
-- **`.cgb`.** The four values at the start of the file and the multipliers
-  at its end are not used.
+- **`.cgb`.** The four values at the start of the file are not used; the
+  multipliers at its end are not read.
 - **`.gbp`.** A patch of degree `d` gives every side a Bézier ribbon of
   degree `d` with `(d + 1) / 2` layers (rounded down).
 - **`.mlp`.** The two numbers at the start of every control point line are

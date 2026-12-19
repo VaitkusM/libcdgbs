@@ -1,7 +1,5 @@
 #include "libcdgbs/SurfGBS.hpp"
-#include <fstream>
-#include <iostream>
-#include <sstream>
+#include "ReadUtil.hpp"
 #include <string>
 #include <vector>
 #include <array>
@@ -12,84 +10,59 @@
 
 using namespace libcdgbs;
 
+// See doc/format_specs/mgbs_format.txt. Nothing is changed unless the whole
+// file can be read (ReadUtil.hpp).
 bool SurfGBS::readMGBS(const std::string& filename, const InputParams& params)
 {
-  std::ifstream in(filename);
-  if (!in) {
-    std::cerr << "Cannot open file\n";
-    return false;
-  }
+  read_util::Input in(filename, "mgbs");
+  if (!in.opened()) { return false; }
 
-  std::vector<std::vector<Ribbon> > ribbons;
-  size_t num_loops;
-  std::vector<size_t> num_sides;
-  std::vector<std::vector<size_t>> num_rows;
-  std::vector<std::vector<size_t>> num_cols;
-  std::vector<std::vector<size_t>> cross_degrees; // h-degree of each side
-
-  ribbons.clear();
-  num_sides.clear();
-  num_rows.clear();
-  num_cols.clear();
-
-  in >> num_loops;                          // <# of loops>
-  ribbons.resize(num_loops);
-  std::vector<bool> periodic_loops(num_loops, false); // closed-ribbon loops
-  num_sides.resize(num_loops);
-  num_rows.resize(num_loops);
-  num_cols.resize(num_loops);
-  cross_degrees.resize(num_loops);
-  for (size_t loop = 0; loop < num_loops; ++loop) {
-    in >> num_sides[loop];                // <# of ribbons in loop li>
-    num_rows[loop].resize(num_sides[loop]);
-    num_cols[loop].resize(num_sides[loop]);
-    for (size_t side = 0; side < num_sides[loop]; ++side) {
-      int degH, degS, nLayers, zero;
-      in >> degH >> degS >> nLayers >> zero;
+  size_t loop_count = 0;
+  if (!in.count(loop_count, 1, "the number of loops")) { return false; }   // <# of loops>
+  std::vector<std::vector<Ribbon> > file_ribbons(loop_count);
+  std::vector<bool> periodic_loops(loop_count, false); // closed-ribbon loops
+  std::vector<std::vector<size_t> > cross_degrees(loop_count); // h-degree of each side
+  for (size_t loop = 0; loop < loop_count; ++loop) {
+    size_t side_count = 0;
+    if (!in.count(side_count, 1, "the number of sides of a loop")) { return false; }
+    for (size_t side = 0; side < side_count; ++side) {
       // degH is the Bezier cross-degree of the blend functions (used
-      // unless InputParams::cross_degree overrides it); the ribbon
-      // surface itself has the V degree of its layers.
+      // unless InputParams::cross_degree overrides it; 0: not given); the
+      // ribbon surface itself has the V degree of its layers.
+      long long degH = 0;
+      size_t degU = 0, layers = 0;
+      int zero = 0;
+      if (!in.integer(degH, -read_util::max_cross_degree, read_util::max_cross_degree, "the h-degree of a side") ||
+          !in.count(degU, 1, "the s-degree of a side") ||
+          !in.count(layers, 1, "the number of layers of a side") ||
+          !in.integer(zero, "the fourth number of a side header")) {
+        return false;
+      }
       cross_degrees[loop].push_back(degH > 0 ? size_t(degH) : 0);
-      int degV = nLayers - 1;   // vertical degree
-      int degU = degS;          // horizontal degree
+      const size_t degV = layers - 1; // vertical degree
+      const int nLayers = static_cast<int>(layers);
 
-      // read full knot‐vector line for U
-      in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-      std::string knotLine;
-      std::getline(in, knotLine);
-      std::istringstream ksi(knotLine);
-      Geometry::DoubleVector knotsU{
-          std::istream_iterator<double>(ksi),
-          std::istream_iterator<double>()
-      };
+      // the knot vector in U: the next line
+      Geometry::DoubleVector knotsU;
+      if (!in.line(knotsU, "the knot vector of a side")) { return false; }
 
       // A closed (periodic) ribbon is recognized by its knot line: K
       // increasing knots without the degU + 1 equal leading knots of a
       // clamped ribbon. It carries K points per layer, the last one
       // repeating the first, i.e. K - 1 distinct control columns on a
       // period of K - 1 knot spans (convention: SurfGBS::makePeriodicRibbon).
-      bool clamped = knotsU.size() > static_cast<size_t>(degU);
-      for (int k = 1; clamped && k <= degU; ++k) {
+      bool clamped = knotsU.size() > degU;
+      for (size_t k = 1; clamped && k <= degU; ++k) {
         clamped = (knotsU[k] == knotsU[0]);
       }
       if (!clamped) {
         const size_t count = knotsU.size(); // points per layer in the file
-        if (loop == 0 || num_sides[loop] != 1 || count < 4 || nLayers < 1) {
-          std::cerr << "Error: unclamped knots are only valid for a closed ribbon, which must "
-                    << "be the single side of an inner loop (>= 3 control columns)\n";
-          return false;
+        if (loop == 0 || side_count != 1 || count < 4) {
+          return in.failLine("unclamped knots are only valid for a closed ribbon, which must "
+                             "be the single side of an inner loop (>= 3 control columns)");
         }
-        Geometry::PointVector file_points(count * nLayers);
-        for (int i = 0; i < nLayers; ++i) {
-          for (size_t j = 0; j < count; ++j) {
-            double x, y, z;
-            if (!(in >> x >> y >> z)) {
-              std::cerr << "Error: unexpected end of a closed ribbon's control points\n";
-              return false;
-            }
-            file_points[j * nLayers + i] = {x, y, z};
-          }
-        }
+        Geometry::PointVector file_points;
+        if (!in.grid(file_points, layers, count)) { return false; }
         // The repeated last column must close the ribbon.
         double scale = 0.0, gap = 0.0;
         for (int i = 0; i < nLayers; ++i) {
@@ -99,54 +72,34 @@ bool SurfGBS::readMGBS(const std::string& filename, const InputParams& params)
           }
         }
         if (gap > 1e-6 * scale) {
-          std::cerr << "Error: a closed ribbon's last control column must repeat the first\n";
-          return false;
+          return in.fail("a closed ribbon's last control column must repeat the first");
         }
         file_points.resize((count - 1) * nLayers); // drop the repeated column
         try {
-          ribbons[loop].push_back(makePeriodicRibbon(degU, knotsU, file_points, nLayers));
+          file_ribbons[loop].push_back(makePeriodicRibbon(degU, knotsU, file_points, nLayers));
         }
         catch (const std::invalid_argument& e) {
-          std::cerr << "Error: " << e.what() << "\n";
-          return false;
+          return in.fail(e.what());
         }
-        num_cols[loop][side] = ribbons[loop].back().numControlPoints()[0];
-        num_rows[loop][side] = nLayers;
         periodic_loops[loop] = true;
         continue;
       }
 
-      // build a uniform, clamped knot‐vector in V
-      Geometry::DoubleVector knotsV;
-      knotsV.insert(knotsV.end(), degV + 1, 0.0);
-      knotsV.insert(knotsV.end(), degV + 1, 1.0);
-
-      // compute control‐point counts
-      num_cols[loop][side] = knotsU.size() - degU - 1;
-      num_rows[loop][side] = nLayers;
-
-      // read the (nCtrlV × nCtrlU) grid of 3D points
+      // the layers, each with as many control points as the knots define
+      size_t columns = 0;
       Geometry::PointVector ctrl;
-      ctrl.resize(num_cols[loop][side] * num_rows[loop][side]);
-      for (size_t i = 0; i < num_rows[loop][side]; ++i) {
-        for (size_t j = 0; j < num_cols[loop][side]; ++j) {
-          double x, y, z;
-          in >> x >> y >> z;
-          ctrl[j*num_rows[loop][side] + i] = {x, y, z};
-        }
-      }
+      if (!read_util::sideKnots(in, knotsU, degU, columns) || !in.grid(ctrl, layers, columns)) { return false; }
 
-      // construct & store the B‑spline surface
-      ribbons[loop].emplace_back(degU, degV, knotsU, knotsV, ctrl);
+      // construct & store the B-spline surface
+      file_ribbons[loop].emplace_back(degU, degV, knotsU, read_util::bezierKnots(degV), ctrl);
     }
   }
 
-  int sideRes, meshRes;
-  // read the last two ints
-  if (!(in >> sideRes >> meshRes)) {
-    std::cerr << "Missing side/mesh resolution\n";
+  // The two resolutions that end the file (not used, but required).
+  int sideRes = 0, meshRes = 0;
+  if (!in.integer(sideRes, "the side resolution") || !in.integer(meshRes, "the mesh resolution")) {
     return false;
   }
 
-  return load_ribbons(ribbons, params, cross_degrees, nullptr, periodic_loops);
+  return load_ribbons(file_ribbons, params, cross_degrees, nullptr, periodic_loops);
 }

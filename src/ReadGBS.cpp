@@ -1,47 +1,31 @@
 #include "libcdgbs/SurfGBS.hpp"
-#include <fstream>
-#include <iostream>
-#include <sstream>
+#include "ReadUtil.hpp"
+#include <algorithm>
 #include <string>
 #include <vector>
-#include <array>
 
 using namespace libcdgbs;
 
+// See doc/format_specs/gbs_format.txt. Nothing is changed unless the whole
+// file can be read (ReadUtil.hpp).
 bool SurfGBS::readGBS(const std::string& filename, const InputParams& params)
 {
-  std::ifstream in(filename);
-  if (!in) {
-    std::cerr << "Cannot open file\n";
+  read_util::Input in(filename, "gbs");
+  if (!in.opened()) { return false; }
+
+  // Settings that are not used.
+  int cw_type = 0, dom_type = 0;
+  double par_dil = 0.0, dom_tol = 0.0;
+  if (!in.integer(cw_type, "the central weight type") || !in.integer(dom_type, "the domain type") ||
+      !in.number(par_dil, "the parameter dilation") || !in.number(dom_tol, "the domain tolerance")) {
     return false;
   }
 
-  int cw_type, dom_type;
-  double par_dil, dom_tol;
-  in >> cw_type >> dom_type >> par_dil >> dom_tol;
+  size_t side_count = 0;
+  if (!in.count(side_count, 1, "the number of sides")) { return false; }   // <# of ribbons>
 
-  std::vector<std::vector<Ribbon> > ribbons;
-  const size_t num_loops = 1;
-  std::vector<size_t> num_sides;
-  std::vector<std::vector<size_t>> num_rows;
-  std::vector<std::vector<size_t>> num_cols;
-
-  ribbons.clear();
-  num_sides.clear();
-  num_rows.clear();
-  num_cols.clear();
-
-  ribbons.resize(1);
-  num_sides.resize(1);
-  num_rows.resize(1);
-  num_cols.resize(1);
-
-  in >> num_sides[0];                // <# of ribbons>
-  num_rows[0].resize(num_sides[0]);
-  num_cols[0].resize(num_sides[0]);
-
-  Eigen::Vector3d ccp;
-  in >> ccp(0) >> ccp(1) >> ccp(2);   // <ccp_x> <ccp_y> <ccp_z>
+  Geometry::Point3D ccp;
+  if (!in.point(ccp, "the central control point")) { return false; }       // <ccp_x> <ccp_y> <ccp_z>
 
   // The trailer (after all sides; see gbs_format.txt) can flag the
   // LAST layer of a side as a "Ribbon CP" row that is NOT part of the
@@ -52,91 +36,74 @@ bool SurfGBS::readGBS(const std::string& filename, const InputParams& params)
   //   <RibCP flag (0/1)> x n
   //   <curve res> <mesh res> <harmonic levels>   (ignored)
   struct RawSide {
-    int degU = 3;
-    int degH = 0; // Bezier cross-degree of the blend functions
-    int layers = 1;
+    size_t degU = 3;
+    size_t degH = 0; // Bezier cross-degree of the blend functions (0: not given)
+    size_t layers = 1;
+    size_t columns = 0;
     Geometry::DoubleVector knotsU;
-    std::vector<std::array<double, 3>> pts; // row-major (layer rows)
+    Geometry::PointVector pts; // pts[column * layers + layer]
   };
-  std::vector<RawSide> raw(num_sides[0]);
+  std::vector<RawSide> raw(side_count);
 
-  for (size_t side = 0; side < num_sides[0]; ++side) {
+  for (size_t side = 0; side < side_count; ++side) {
     RawSide& r = raw[side];
-    int degS, degH;
     // Spec order (gbs_format.txt): s-degree, h-degree, layer count.
     // The s-degree is the U (along-boundary) degree; the vertical
     // degree of the ribbon surface follows the layer count, and the
     // h-degree is the cross-degree of the blend functions.
-    in >> degS >> degH >> r.layers;
-    r.degU = degS;
-    r.degH = degH;
-
-    // read full knot‐vector line for U
-    in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-    std::string knotLine;
-    std::getline(in, knotLine);
-    std::istringstream ksi(knotLine);
-    r.knotsU = Geometry::DoubleVector{
-        std::istream_iterator<double>(ksi),
-        std::istream_iterator<double>()
-    };
-
-    const size_t ncols = r.knotsU.size() - r.degU - 1;
-    r.pts.resize(ncols * r.layers);
-    for (size_t i = 0; i < size_t(r.layers); ++i) {
-      for (size_t j = 0; j < ncols; ++j) {
-        double x, y, z;
-        in >> x >> y >> z;
-        r.pts[i * ncols + j] = { x, y, z };
-      }
+    long long degH = 0;
+    if (!in.count(r.degU, 1, "the s-degree of a side") ||
+        !in.integer(degH, -read_util::max_cross_degree, read_util::max_cross_degree, "the h-degree of a side") ||
+        !in.count(r.layers, 1, "the number of layers of a side")) {
+      return false;
     }
+    r.degH = degH > 0 ? size_t(degH) : 0;
+
+    // the knot vector in U: the next line
+    if (!in.line(r.knotsU, "the knot vector of a side") || !read_util::sideKnots(in, r.knotsU, r.degU, r.columns)) {
+      return false;
+    }
+
+    // the layers, each with as many control points as the knots define
+    if (!in.grid(r.pts, r.layers, r.columns)) { return false; }
   }
 
   // Optional trailer: '#', RibCP weights, RibCP flags. A flagged
-  // side's last layer is dropped (Ribbon CPs ignored for now).
-  std::vector<int> ribbon_cp(num_sides[0], 0);
+  // side's last layer is dropped (Ribbon CPs ignored for now). A trailer
+  // that is not complete is ignored as a whole.
+  std::vector<int> ribbon_cp(side_count, 0);
   {
+    std::istream& rest = in.stream();
     std::string marker;
-    if (in >> marker && marker == "#") {
-      std::vector<double> ribcp_weights(num_sides[0], 1.0);
+    if (rest >> marker && marker == "#") {
+      std::vector<double> ribcp_weights(side_count, 1.0);
       bool ok = true;
-      for (size_t i = 0; ok && i < num_sides[0]; ++i)
-        ok = bool(in >> ribcp_weights[i]);
-      for (size_t i = 0; ok && i < num_sides[0]; ++i)
-        ok = bool(in >> ribbon_cp[i]);
+      for (size_t i = 0; ok && i < side_count; ++i)
+        ok = bool(rest >> ribcp_weights[i]);
+      for (size_t i = 0; ok && i < side_count; ++i)
+        ok = bool(rest >> ribbon_cp[i]);
       if (!ok)
         std::fill(ribbon_cp.begin(), ribbon_cp.end(), 0);
     }
   }
 
-  std::vector<std::vector<size_t>> cross_degrees(1);
-  for (size_t side = 0; side < num_sides[0]; ++side) {
+  std::vector<std::vector<Ribbon> > file_ribbons(1);
+  std::vector<std::vector<size_t> > cross_degrees(1);
+  for (size_t side = 0; side < side_count; ++side) {
     const RawSide& r = raw[side];
-    cross_degrees[0].push_back(r.degH > 0 ? size_t(r.degH) : 0);
-    const size_t ncols = r.knotsU.size() - r.degU - 1;
-    const int rows = std::max(1, r.layers - (ribbon_cp[side] ? 1 : 0));
-    const int degV = rows - 1;
+    cross_degrees[0].push_back(r.degH);
+    const size_t rows = std::max<size_t>(1, r.layers - (ribbon_cp[side] ? 1 : 0));
+    const size_t degV = rows - 1;
 
-    Geometry::DoubleVector knotsV;
-    knotsV.insert(knotsV.end(), degV + 1, 0.0);
-    knotsV.insert(knotsV.end(), degV + 1, 1.0);
-
-    num_cols[0][side] = ncols;
-    num_rows[0][side] = rows;
-
-    Geometry::PointVector ctrl;
-    ctrl.resize(ncols * size_t(rows));
-    for (size_t i = 0; i < size_t(rows); ++i)
-      for (size_t j = 0; j < ncols; ++j) {
-        const auto& q = r.pts[i * ncols + j];
-        ctrl[j * size_t(rows) + i] = { q[0], q[1], q[2] };
+    Geometry::PointVector ctrl(r.columns * rows);
+    for (size_t i = 0; i < rows; ++i)
+      for (size_t j = 0; j < r.columns; ++j) {
+        ctrl[j * rows + i] = r.pts[j * r.layers + i];
       }
 
-    ribbons[0].emplace_back(r.degU, degV, r.knotsU, knotsV, ctrl);
+    file_ribbons[0].emplace_back(r.degU, degV, r.knotsU, read_util::bezierKnots(degV), ctrl);
   }
 
-  const Eigen::Vector3d central_cp = ccp;
-  load_ribbons(ribbons, params, cross_degrees, &central_cp);
-
-  return true;
+  const Eigen::Vector3d central_cp(ccp[0], ccp[1], ccp[2]);
+  return load_ribbons(file_ribbons, params, cross_degrees, &central_cp);
 }
