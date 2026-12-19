@@ -36,9 +36,15 @@ periodic parameter of the loop.
 
 The window on a neighbour is given by the *h-width* of the side towards
 that neighbour: the fraction of the neighbour's curve parameter range that
-the window covers, counted from the shared corner. A width of 1 is the whole
-neighbour. `SurfGBS::h_widths[loop][side]` holds the widths towards the
-previous and the next side. They are set in one of three ways:
+the window covers, counted from the shared corner. With the width `w` the
+window is `t` in `[1 - w, 1]` on the previous side and `t` in `[0, w]` on
+the next side. A boundary sample at the edge of a window belongs to it
+(within 1e-9 in `t`); windows end at samples, the automatic ones by
+construction and those from the knots at the joints of merged ribbons. A
+width of 1 is therefore the whole neighbour, far corner included, and gives
+the same parameters as no widths at all. `SurfGBS::h_widths[loop][side]`
+holds the widths towards the previous and the next side. They are set in
+one of three ways:
 
 | Setting | Widths |
 |---|---|

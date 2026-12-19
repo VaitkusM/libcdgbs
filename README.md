@@ -426,7 +426,18 @@ For users of earlier versions:
   (`merge_angle_tolerance`); the earlier threshold was 0.001 degrees.
 - `restrict_params` now takes the h-widths from the knots and is off by
   default. Earlier it capped the window on a merged neighbour at its
-  adjacent ribbon and was on by default.
+  adjacent ribbon and was on by default. With Bézier ribbons, merged or
+  not, and `use_h_widths` off, a single-loop patch has the same result as
+  with the earlier option.
+- The boundary sample at the edge of an h-width window belongs to the
+  window, on the previous side as on the next. Earlier the edge sample of
+  the window on the previous side was left out, so that a width of 1 was
+  not the whole neighbour; results with h-widths in effect differ slightly
+  (of the order of 1e-4 of the size of the patch), and the holes of a
+  multi-loop patch can move by a similar amount.
+- The helper patch that carries the holes into the domain has the
+  automatic h-widths whatever the settings of the patch; earlier it capped
+  its windows on merged perimeter sides.
 - The base-refined weights are the default (`base_refined_mu`). Patches of
   ribbons with more control columns than twice their layers differ from
   earlier results unless `--cornermu` is given.

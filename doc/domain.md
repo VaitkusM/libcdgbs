@@ -62,7 +62,11 @@ happens next:
 
 The helper patch always uses the developed perimeter, the automatic
 h-widths and the default mesh parameters, whatever is set for the patch
-itself.
+itself: neither `use_h_widths`, `restrict_params` nor widths written to
+`h_widths` change where the holes are placed. (Up to December 2026 the
+helper patch capped its windows at the adjacent ribbon of a merged
+perimeter side; hole patches with merged perimeter sides were placed
+slightly differently then, and that placement is no longer available.)
 
 ### The fit
 

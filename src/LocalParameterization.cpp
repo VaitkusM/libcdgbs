@@ -39,6 +39,17 @@ bool SurfGBS::compute_harmonic_parameters()
 {
   // The h-widths count if they are switched on, or set from the knots.
   const bool widths_on = h_widths_in_effect();
+  // The window of a side on a neighbour: the part of the neighbour within
+  // the h-width w (a fraction of its parameter interval) of the shared
+  // corner, i.e. t in [1 - w, 1] on the previous side and t in [0, w] on the
+  // next one. The boundary sample at the edge of a window belongs to it
+  // (windows end at samples: the automatic ones by construction, those from
+  // the knots at the joints of merged ribbons), so a width of 1 is the
+  // whole neighbour, the same as no widths at all. The tolerance keeps
+  // that independent of rounding in 1 - w.
+  const double window_tolerance = 1e-9;
+  const auto in_window_prev = [&](double t, double w) { return !widths_on || t >= 1.0 - w - window_tolerance; };
+  const auto in_window_next = [&](double t, double w) { return !widths_on || t <= w + window_tolerance; };
   //Initialize
   s_coords.clear();
   s_coords.resize(meshDomain.n_vertices());
@@ -115,9 +126,7 @@ bool SurfGBS::compute_harmonic_parameters()
             // corner, see set_knot_span_h_widths), else the whole side.
             const double hw = widths_on ? h_widths[loop][side][0] : 1.0;
             const double w = hw;
-            const bool keep =
-              (!widths_on ||
-               t > 1.0 - h_widths[loop][side][0]);
+            const bool keep = in_window_prev(t, hw);
             if (keep) {
               side_pts_m1.push_back(vtx);
               // h rises 0 -> 1 from the shared corner (t = 1) across
@@ -133,9 +142,7 @@ bool SurfGBS::compute_harmonic_parameters()
             // As above.
             const double hw = widths_on ? h_widths[loop][side][1] : 1.0;
             const double w = hw;
-            const bool keep =
-              (!widths_on ||
-               t <= h_widths[loop][side][1]);
+            const bool keep = in_window_next(t, hw);
             if (keep) {
               side_pts_p1.push_back(vtx);
               side_val_p1.push_back(
@@ -294,13 +301,13 @@ bool SurfGBS::compute_harmonic_parameters()
         for (size_t i = (three_sided ? 1 : 0); i < domain_boundary_vertices[loop][side_m1].size()- 1; ++i) {
           auto vtx = domain_boundary_vertices[loop][side_m1][i];
           // The same window as for the h-coordinates.
-          if(!widths_on || domain_boundary_params[loop][side_m1][i] > 1.0 - h_widths[loop][side][0]) {
+          if (in_window_prev(domain_boundary_params[loop][side_m1][i], widths_on ? h_widths[loop][side][0] : 1.0)) {
             side_pts_m1.push_back(vtx);
           }
         }
         for (size_t i = 0; i < domain_boundary_vertices[loop][side_p1].size() - (three_sided ? 1 : 0); ++i) {
           auto vtx = domain_boundary_vertices[loop][side_p1][i];
-          if(!widths_on || domain_boundary_params[loop][side_p1][i] <= h_widths[loop][side][1]) {
+          if (in_window_next(domain_boundary_params[loop][side_p1][i], widths_on ? h_widths[loop][side][1] : 1.0)) {
             side_pts_p1.push_back(vtx);
           }
         }

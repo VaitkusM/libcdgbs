@@ -117,7 +117,10 @@ bool build(SurfGBS& g, double a, double b, bool restrict, bool use_h_widths,
 
 // Checks h of `side` along the merged side 1 against a linear ramp of
 // width w from the shared corner (t = 0 for side 0, t = 1 for side 2),
-// and that s of `side` is pinned at its end value inside the window.
+// and that s of `side` is pinned at its end value inside the window. The
+// sample at the edge of a window belongs to it (windows end at samples:
+// the automatic ones by construction, those of restrict_params at the
+// joints of the merged ribbons), so a width of 1 is the whole neighbour.
 void checkRamps(const SurfGBS& g, size_t side, double w, const std::string& label) {
     const auto& vertices = g.domain_boundary_vertices[0][1];
     const auto& params = g.domain_boundary_params[0][1];
@@ -129,9 +132,9 @@ void checkRamps(const SurfGBS& g, size_t side, double w, const std::string& labe
         const size_t v = size_t(vertices[i].idx());
         const double expected_h = std::min(1.0, d / w);
         worst_h = std::max(worst_h, std::abs(g.h_coords[v][0][side] - expected_h));
-        // Strictly inside the window (clear of rounding at its edge) and
-        // away from the shared corner, which belongs to the side itself.
-        if (d > 1e-9 && d < w - 1e-9) {
+        // In the window, its edge included, and away from the shared
+        // corner, which belongs to the side itself.
+        if (d > 1e-9 && d <= w + 1e-9) {
             const double expected_s = (side == 0) ? 1.0 : 0.0;
             worst_s = std::max(worst_s, std::abs(g.s_coords[v][0][side] - expected_s));
         }
@@ -274,6 +277,35 @@ int main() {
         checkNear(same, 0.0, 0.0, "implicit, restrict: the same with h-widths on or off");
         check(other > 1e-3, "implicit: restricted is not automatic");
         g_implicit = false;
+    }
+
+    // A width of 1 is the whole neighbour: the parameters are those without
+    // h-widths, bit for bit -- with restrict_params on Bezier sides (their
+    // knot span is the whole side), and with widths of 1 set by hand.
+    {
+        const SurfGBS::Ribbon bezier = bottomSpline({0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0});
+        SurfGBS none, restricted, manual;
+        check(build(none, 0.0, 0.0, false, false, &bezier), "build Bezier, no widths");
+        check(build(restricted, 0.0, 0.0, true, false, &bezier), "build Bezier, restrict");
+        check(build(manual, 0.0, 0.0, false, true, &bezier), "build Bezier, h-widths");
+        for (auto& widths : manual.h_widths[0]) { widths = {1.0, 1.0}; }
+        check(manual.compute_local_parameters(), "Bezier, widths of 1: computed");
+        for (const auto& widths : restricted.h_widths[0]) {
+            check(widths[0] == 1.0 && widths[1] == 1.0, "Bezier, restrict: every width is 1");
+        }
+        const auto difference = [&](const SurfGBS& g) {
+            double worst = 0.0;
+            if (g.h_coords.size() != none.h_coords.size()) { return 1.0; }
+            for (size_t v = 0; v < none.h_coords.size(); ++v) {
+                for (size_t side = 0; side < 4; ++side) {
+                    worst = std::max(worst, std::abs(g.h_coords[v][0][side] - none.h_coords[v][0][side]));
+                    worst = std::max(worst, std::abs(g.s_coords[v][0][side] - none.s_coords[v][0][side]));
+                }
+            }
+            return worst;
+        };
+        checkNear(difference(restricted), 0.0, 0.0, "Bezier, restrict: the parameters without widths");
+        checkNear(difference(manual), 0.0, 0.0, "Bezier, widths of 1: the parameters without widths");
     }
 
     if (failures == 0) {
