@@ -27,7 +27,7 @@ struct TemplatePatchOptions {
     /// keeps the ribbons and their GBS blends as the exterior and so
     /// interpolates them; the ribbons must have been loaded with
     /// InputParams::cross_degree equal to `depth` (and should have been
-    /// with base_refined_mu or displacement, see README).
+    /// with base_refined_mu or displacement, see doc/templates.md).
     /// Subdivision: the Catmull-Clark subdivision of the template's control
     /// net (fitSubdivisionNet, subdivideTemplateNet), which approximates the
     /// ribbons with cubic B-spline boundaries. Needs a depth of 5 or more;

@@ -1,0 +1,326 @@
+# Local parameters
+
+Every side of a patch has two local parameters on the domain: the side
+parameter `s`, which runs along the side, and the distance parameter `h`,
+which is 0 on the side and grows into the domain. The blend functions of
+the side are functions of `(s, h)`. `SurfGBS::compute_local_parameters`
+computes them at every vertex of the domain mesh:
+
+- `s_coords[vertex][loop][side]`, `h_coords[vertex][loop][side]`: the
+  parameters as computed;
+- `s_coords_deformed`, `h_coords_deformed`: after the
+  [deformation](#deformation), which is what the blends use.
+
+Two kinds of parameters are available: [harmonic](#harmonic-parameters)
+(the default) and [implicit](#implicit-parameters). Fields named here belong
+to `SurfGBS::InputParams`; options are those of `libcdgbs_test`.
+
+## Harmonic parameters
+
+Both parameters of a side are harmonic functions on the domain mesh, fixed
+by their values on the boundary:
+
+- `h` is 0 on the side. Along each of its two neighbours it rises linearly
+  in the neighbour's curve parameter, from 0 at the shared corner to 1 at
+  the end of a *window*; it is 1 on the rest of the boundary.
+- `s` is the curve parameter of the boundary samples on the side, 0 on the
+  window of the previous side and 1 on the window of the next side. It is
+  left free on the rest of the boundary.
+
+The sides of a loop without corners (see
+[loops-and-merging.md](loops-and-merging.md#hole-loops)) share one pair:
+`h` is 0 on the loop and 1 on the rest of the boundary, and `s` is the
+periodic parameter of the loop.
+
+### h-widths
+
+The window on a neighbour is given by the *h-width* of the side towards
+that neighbour: the fraction of the neighbour's curve parameter range that
+the window covers, counted from the shared corner. A width of 1 is the whole
+neighbour. `SurfGBS::h_widths[loop][side]` holds the widths towards the
+previous and the next side. They are set in one of three ways:
+
+| Setting | Widths |
+|---|---|
+| `use_h_widths` on (`--usehwidths`, the default) | Automatic, see below |
+| `use_h_widths` off (`--nohwidths`) | The whole of both neighbours |
+| `restrict_params` on (`--restrict`; default off) | From the knots of the neighbours, see below; replaces either of the above |
+
+`h_widths` can also be set directly after `compute_domain_boundary` and
+before `compute_local_parameters`; such values are used unless
+`restrict_params` is on. `SurfGBS::h_widths_in_effect` tells whether the
+widths are used at all.
+
+**Automatic widths.** Long or strongly curved neighbours get narrower
+windows. The window of a side on a neighbour ends at the first sample of
+the neighbour, counted from the shared corner,
+
+- that is seen from the corner at 30 degrees or more off the direction in
+  which the neighbour leaves the corner, or
+- up to which the neighbour is twice as long as the side itself, or longer,
+
+whichever comes first. A neighbour that reaches neither keeps the width 1.
+Only the sides of the perimeter get automatic widths; those of holes have
+width 1. `compute_domain_boundary` computes them with these two thresholds;
+`SurfGBS::compute_auto_h_widths(turning_angle, length_ratio)` computes them
+again with other values.
+
+**Widths from the knots** (`restrict_params`). The width of a side towards
+a neighbour is the neighbour's knot span at the shared corner: its first
+knot span of non-zero length from there, as a fraction of its parameter
+range. This is
+
+- the ribbon at the corner, for a side merged from several ribbons;
+- the first or last knot span, for any other B-spline side;
+- the whole side (width 1), for a Bézier side.
+
+These widths apply on the perimeter and on holes with corners, for the
+harmonic and the implicit parameters alike. `SurfGBS::end_knot_spans` gives
+the two spans of a ribbon, and `set_knot_span_h_widths` sets the widths;
+`compute_local_parameters` calls it when `restrict_params` is on.
+
+## Deformation
+
+After the parameters `(s, h)` of a side are computed, they can be deformed
+by a bi-quadratic map of the unit square whose control points are those of
+the identity except the centre `(x, y)`:
+
+    s -> s + 4 (x - 1/2) s (1 - s) h (1 - h)
+    h -> h + 4 (y - 1/2) s (1 - s) h (1 - h)
+
+The map keeps the four edges of the square, so the patch keeps its boundary
+curves and the tangent planes along them. `y` changes how fast `h` leaves
+the boundary in the middle of the side; `x` slides the parameter lines
+along the side, which gives the cross-derivative of the ribbon a component
+along the boundary. `(1/2, 1/2)` is the identity. `x` is in [0, 1] and `y`
+in [−1/4, 1]; values beyond are clamped. At `y = 0`, `h` leaves the middle
+of the side at half its speed; at `y = −1/4`, at a quarter.
+
+Which sides are deformed:
+
+- **By default**, a side whose ribbon has more control columns than its
+  degree plus one has the centre `(1/2, deform_value)`; the other sides are
+  not deformed. `deform_value` (`--deform <x>`) is 0 by default, so such
+  sides *are* deformed by default; 0.5 switches the deformation off.
+- **`deform_centers`** gives a centre per side, `[loop][side]`, in place of
+  that rule. Centres that do not match the sides after merging are ignored
+  with a warning.
+
+A side of a loop without corners is deformed in `h` alone, the same for
+every `s`:
+
+    h -> h + (y - 1/2) h (1 - h)
+
+This is the map above as it is in the middle of a side; the factor
+`s (1 - s)` would vanish at the seam of the periodic `s`, whose position is
+arbitrary. The `x` of such a centre is not used. The default rule is the
+same: a closed ribbon with more control columns than its degree plus one is
+deformed with `deform_value`.
+
+The blend functions, the biharmonic surface and the templates all use the
+deformed parameters. `SurfGBS::deform_parameters` and `deform_periodic`
+evaluate the two maps.
+
+## Implicit parameters
+
+On the [simplified domain](domain.md#the-simplified-domain), the parameters
+can be computed in closed form, point by point, from the distances of the
+point to the sides, without a mesh and without solving a linear system.
+`implicit_parameters` (`--implicit <d>`) selects them; it implies the
+simplified domain.
+
+Let `d[j]` be the distance of the point from side `j` of the perimeter and
+`d[k]` its distance from hole `k`. With the weights
+`w[j] = 1 / (d[j-1] d[j])` for a side of the perimeter and
+`w[k] = 1 / d[k]^2` for a hole:
+
+- Side `i` of the perimeter:
+  `h = 1 - (w[i] + w[i+1]) / sum(w)` and, by default,
+  `s = d[i-1] / (d[i-1] + d[i+1])` (the *blended* `s`).
+- A hole: `h = sqrt(1 - w[k] / sum(w))`, and `s` is the angle around its
+  circle from the start of the loop, in turns, in the direction in which
+  the loop runs.
+
+### Distances
+
+The distance from a straight side is the Euclidean distance from the
+segment; the distance from a hole is the distance from its circle. For a
+parabolic side, `implicit_distance` selects one of three
+(`SimpleDomain::Distance`):
+
+| Value | Option | Distance |
+|---|---|---|
+| `Euclidean` | `--implicit euc` | From the nearest point of the arc |
+| `Algebraic` | `--implicit alg` | The implicit equation of the parabola, scaled to about 1 at unit distance from the arc, beside the arc. Beyond an end of the arc it is blended into the distance from the end point; behind the arc a distance from the chord is used |
+| `Radial` (default) | `--implicit rad` | As algebraic, with the implicit equation replaced by a distance measured along a line towards the centre of the arc's osculating circle. It is not defined everywhere |
+
+### The side parameter
+
+`implicit_side_parameter` selects what `s` of a side of the perimeter is
+(`SimpleDomain::SideParameter`).
+
+**Blended** (`--blended-s`, the default). The formula above. It is 0 on the
+previous side and 1 on the next, as the blends require, but on the side
+itself it is not the parameter of the side's curve, and its isolines meet
+the side at an angle.
+
+**Foot** (`--foot-s`). The blended `s` is mixed with a parameter `t` along
+the side:
+
+    s = (1 - lambda) blended + lambda t',
+    lambda = d[i-1] d[i+1] / (d[i-1] d[i+1] + d[i]^2)
+
+where `t'` is `t` brought into [0, 1] as described below. The weight
+`lambda` is 1 on the side and 0 on the two neighbours. On the side, `s` is
+therefore the parameter of the side's curve and its isolines leave the side
+at right angles; on the neighbours it is the blended `s`, exactly 0 and 1.
+
+Here `t` is the parameter of the *foot point*, the point of the side that
+the distance is measured to: for a straight side the orthogonal projection
+on its line; for a parabola the nearest point of the parabola, or, with the
+radial distance, the point the radial distance is measured to.
+
+**Confocal** (`--confocal-s`). As Foot, with another `t` for a parabolic
+side: the parameter of the point where the side is met by the parabola
+through the point that has the same focus and axis and opens the other way.
+These confocal parabolas cross the side at right angles, as the normals
+followed by the foot point do, and next to the side the two parameters
+agree. The confocal parameter is a single expression, with no root to
+choose. In the frame of the side's parabola (focus `F`, axis direction `a`,
+`u` across it), with `X = (p - F) . u`, `Y = (p - F) . a` and
+`r = |p - F|`:
+
+    t = (tau0 X / sqrt(r - Y) - X0) / (c . u)
+
+where `X0` and `tau0 = sqrt(r - Y)` belong to the first end of the side
+(`tau0` is the same all along it) and `c = 2 (P1 - P0)`. It is smooth
+except on the axis of the parabola beyond its focus, inside the hollow of
+the arc, across which it jumps. For a straight side it is the projection on
+the line, as with Foot.
+
+Three further settings apply to Foot and Confocal:
+
+| Field | Option | Default | Meaning |
+|---|---|---|---|
+| `implicit_foot_softness` | `--foot-softness <x>` | 0.5 | Line and parabola are taken beyond their ends, and `t` is brought into [0, 1] by `t' = (sqrt(t^2 + e^2) - sqrt((t-1)^2 + e^2) + 1) / 2` with `e = softness * d[i] / chord`. On the side (`e = 0`) this is `t` clamped; away from it, the bend that clamping would leave at the ends of the side is rounded. 0 clamps everywhere |
+| `implicit_arc_length` | `--arc-s` \| `--no-arc-s` | off | After the clamp, the parameter along a parabolic side is replaced by the arc length up to it, as a fraction of the length of the side. This is a closed-form expression (a square root and an inverse hyperbolic sine). `s` then runs evenly along the side, where the parameter of the parabola itself is slow around the apex and fast along the legs |
+| `implicit_blend_power` | `--blend-power <k>` | 1 | Exponent in the weight: `lambda = P^k / (P^k + d[i]^(2k))` with `P = d[i-1] d[i+1]`. Must be above 0 |
+
+**Sides that turn far.** On a side shaped like a U, the blended `s` stalls
+around the bend and the patch is strongly stretched there. The combination
+`--fit-by-distance --confocal-s --arc-s` (or `--foot-s` in place of
+`--confocal-s`) is meant for such sides; the fit and the arc length are
+both needed, and the fit by distance with the blended `s` is worse than the
+blended `s` alone. On a panel with a U-shaped side, with the radial
+distance, the ratio of the largest to the smallest stretch of the triangles
+of the patch was 13.4 at the 99th percentile and 76 at most with the
+blended `s`, 4.8 and 8.1 with `--fit-by-distance --arc-samples --confocal-s
+--arc-s`, and 2.3 and 2.6 with the harmonic parameters.
+
+### h-widths and pullback
+
+If an h-width of side `i` is below 1, its `h` is computed on a perimeter in
+which that neighbour is cut in two at the width, so that only the near
+piece counts as the neighbour. The widths are those described
+[above](#h-widths).
+
+`implicit_pullback` (`--pullback <x>`, default 2; 0 switches it off) acts
+on such sides only. The distances of the sides that are neither the side
+itself nor one of its two neighbours are divided by
+`1 + pullback * d[i] / L`, where `L` is the mean length of the near pieces
+of the two neighbours. This makes `h` reach 1 sooner. It is unrelated to the
+*drawback* of the blend functions ([blending.md](blending.md#drawback)),
+which scales `h` inside the blends.
+
+**Gradual take-up** (`implicit_cut_fade`, `--cut-fade <x>`, default 0:
+off). At a width of exactly 1 a neighbour is whole. Just below 1 it is cut,
+the piece cut off counts as a side of its own however short it is, and the
+pullback acts at its full value, so `h` jumps as a width drops below 1.
+With a fade `x` above 0, both are taken up gradually over the widths from 1
+down to `1 - x`. With `mu = smoothstep((1 - width) / x)`:
+
+- the sum of the weights is the mean of the sum with the piece cut off
+  (weight `mu`) and the sum without it (weight `1 - mu`);
+- the pullback is multiplied by the larger `mu` of the two widths of the
+  side.
+
+The terms are of the same kind as without the fade, so `h` is as smooth in
+the point as before, and it is continuous in the widths. For widths of
+`1 - x` and below, the parameters are those without the fade.
+
+### Properties
+
+- A boundary vertex has `h = 0` for its own side exactly, and the limits of
+  the formulas for the other sides. Its distance from its side is taken as
+  zero rather than as what rounding leaves of it.
+- With the blended `s`, the side parameter on the perimeter is not the curve
+  parameter of the boundary samples, as it is for the harmonic parameters.
+  A boundary vertex of the surface mesh lies on the boundary curve, but not
+  at the sample of its index. With Foot or Confocal it is the parameter of
+  the side's line or parabola at the sample (or its arc length). On a hole,
+  the angle is mapped so that `s` is the parameter of the loop at its
+  samples.
+- A hole is taken as one closed loop: all its sides share one pair, as for
+  the loops without corners of the harmonic parameters.
+- The deformation is applied afterwards, as for the harmonic parameters.
+
+### When they are not available
+
+The harmonic parameters are used instead if
+
+- the perimeter has fewer than three sides,
+- a hole has corners (its loop is not periodic),
+- the domain could not be simplified, or
+- a parameter is not finite at a vertex (possible with the radial
+  distance).
+
+`SurfGBS::implicit_parameters_applied` tells whether the implicit
+parameters are in use, and `implicit_parameters_problem` why not.
+
+### API
+
+- `SimpleDomain::computeParameters` evaluates the parameters at any point
+  of the domain, with a `SimpleDomain::ParameterOptions` that holds the
+  settings above (`distance`, `side_parameter`, `foot_softness`,
+  `arc_length`, `blend_power`, `pullback`, `cut_fade`).
+- `SurfGBS::compute_implicit_parameters` computes them at the vertices of
+  the domain mesh; `compute_local_parameters` calls it when
+  `implicit_parameters` is set.
+- For inspection, `computeParameters` can return what the parameters were
+  formed from (`SimpleDomain::ParameterDetails`), and
+  `SurfGBS::implicit_parameter_details` gives this for every vertex:
+  - the plain distance from every side and hole;
+  - per side its *view*: the curves its `h` is formed from, in the order of
+    the formula (the side, then the other pieces of the perimeter in its
+    direction, with the neighbours cut at its h-widths, then the holes),
+    each with its distance (shortened by the pullback where that acts) and
+    its weight as a share of the sum. `h = 1 - (weight of entry 0 + weight
+    of entry 1)`, and for a hole `h = sqrt(1 - weight of the hole)`. On the
+    boundary, where weights are infinite, the shares are their limits;
+  - with Foot or Confocal, the parameter along each side and its weight
+    `lambda`.
+
+### Origin
+
+The distance functions and the formulas for the blended `s` and for `h` are
+P. Salvi's (`SimpleDomain::computeParameters` and the functions it calls,
+in the `side-params` branch of
+[his fork](https://github.com/salvipeter/libcdgbs)). At the interior
+vertices of the domain meshes of the examples the values are identical to
+his for all three distances, with these exceptions:
+
+- the `s` of a hole increases in the direction of the loop;
+- the pullback there scales the distances numbered 3 to (count − 3) of a
+  list that also holds the holes, which is the set described above only
+  when both neighbours are cut and there are no holes; here it is always
+  that set;
+- points on the boundary, where the formulas divide by zero, get their
+  limits.
+
+The Foot and Confocal side parameters, the arc length, the blend power and
+the gradual take-up of the h-widths are additions.
+
+## Tests
+
+`tests/h_widths_test.cpp` (h-widths), `tests/deformation_test.cpp`
+(deformation) and `tests/simple_domain_test.cpp` (implicit parameters).

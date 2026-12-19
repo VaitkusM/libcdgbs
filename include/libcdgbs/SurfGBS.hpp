@@ -196,9 +196,10 @@ namespace libcdgbs {
         /// if their boundary curves turn by less than this angle there, in
         /// degrees (the default 5: the ribbons of a loop meant to be smooth
         /// are often written with tangents a degree or two apart; 0 or
-        /// below: nothing is merged). The control points are kept, so that
-        /// a merged side has that kink in it: only the domain and the local
-        /// parameters take it as one side.
+        /// below: nothing is merged). What becomes of the kink depends on
+        /// c1_merge: with it the control column at the joint is dropped and
+        /// the merged side is smooth there; without it the control points
+        /// are kept and the merged side has the kink in it.
         double merge_angle_tolerance = 5.0;
 
         InputParams() : target_length(3.0),

@@ -1,4 +1,4 @@
-.gbp (Generalized Bézier) formátum:
+.gbp (Generalized Bézier) format:
 
 <# of sides : int> <degree: int>
 <central control point : double x 3>

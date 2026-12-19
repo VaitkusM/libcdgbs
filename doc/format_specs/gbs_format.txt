@@ -1,3 +1,5 @@
+.gbs (Generalized B-Spline) format:
+
 <central weight type : int> 
 <domain type : int>
 <parameter dilation : double>

@@ -1,0 +1,179 @@
+# The domain
+
+The domain of a patch is a planar region bounded by one loop per boundary
+loop of the patch. `SurfGBS::compute_domain_boundary` builds the loops and
+`compute_domain_mesh` triangulates the region. Fields named here belong to
+`SurfGBS::InputParams`; options are those of `libcdgbs_test`.
+
+## Steps
+
+1. **Sampling.** Every side is sampled along its boundary curve
+   (`boundary_points`, with the tangents, normals and cross-derivatives at
+   the samples).
+2. **Flattening.** The perimeter is developed into the plane: its segments
+   keep their lengths and the loop keeps its geodesic curvature with
+   respect to the ribbons; the result is then closed (`LoopFlattener`). A
+   hole is projected onto the least-squares plane of its samples.
+3. **Placement of the holes.** The holes are positioned inside the
+   perimeter.
+4. **Simplification** (optional). The loops are replaced by straight lines,
+   parabolas and circles.
+5. **Meshing.** The region is triangulated with the samples of the loops as
+   its boundary vertices.
+
+The result of steps 1 to 4 is `domain_boundary_curves[loop][side]`, a
+polyline per side whose points correspond one to one to the samples in 3D.
+After meshing, `domain_boundary_vertices[loop][side]` are the mesh vertices
+of these points and `domain_boundary_params[loop][side]` the curve
+parameters of the samples.
+
+## Sampling
+
+| Field | Option | Default | Meaning |
+|---|---|---|---|
+| `target_length` | `--target-length <x>` | 3 | Distance between neighbouring samples, in model units. It is also the edge length the mesh aims at |
+| `arclength_sampling` | `--arclength` \| `--noarclength` | on | Samples evenly spaced by arc length; off: evenly spaced in the curve parameter |
+
+A side gets at least five samples. A side merged from several ribbons is
+sampled ribbon by ribbon (at least five samples each), so that every joint
+is a sample. A closed ribbon that was given as one side gets at least four
+samples per knot span.
+
+## Placement of the holes
+
+A helper patch is built from the perimeter alone, and every hole is
+projected onto it; this gives the position of the hole in the domain.
+`global_inner_loop_scale` (`--inner-scale <x>`, default 1) selects what
+happens next:
+
+| Value | Placement |
+|---|---|
+| 1 | The holes stay as projected |
+| between 0 and 1 | Every hole is shrunk about its centroid by this factor |
+| 0 (or below) | Every hole is placed by a fit |
+
+The helper patch always uses the developed perimeter, the automatic
+h-widths and the default mesh parameters, whatever is set for the patch
+itself.
+
+### The fit
+
+The fit shifts and scales every hole so that distances in the domain come
+close to distances measured in space:
+
+- from every sample of the hole to the nearest sample of each other loop,
+  measured in space along a cubic curve that leaves both boundaries in the
+  direction of their cross-derivatives;
+- across the hole, from every n-th of its samples to the sample half way
+  around the loop.
+
+It is a damped Gauss–Newton iteration that starts from the hole at half
+its size. The scale of a hole stays between 0 and 1. Its parameters are
+the fields of `hole_fit`, a `LoopFlattener::PlacementOptions`:
+
+| Field | Option | Default | Meaning |
+|---|---|---|---|
+| `max_iterations` | `--fit-iterations <n>` | 100 | Most steps. With 0 the holes stay at the starting configuration |
+| `damping` | `--fit-damping <x>` | 0.001 | Damping of the first step; it adapts as steps are accepted or refused |
+| `step_tolerance` | `--fit-step-tolerance <x>` | 1e-9 | The fit ends when a step is shorter |
+| `cost_tolerance` | `--fit-cost-tolerance <x>` | 1e-13 | The fit ends when a step lowers the cost by a smaller fraction |
+| `relative` | `--fit-relative` \| `--fit-absolute` | relative | Residuals divided by the target distance (every distance counts alike), or absolute (long distances count more) |
+| `rotate` | `--fit-rotate` \| `--fit-no-rotate` | off | Allow the holes to turn as well |
+| `diameter_stride` | `--fit-diameter-stride <n>` | 5 | The n of the distances across a hole; 0: none |
+
+## Meshing
+
+The domain is triangulated by [Triangle](https://github.com/libigl/triangle)
+(`TriangleWrapper::triangulate_loop`). The samples of the loops are the
+boundary vertices of the mesh; no vertices are added on the loops.
+
+| Field | Option | Default | Meaning |
+|---|---|---|---|
+| `mesh_min_angle` | `--mesh-angle <deg>` | 25 | Smallest angle of a triangle. 0: no bound. Values above 33 count as 33, beyond which the refinement may not terminate |
+| `mesh_area_factor` | `--mesh-area <x>` | 1 | Largest area of a triangle, as a multiple of the area of the equilateral triangle with edge `target_length`. Above 1 the interior of the mesh is coarser than its boundary, below 1 finer |
+
+Because the boundary samples are fixed, the two bounds hold in the interior
+of the domain but not for every triangle at a loop.
+
+## The simplified domain
+
+With `simple_domain` (`--simple-domain`) the loops are approximated by
+straight lines and conic sections before the domain is meshed:
+
+- A side of the perimeter becomes the **straight line** between its end
+  points or, if it curves into the domain far enough, a **parabolic arc**
+  between them: a quadratic Bézier curve whose middle control point is
+  fitted to the samples of the side.
+- A hole becomes a **circle**. Its centre is the mean of the samples of the
+  loop, its radius their mean distance from the centre.
+
+| Field | Option | Default | Meaning |
+|---|---|---|---|
+| `simple_domain_min_bulge` | `--min-bulge <x>` | 0.1 | A side becomes a parabola if the fitted middle control point lies at least this far from the chord, on the domain's side of it, as a fraction of the chord length. (The arc itself departs half as far from the chord.) A side that curves away from the domain is always straightened |
+| `simple_domain_fit` | `--fit-by-parameter` \| `--fit-by-distance` | by parameter | How the middle control point is fitted, see below |
+| `simple_domain_fit_iterations` | – | 200 | Most rounds of the fit by distance |
+| `simple_domain_arc_samples` | `--no-arc-samples` \| `--arc-samples` | off | Samples of a parabolic side at equal arc lengths along it instead of at uniform parameters of the parabola |
+
+The samples keep their number and order, so sample `i` of a side still
+belongs to sample `i` of the boundary in 3D. The corners of the perimeter
+stay in place. The samples of a hole are spread uniformly over its circle,
+starting in the direction of the first sample and running the way the loop
+runs. Everything computed afterwards (the automatic h-widths, the mesh, the
+local parameters, the templates) uses the simplified domain.
+
+### Fitting the parabola
+
+- **By parameter** (`Fit::Parameter`). The control point is the
+  least-squares solution with every sample assigned a parameter in advance
+  (the centripetal one).
+- **By distance** (`Fit::Distance`). Starting from the fit by parameter,
+  every sample is assigned the parameter of its nearest point of the arc,
+  the control point is fitted with these parameters, and this is repeated
+  until the control point no longer moves. The result is kept only if it is
+  no farther from the samples than the parabola it started from.
+
+Which sides become parabolas is decided by the fit by parameter in both
+cases.
+
+The fit by parameter works for sides of moderate curvature. On a side that
+turns far, such as a U, the parameter of a parabola runs very unevenly along
+the arc (slowly around the apex, fast along the legs), and assigning the
+samples fixed parameters pulls the curve away from them. The fit by
+distance is meant for such sides.
+
+### Validity
+
+Straightening can make the loops cross: a chord can cut through a hole, or
+a circle can be wider than the gap it lies in. A result that is not a valid
+domain is refused. The developed domain is then kept,
+`SurfGBS::simple_domain_applied` stays `false` and
+`SurfGBS::simple_domain_problem` gives the reason. Of the examples, this
+happens for `Palack_V3.mgbs`.
+
+### API
+
+- `SurfGBS::simple_domain_shape` holds the fitted lines, parabolas and
+  circles (`SimpleDomain`) when the domain is simplified.
+- `SurfGBS::simplify_domain` simplifies the current domain on request,
+  between `compute_domain_boundary` and `compute_domain_mesh`. The automatic
+  h-widths depend on the curves; call `compute_auto_h_widths` afterwards.
+- `libcdgbs/SimpleDomain.hpp` works on any loops of polylines:
+  `SimpleDomain::fit` and `sample`, `simplifyDomain` (fit, sample and
+  validity check in one call) and `isValidDomain`.
+- `SimpleDomain::Side::arcFraction` and `parameterAtArc` convert between
+  the parameter of a side and its arc length;
+  `SimpleDomain::sampleParameter` gives the parameter of a sample.
+
+### Origin
+
+The construction is P. Salvi's (`SimpleDomain::init` in the `side-params`
+branch of [his fork](https://github.com/salvipeter/libcdgbs)), with these
+differences: the circles run in the direction of the loop they replace
+(there always clockwise), results that are not valid domains are refused,
+and the fit by distance and the samples by arc length are additions.
+
+## Tests
+
+`tests/simple_domain_test.cpp` covers the simplified domain;
+`tests/periodic_test.cpp` covers the parameters of the mesh and of the
+placement of the holes.

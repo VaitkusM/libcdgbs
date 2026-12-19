@@ -1,4 +1,4 @@
-.cgb (Concave Generalized Bézier) formátum:
+.cgb (Concave Generalized Bézier) format:
 
 <central weight type : int> (fix 0)
 <domain type : int> (fix 3)

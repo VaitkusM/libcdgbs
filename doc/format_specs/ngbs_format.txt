@@ -1,3 +1,5 @@
+.ngbs (multiloop Generalized B-Spline with constrained ribbons) format:
+
 # <skd file name: string> 
 <domain type : int>
 <domain resolution : int>
