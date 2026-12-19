@@ -357,9 +357,9 @@ Examples:
 | `readers` | `tests/reader_test.cpp` | The readers on truncated and damaged files |
 
 The `readers` test gives the readers damaged files, so it limits itself: its
-allocation functions refuse to go beyond 256 MB in use, and it ends after
-four minutes (an alarm in the test on POSIX systems, and a time limit in
-`ctest`).
+allocation functions refuse to go beyond 256 MB in use, and its running
+time is limited (an alarm of four minutes in the test on POSIX systems, and
+a time limit of five minutes in `ctest`).
 
 At present eight of the nine pass: one check of `medial_template` fails
 (see [Known limitations](#known-limitations)).
