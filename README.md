@@ -402,22 +402,31 @@ For users of earlier versions:
 
 ## Roadmap
 
-- [ ] Patch types:
+- [ ] Patch types
   - [x] Generalized Bézier (GB)
   - [x] Generalized B-spline (GBS)
   - [x] Displacement GBS
-  - [ ] Corner GBS
   - [x] Hybrid GBS
-- [ ] Multi-loop
+  - [x] Template patch, and its subdivision form
+  - [x] Biharmonic surface on the same boundary data
+  - [ ] Corner GBS
+- [x] Multi-loop
   - [x] Bézier
   - [x] Clamped B-spline
-  - [ ] Periodic B-spline
+  - [x] Periodic B-spline (one closed ribbon for a hole without corners)
+- [x] Merging of sides across smooth corners (C1 or C0 joints)
+- [x] Hole placement: projected, scaled, fitted
 - [x] Supported file types: MGBS, NGBS, CGB, GBS, MLP, GBP
-- [ ] Interior control point
+- [ ] Local parameters
+  - [x] Harmonic, with h-widths and deformation
+  - [x] Implicit, on the simplified domain
+  - [ ] Implicit for holes with corners and for perimeters of fewer than three sides
+- [ ] Interior control point (the central control point of a file is stored
+      and not used)
 - [ ] Ribbon control points
 - [x] MAT-based interior control
 - [x] Control vectors (constrained ribbons, G1 and NG1, initial placement)
-- [ ] Domain types:
+- [ ] Domain types
   - [x] Curved
   - [ ] Polygonal
   - [ ] Regular
@@ -428,7 +437,12 @@ For users of earlier versions:
 
 ## License
 
-MIT License.
+libcdgbs is released under the MIT License, see [LICENSE](LICENSE).
+
+The dependencies in `external/` carry their own licences: Eigen (MPL 2.0),
+OpenMesh (3-clause BSD), libgeom (MIT) and Triangle. Triangle
+is free for private, research and institutional use; its use in a commercial
+product requires an arrangement with its author (see `external/Triangle/README`).
 
 ## References
 
