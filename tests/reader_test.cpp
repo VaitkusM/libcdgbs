@@ -6,6 +6,11 @@
 // It must not crash, allocate without bound, or run without end: this test
 // is registered with a time limit.
 //
+// A reader that fails in that way must not take the machine with it, so the
+// test guards itself (see "The guard" below): it replaces the global
+// allocation functions by ones that keep to a budget, and on POSIX systems
+// it sets an alarm that ends the process.
+//
 // For every format a small valid file is written (a square of four cubic
 // sides with two layers), and then
 //   - cut before each of its values,
@@ -20,14 +25,56 @@
 #include "libcdgbs/SurfGBS.hpp"
 
 #include <cctype>
+#include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <new>
 #include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <unistd.h>
+#define READER_TEST_HAS_ALARM 1
+#endif
+
+// ---- The guard ----
+//
+// The whole test needs a few megabytes. A reader that sizes a container by
+// a number it should have refused, or that grows one without end, is
+// stopped here by std::bad_alloc long before the system runs short of
+// memory: no allocation is granted that would bring the memory in use
+// above the budget. (The allocation functions of a program may be replaced;
+// the array, nothrow and sized forms of the library call these two.
+// Over-aligned allocations are not counted.)
+
+namespace guard {
+const std::size_t kBudget = std::size_t(256) << 20; // bytes in use at one time
+const std::size_t kHeader =
+    alignof(std::max_align_t) > sizeof(std::size_t) ? alignof(std::max_align_t) : sizeof(std::size_t);
+std::size_t in_use = 0; // the test has one thread
+const unsigned kSeconds = 240; // for the whole test, which takes a few
+}
+
+void* operator new(std::size_t size) {
+    if (size > guard::kBudget || guard::in_use > guard::kBudget - size) { throw std::bad_alloc(); }
+    void* const block = std::malloc(size + guard::kHeader);
+    if (!block) { throw std::bad_alloc(); }
+    *static_cast<std::size_t*>(block) = size;
+    guard::in_use += size;
+    return static_cast<char*>(block) + guard::kHeader;
+}
+
+void operator delete(void* pointer) noexcept {
+    if (!pointer) { return; }
+    void* const block = static_cast<char*>(pointer) - guard::kHeader;
+    guard::in_use -= *static_cast<std::size_t*>(block);
+    std::free(block);
+}
 
 namespace {
 
@@ -313,6 +360,30 @@ void checkExample(const Format& format, const std::string& name) {
 }
 
 int main() {
+#ifdef READER_TEST_HAS_ALARM
+    alarm(guard::kSeconds); // a reader that does not return: the process is ended
+#endif
+    // The guard is in force: a request above the budget is refused, and
+    // what is requested and released is accounted for. (The allocation
+    // functions are called by name: a compiler may remove a new-expression
+    // whose result is not used.)
+    {
+        bool refused = false;
+        try {
+            void* const too_much = ::operator new(guard::kBudget + 1);
+            ::operator delete(too_much);
+        }
+        catch (const std::bad_alloc&) {
+            refused = true;
+        }
+        check(refused, "guard: an allocation above the budget is refused");
+        const std::size_t before = guard::in_use;
+        void* const block = ::operator new(1000);
+        check(guard::in_use == before + 1000, "guard: an allocation is counted");
+        ::operator delete(block);
+        check(guard::in_use == before, "guard: a release is counted");
+    }
+
     const std::pair<Format, File> formats[] = {
         {kMGBS, mgbsFile()}, {kGBS, gbsFile()}, {kNGBS, ngbsFile()},
         {kCGB, cgbFile()},   {kGBP, gbpFile()}, {kMLP, mlpFile()},
