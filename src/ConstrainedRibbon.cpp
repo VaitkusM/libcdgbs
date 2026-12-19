@@ -393,13 +393,24 @@ bool rebase(RibbonScalars& scalars, size_t new_degree, const std::vector<Break>&
     const double residual = fitCoefficients(basis, period, at, values, fixed, coeffs);
     const double scale = std::max(1.0, values.cwiseAbs().maxCoeff());
     if (!(residual <= 1e-9 * scale)) { return false; }
+    // A function that is one number stays that number to the last bit (the
+    // fit reproduces it only up to rounding): the identity stays the
+    // identity, and a constant scale a constant scale (isConstantScale).
+    const auto constant = [](const std::vector<double>& c) {
+        for (double x : c) {
+            if (x != c.front()) { return false; }
+        }
+        return !c.empty();
+    };
+    const bool alpha_constant = constant(scalars.alpha), beta_constant = constant(scalars.beta);
+    const double alpha_value = scalars.alpha.front(), beta_value = scalars.beta.front();
     scalars.degree = new_degree;
     scalars.knots = basis.K;
     scalars.alpha.resize(basis.count());
     scalars.beta.resize(basis.count());
     for (size_t i = 0; i < basis.count(); ++i) {
-        scalars.alpha[i] = coeffs(Eigen::Index(i), 0);
-        scalars.beta[i] = coeffs(Eigen::Index(i), 1);
+        scalars.alpha[i] = alpha_constant ? alpha_value : coeffs(Eigen::Index(i), 0);
+        scalars.beta[i] = beta_constant ? beta_value : coeffs(Eigen::Index(i), 1);
     }
     return true;
 }
@@ -414,6 +425,9 @@ RibbonScalars constantScalars(const Ribbon& direction, double a, double b, size_
     const size_t ribbon_degree = direction.basisU().degree();
     std::vector<Break> breaks = breakList(Basis(direction.basisU()), periodic);
     for (Break& k : breaks) { k.mult = (k.mult >= ribbon_degree && degree >= 1) ? degree : 1; }
+    // Degree 0: one constant over [0, 1]. (Piecewise constants over the
+    // breakpoints would be discontinuous functions; check() refuses them.)
+    if (degree == 0) { breaks.clear(); }
     if (periodic && breaks.empty()) { breaks.push_back({0.0, 1}); }
     scalars.knots = makeBasis(degree, breaks, periodic).K;
     const size_t count = scalars.knots.size() - degree - 1;
@@ -783,6 +797,18 @@ bool RibbonScalars::isIdentity() const {
     for (double b : beta) {
         if (b != 0.0) { return false; }
     }
+    return true;
+}
+
+bool RibbonScalars::isConstantScale(double* factor) const {
+    const double value = alpha.empty() ? 1.0 : alpha.front();
+    for (double a : alpha) {
+        if (a != value) { return false; }
+    }
+    for (double b : beta) {
+        if (b != 0.0) { return false; }
+    }
+    if (factor) { *factor = value; }
     return true;
 }
 
@@ -1274,7 +1300,20 @@ bool buildConstrainedRibbon(const Ribbon& direction, const RibbonScalars& scalar
         return false;
     }
     Ribbon built;
-    if (options.form == ConstrainedRibbonOptions::Form::ExactG1) {
+    double factor = 1.0;
+    if (scalars.isConstantScale(&factor)) {
+        // alpha D with one number alpha: the second control row scaled about
+        // the first, column by column. The representation of the ribbon is
+        // kept (of a closed ribbon, the wrapped columns stay copies of each
+        // other), and the result is exact in either form.
+        built = direction;
+        const auto columns = built.numControlPoints()[0];
+        for (size_t c = 0; c < columns; ++c) {
+            const Point3D p0 = direction.controlPoint(c, 0);
+            built.controlPoint(c, 1) = p0 + (direction.controlPoint(c, 1) - p0) * factor;
+        }
+    }
+    else if (options.form == ConstrainedRibbonOptions::Form::ExactG1) {
         if (!buildExact(direction, scalars, options, built, error)) { return false; }
     }
     else {

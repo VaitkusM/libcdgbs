@@ -438,6 +438,13 @@ For users of earlier versions:
 - The helper patch that carries the holes into the domain has the
   automatic h-widths whatever the settings of the patch; earlier it capped
   its windows on merged perimeter sides.
+- A constrained ribbon with a constant `alpha` and `beta = 0` keeps the
+  degree and the knots of its ribbon: only the second control row is
+  scaled. Earlier the exact form raised the degree and the knot
+  multiplicities for such scalars as for any others: the same ribbon
+  surface with more control columns, on which the blend functions of a
+  patch depend. (The approximate form gave the same result as now, up to
+  rounding.)
 - The base-refined weights are the default (`base_refined_mu`). Patches of
   ribbons with more control columns than twice their layers differ from
   earlier results unless `--cornermu` is given.

@@ -21,6 +21,7 @@
 #include "libcdgbs/ConstrainedRibbon.hpp"
 #include "libcdgbs/SurfGBS.hpp"
 
+#include <sstream>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -1906,9 +1907,230 @@ void testNGBS() {
 
 } // namespace
 
+// A constant scale -- alpha one number, beta zero -- is the ribbon with its
+// second row scaled, in the representation it has, in either form; whatever
+// the degree of the scalars and the knots of the ribbon.
+void testConstantScale() {
+    struct Case {
+        const char* name;
+        Ribbon ribbon;
+        bool periodic;
+    };
+    const std::vector<Case> cases{
+        {"Bezier", wavyRibbon(3, bezierKnots(3)), false},
+        {"spline of several spans", wavyRibbon(3, {0, 0, 0, 0, 0.2, 0.45, 0.7, 1, 1, 1, 1}), false},
+        {"quintic spline", wavyRibbon(5, {0, 0, 0, 0, 0, 0, 0.3, 0.3, 0.6, 1, 1, 1, 1, 1, 1}), false},
+        {"merged side (C0 joint)", wavyRibbon(3, {0, 0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1, 1}), false},
+        {"closed", closedRibbon(8, true), true},
+    };
+    for (const Case& c : cases) {
+        const std::string name = std::string("constant scale, ") + c.name;
+        const size_t columns = c.ribbon.numControlPoints()[0];
+        for (size_t degree : {0, 1, 3}) {
+            for (const double factor : {1.5, 0.25, 1.0, -0.5}) {
+                const RibbonScalars scalars = RibbonScalars::constant(c.ribbon, factor, 0.0, degree, c.periodic);
+                const std::string label = name + ", degree " + std::to_string(degree) + ", " + std::to_string(factor);
+                check(scalars.check().empty(), label + ": valid scalars (" + scalars.check() + ")");
+                if (degree == 0) { check(scalars.size() == 1, label + ": one coefficient"); }
+                double found = 0.0;
+                check(scalars.isConstantScale(&found) && found == factor, label + ": recognized");
+                check(scalars.isIdentity() == (factor == 1.0), label + ": the identity only for 1");
+                for (Form form : {Form::ExactG1, Form::ApproxNG1}) {
+                    for (size_t d : {3, 5}) {
+                        ConstrainedRibbonOptions options;
+                        options.form = form;
+                        options.cross_degree = d;
+                        options.periodic = c.periodic;
+                        options.ng1_tolerance = 1e-9; // (nothing is approximated: it does not count)
+                        Ribbon built;
+                        ConstrainedRibbonReport report;
+                        std::string error;
+                        if (!buildConstrainedRibbon(c.ribbon, scalars, options, built, &report, &error)) {
+                            check(false, label + ": built (" + error + ")");
+                            continue;
+                        }
+                        // The representation of the input ...
+                        check(built.basisU().degree() == c.ribbon.basisU().degree() &&
+                                  built.basisU().knots() == c.ribbon.basisU().knots() &&
+                                  built.basisV().knots() == c.ribbon.basisV().knots() &&
+                                  built.numControlPoints() == c.ribbon.numControlPoints(),
+                              label + ": degree, knots and columns of the input");
+                        // ... its boundary to the last bit, and the second row scaled.
+                        double boundary = 0.0, row = 0.0, scale = 0.0;
+                        for (size_t col = 0; col < columns && col < built.numControlPoints()[0]; ++col) {
+                            const Point3D p0 = c.ribbon.controlPoint(col, 0), p1 = c.ribbon.controlPoint(col, 1);
+                            boundary = std::max(boundary, (built.controlPoint(col, 0) - p0).norm());
+                            row = std::max(row, (built.controlPoint(col, 1) - (p0 + (p1 - p0) * factor)).norm());
+                            scale = std::max(scale, (p1 - p0).norm());
+                        }
+                        check(boundary == 0.0, label + ": the boundary row as it is");
+                        checkBelow(row, 1e-14 * scale, label + ": the second row scaled");
+                        if (factor == 1.0) { check(sameRibbon(built, c.ribbon), label + ": 1 is the input"); }
+                        check(report.exact && report.built && report.within_tolerance && report.max_angle == 0.0 &&
+                                  report.mean_angle == 0.0 && report.refinements == 0 && report.row_error == 0.0,
+                              label + ": reported as exact");
+                        // It is the cross derivative alpha D that was asked for.
+                        if (factor != 0.0) {
+                            const Deviation dev = deviation(c.ribbon, scalars, d, built);
+                            checkBelow(dev.boundary, 1e-12, label + ": boundary curve");
+                            checkBelow(dev.row, 1e-11, label + ": cross derivative");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // More freedom for a constant scale leaves it one, to the last bit: the
+    // degree raised, a knot inserted, the spans halved.
+    for (const Case& c : cases) {
+        for (const double factor : {1.5, 1.0, 0.3}) {
+            const std::string label = std::string("constant scale, ") + c.name + ", " + std::to_string(factor) + ", more freedom";
+            RibbonScalars scalars = RibbonScalars::constant(c.ribbon, factor, 0.0, 3, c.periodic);
+            const size_t before = scalars.size();
+            double found = 0.0;
+            check(elevateScalarDegree(scalars) && scalars.isConstantScale(&found) && found == factor && scalars.size() > before,
+                  label + ": degree raised");
+            check(insertScalarKnot(scalars, 0.37) && scalars.isConstantScale(&found) && found == factor, label + ": knot inserted");
+            check(refineScalars(scalars) && scalars.isConstantScale(&found) && found == factor, label + ": spans halved");
+            check(scalars.check().empty() && scalars.isIdentity() == (factor == 1.0), label + ": valid, the identity only for 1");
+            // A constant shear stays one as well, beside an alpha that varies.
+            RibbonScalars mixed = RibbonScalars::constant(c.ribbon, factor, 0.25, 3, c.periodic);
+            mixed.alpha[c.periodic ? 0 : 1] += 0.1;
+            if (c.periodic) {
+                // (The wrapped copies of a periodic function are kept equal.)
+                const size_t period = mixed.size() - mixed.degree;
+                for (size_t i = 0; i + period < mixed.size(); ++i) { mixed.alpha[i + period] = mixed.alpha[i]; }
+            }
+            bool beta_kept = elevateScalarDegree(mixed) && refineScalars(mixed);
+            for (double b : mixed.beta) { beta_kept = beta_kept && b == 0.25; }
+            check(beta_kept && !mixed.isConstantScale(), label + ": a constant beta kept beside a varying alpha");
+        }
+    }
+
+    // Scalars that are constant only nearly, or shear as well, are not such
+    // a scale: they take the general construction, whose result is the same
+    // ribbon as a surface where the functions agree.
+    {
+        const Ribbon ribbon = wavyRibbon(3, {0, 0, 0, 0, 0.2, 0.45, 0.7, 1, 1, 1, 1});
+        const RibbonScalars constant = RibbonScalars::constant(ribbon, 1.5, 0.0);
+        RibbonScalars nearly = constant;
+        nearly.alpha[2] += 1e-9;
+        RibbonScalars sheared = RibbonScalars::constant(ribbon, 1.5, 0.1);
+        check(!nearly.isConstantScale() && !sheared.isConstantScale(), "constant scale: nearly constant, or sheared, is not one");
+        RibbonScalars empty;
+        double factor = 0.0;
+        check(empty.isConstantScale(&factor) && factor == 1.0, "constant scale: empty scalars are the identity");
+        ConstrainedRibbonOptions options; // ExactG1
+        Ribbon simple, general, with_shear;
+        check(buildConstrainedRibbon(ribbon, constant, options, simple) &&
+                  buildConstrainedRibbon(ribbon, nearly, options, general) &&
+                  buildConstrainedRibbon(ribbon, sheared, options, with_shear),
+              "constant scale: the three built");
+        check(simple.basisU().degree() == 3 && general.basisU().degree() == 6 && with_shear.basisU().degree() == 6,
+              "constant scale: the general construction raises the degree");
+        double difference = 0.0;
+        for (size_t i = 0; i <= 200; ++i) {
+            for (const double v : {0.0, 0.5, 1.0}) {
+                const double u = double(i) / 200.0;
+                difference = std::max(difference, (simple.eval(u, v) - general.eval(u, v)).norm());
+            }
+        }
+        checkBelow(difference, 1e-7, "constant scale: the same surface as the general construction gives");
+    }
+
+    // In a patch: the side keeps its ribbon's structure, and the surface is
+    // that of the ribbons with the row scaled by hand.
+    {
+        const auto loops = [] {
+            return std::vector<std::vector<Ribbon>>{{
+                // A rectangle; the bottom side is a spline of several spans.
+                [] {
+                    const DoubleVector knots{0, 0, 0, 0, 0.3, 0.6, 1, 1, 1, 1};
+                    PointVector cpts;
+                    for (size_t col = 0; col + 4 < knots.size(); ++col) {
+                        const double g = (knots[col + 1] + knots[col + 2] + knots[col + 3]) / 3.0;
+                        cpts.push_back({10.0 * g, 0.0, 0.0});
+                        cpts.push_back({10.0 * g, 1.0, 0.6 * std::sin(3.0 * g)});
+                    }
+                    return Ribbon(3, 1, knots, DoubleVector{0, 0, 1, 1}, cpts);
+                }(),
+                [] {
+                    PointVector cpts;
+                    for (size_t col = 0; col < 4; ++col) {
+                        const double t = double(col) / 3.0;
+                        cpts.push_back({10.0, 6.0 * t, 0.0});
+                        cpts.push_back({9.0, 6.0 * t, 0.5});
+                    }
+                    return Ribbon(3, 1, bezierKnots(3), DoubleVector{0, 0, 1, 1}, cpts);
+                }(),
+                [] {
+                    PointVector cpts;
+                    for (size_t col = 0; col < 4; ++col) {
+                        const double t = double(col) / 3.0;
+                        cpts.push_back({10.0 - 10.0 * t, 6.0, 0.0});
+                        cpts.push_back({10.0 - 10.0 * t, 5.0, 0.4});
+                    }
+                    return Ribbon(3, 1, bezierKnots(3), DoubleVector{0, 0, 1, 1}, cpts);
+                }(),
+                [] {
+                    PointVector cpts;
+                    for (size_t col = 0; col < 4; ++col) {
+                        const double t = double(col) / 3.0;
+                        cpts.push_back({0.0, 6.0 - 6.0 * t, 0.0});
+                        cpts.push_back({1.0, 6.0 - 6.0 * t, 0.3});
+                    }
+                    return Ribbon(3, 1, bezierKnots(3), DoubleVector{0, 0, 1, 1}, cpts);
+                }(),
+            }};
+        };
+        const double factor = 1.6;
+        for (Form form : {Form::ExactG1, Form::ApproxNG1}) {
+            const std::string label = std::string("constant scale in a patch, ") + (form == Form::ExactG1 ? "exact" : "approximate");
+            SurfGBS::InputParams params;
+            params.target_length = 0.4;
+            params.constraint_form = form;
+            std::ostringstream quiet;
+            std::streambuf* const previous = std::cerr.rdbuf(quiet.rdbuf());
+            std::streambuf* const previous_out = std::cout.rdbuf(quiet.rdbuf());
+            SurfGBS scaled, by_hand;
+            Mesh mesh_scaled, mesh_by_hand;
+            std::string error;
+            bool ok = scaled.load_ribbons(loops(), params) &&
+                      scaled.set_constraint(0, 0, RibbonScalars::constant(scaled.direction_ribbon(0, 0), factor, 0.0), &error) &&
+                      scaled.apply_constraints(&error) && scaled.compute_domain_boundary() && scaled.compute_domain_mesh() &&
+                      scaled.compute_local_parameters() && scaled.compute_blend_functions() &&
+                      scaled.evaluate_mesh(mesh_scaled, true);
+            auto changed = loops();
+            for (size_t col = 0; col < changed[0][0].numControlPoints()[0]; ++col) {
+                const Point3D p0 = changed[0][0].controlPoint(col, 0);
+                changed[0][0].controlPoint(col, 1) = p0 + (changed[0][0].controlPoint(col, 1) - p0) * factor;
+            }
+            ok = ok && by_hand.load_ribbons(changed, params) && by_hand.compute_domain_boundary() &&
+                 by_hand.compute_domain_mesh() && by_hand.compute_local_parameters() && by_hand.compute_blend_functions() &&
+                 by_hand.evaluate_mesh(mesh_by_hand, true);
+            std::cerr.rdbuf(previous);
+            std::cout.rdbuf(previous_out);
+            check(ok, label + ": both patches evaluated (" + error + ")");
+            if (!ok) { continue; }
+            check(scaled.ribbons[0][0].basisU().knots() == loops()[0][0].basisU().knots() &&
+                      scaled.ribbons[0][0].numControlPoints() == loops()[0][0].numControlPoints(),
+                  label + ": the side keeps its knots and columns");
+            check(scaled.constraint_reports[0][0].exact && scaled.constraint_reports[0][0].built, label + ": reported as exact");
+            check(mesh_scaled.n_vertices() == mesh_by_hand.n_vertices() && mesh_scaled.n_vertices() > 100, label + ": the same mesh");
+            double difference = 0.0;
+            for (const auto& v : mesh_scaled.vertices()) {
+                difference = std::max(difference, double((mesh_scaled.point(v) - mesh_by_hand.point(v)).norm()));
+            }
+            checkBelow(difference, 1e-12, label + ": the surface of the ribbons scaled by hand");
+        }
+    }
+}
+
 int main() {
     testIdentity();
     testExact();
+    testConstantScale();
     testApproximate();
     testScalars();
     testControlVectors();

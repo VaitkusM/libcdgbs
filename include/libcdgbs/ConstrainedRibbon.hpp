@@ -91,6 +91,13 @@ struct RibbonScalars {
     size_t freedom() const { return periodic && size() > degree ? size() - degree : size(); }
     /// alpha = 1 and beta = 0 exactly (also if empty).
     bool isIdentity() const;
+    /// alpha is one number and beta is 0: every coefficient of alpha has
+    /// exactly the same value (given in @p factor) and every one of beta is
+    /// exactly 0, whatever the degree and the knots. The identity is the
+    /// case factor = 1; empty scalars count as it. Such scalars only scale
+    /// the cross derivative, and the ribbon keeps its representation
+    /// (buildConstrainedRibbon).
+    bool isConstantScale(double* factor = nullptr) const;
     double alphaAt(double s) const;
     double betaAt(double s) const;
     /// Greville abscissae of the coefficients (where a single coefficient
@@ -105,7 +112,10 @@ struct RibbonScalars {
     /// ribbon), i.e. Bezier scalars for a Bezier ribbon. @p periodic:
     /// the ribbon is closed (wrapped form), and so are the scalars.
     static RibbonScalars identity(const Ribbon& direction, size_t degree = 3, bool periodic = false);
-    /// The constant functions alpha = @p a, beta = @p b in that basis.
+    /// The constant functions alpha = @p a, beta = @p b in that basis. With
+    /// @p degree 0 the basis is the single constant over [0, 1], whatever
+    /// the knots of the ribbon are (functions of degree 0 with several
+    /// coefficients would be discontinuous).
     static RibbonScalars constant(const Ribbon& direction, double a, double b, size_t degree = 3,
                                   bool periodic = false);
 };
@@ -118,6 +128,9 @@ bool elevateScalarDegree(RibbonScalars& scalars, size_t times = 1);
 /// outside (0, 1), the knot is already full, or the scalars are invalid.
 bool insertScalarKnot(RibbonScalars& scalars, double s);
 /// The same functions with every knot span halved.
+/// (All three: a function that is one number keeps exactly that value in
+/// every coefficient, so the identity stays the identity and a constant
+/// scale a constant scale.)
 bool refineScalars(RibbonScalars& scalars);
 
 /// The scalars of a side merged from several ribbons at smooth corners
@@ -275,7 +288,7 @@ struct ConstrainedRibbonOptions {
 /// What buildConstrainedRibbon did.
 struct ConstrainedRibbonReport {
     /// The ribbon represents alpha D + beta R_s exactly (ExactG1, or the
-    /// scalars are the identity).
+    /// scalars are the identity or a constant scale).
     bool exact = true;
     /// Angle between the tangent planes of the result and of the direction
     /// blend along the boundary, in degrees (0 if exact).
@@ -297,6 +310,13 @@ struct ConstrainedRibbonReport {
 
 /// The ribbon with the cross derivative alpha D + beta R_s, in the form
 /// asked for. The identity (or empty scalars) returns @p direction itself.
+/// A constant scale (RibbonScalars::isConstantScale: one number alpha,
+/// beta = 0) returns @p direction with its second control row moved to
+/// row0 + alpha (row1 - row0): the product alpha D needs no other degree
+/// or knots than the ribbon has, so in either form the result is exact and
+/// has the representation of the input, also for a ribbon of several
+/// spans or a closed one. (It is the shear, beta R_s, and a varying alpha
+/// that need the higher degree and the fuller knots of the exact form.)
 /// False, with @p result untouched, if the input is inconsistent: not two
 /// control rows, a parameter range other than [0, 1], invalid scalars, or
 /// (ExactG1) a cross derivative that is not continuous -- beta must vanish,

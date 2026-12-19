@@ -23,6 +23,13 @@ scales the cross-derivative and `beta` shears it. Whatever their values, the
 tangent plane stays, so the patch keeps its G1 connection to the surface
 that `D` came from.
 
+- A *constant scale* — `alpha` one number, `beta = 0`
+  (`RibbonScalars::isConstantScale`: every coefficient of `alpha` exactly
+  the same, every one of `beta` exactly 0) — is a ribbon multiplier: the
+  ribbon keeps its degree, knots and control points, and its second row
+  becomes `row0 + alpha (row1 - row0)`. This holds in both forms below, for
+  scalars of any degree and for ribbons with several spans, merged sides
+  and closed ribbons.
 - `alpha = 1`, `beta = 0` is the input ribbon. A patch without constraints
   uses it unchanged.
 - The scalars do not depend on the cross-degree.
@@ -43,7 +50,8 @@ that `D` came from.
 on a ribbon of degree `p` give a ribbon of degree `p + a` (6 for cubics)
 over the knots of both, with multiplicities raised: a simple knot of a cubic
 ribbon becomes five-fold. The boundary curve is degree-elevated, not
-changed.
+changed. (A constant scale is the exception: it needs neither, see above.
+It is the shear `beta R_s` and a varying `alpha` that do.)
 
 **Approximate (NG1).** The degree, the knots and the boundary row of the
 input are kept, and the second row is the least-squares approximation of
@@ -203,7 +211,9 @@ functions cannot be joined keeps its stored ribbon, with a warning.
 
 In the driver:
 
-- `--alpha <x>` and `--beta <x>` set constant scalars on every side;
+- `--alpha <x>` and `--beta <x>` set constant scalars on every side
+  (`--alpha` alone is a constant scale: the ribbons keep their
+  representation);
 - `--cv <loop>,<side>,<s>,<alpha>,<beta>` edits a control vector by its
   components, and `--cv <loop>,<side>,<s>,<x>,<y>,<z>` by the vector
   itself. The option may be repeated;
