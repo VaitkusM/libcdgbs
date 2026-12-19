@@ -36,8 +36,11 @@ so merging does not go below these numbers:
 - The perimeter is not reduced to one side. Two sides with a corner at
   either end are kept as they are.
 
-Where merging would leave fewer, the last one or two ribbons of the loop
-stay sides of their own; the loop then has three sides.
+Where merging would leave fewer, it is done again with the last ribbon of
+the loop kept as a side of its own, and if that is still too few, with the
+last two; the last ribbon is then not merged with the first either. The
+loop ends with at least three sides (a hole can end with four). A loop
+that is given with fewer sides than these numbers is left as it is.
 
 A hole on which no corner is left becomes **one closed ribbon**, periodic
 in its side parameter (see below). The four ribbons of each hole of
@@ -48,7 +51,8 @@ in its side parameter (see below). The four ribbons of each hole of
 `c1_merge` selects the form (`--c1merge`, the default, or `--c0merge`):
 
 - **C1.** The control column at the joint is dropped and the joint becomes
-  a knot of multiplicity degree − 1. The merged ribbon is C1 along the
+  a knot of multiplicity degree − 1. (For ribbons of degree 1 along the
+  side this removes the joint altogether; use the C0 form for them.) The merged ribbon is C1 along the
   side, and so is the seam of a hole that becomes one closed ribbon. The
   side passes midway between the two columns next to the joint, in every
   layer. It therefore equals the given ribbons only where they were C1 with
@@ -58,7 +62,8 @@ in its side parameter (see below). The four ribbons of each hole of
   in the same way.
 - **C0.** Every column is kept and the joint becomes a knot of full
   multiplicity. The merged ribbon is exactly the given ribbons, including
-  any kink. It is only C0 in its side parameter at the joint, and so is
+  any kink, provided they share their control column at the joint in every
+  layer (this is not checked; the column of the earlier ribbon is used). It is only C0 in its side parameter at the joint, and so is
   everything blended along it, across the isoline of the joint.
 
 In both forms the pieces of a merged side cover equal parts of its
@@ -89,9 +94,12 @@ A hole can be given in three ways:
   parameter and one periodic side parameter. This is the earlier form of a
   hole without corners; with it, the hole loops are not merged.
 
-`SurfGBS::periodic[loop]` is set for a loop without corners of either of
-the last two kinds, and `periodic_ribbon[loop]` for a loop that is one
-closed ribbon.
+`SurfGBS::periodic[loop]` is set for a loop of either of the last two
+kinds, and `periodic_ribbon[loop]` for a loop that is one closed ribbon.
+`merge_inner_c1` treats every hole that is not a closed ribbon as such a C1
+loop without checking it: only the two inner control columns of each ribbon
+are used, so the ribbons must be cubic and join C1 for the patch to
+interpolate the given loop.
 
 ### Closed ribbons in code
 
@@ -105,7 +113,8 @@ surf.load_ribbons(ribbons, params, {}, nullptr, {false, true});
 
 A knot of the period may be repeated, at most `degree` times.
 `periodicRibbonColumns` and `periodicRibbonData` give the number of distinct
-columns and the knots and control points of a closed ribbon back.
+columns and the knots (normalized to the period [0, 1]) and control points
+of a closed ribbon back.
 `load_ribbons` returns `false` if a loop marked as closed is the perimeter,
 has more than one side, or is not in this form.
 

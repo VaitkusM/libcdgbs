@@ -1,6 +1,10 @@
 # File formats
 
-All formats are plain text: numbers separated by white space. The exact
+All formats are plain text: numbers separated by white space. Line breaks
+matter in one place: in `.mgbs`, `.gbs` and `.ngbs` files every knot vector
+stands on one line of its own, directly after the header line of its side
+(the number of control columns is taken from that line: number of knots −
+s-degree − 1). An `.ngbs` file starts with a `#` comment line. The exact
 layouts are in [format_specs/](format_specs/).
 
 ## Input
@@ -16,7 +20,10 @@ layouts are in [format_specs/](format_specs/).
 
 Every reader takes the file name and a `SurfGBS::InputParams`, loads the
 ribbons (merging smooth corners unless that is switched off) and returns
-`false` if the file cannot be read. The cross-degree of the input is used
+`false` if the file cannot be opened. The readers do not validate their
+input: only `readMGBS` and, for part of the file, `readNGBS` detect a
+malformed or truncated file. The other readers return `true` on a damaged
+file or fail in an undefined way (a crash, or a run that does not end). The cross-degree of the input is used
 unless `InputParams::cross_degree` sets another
 ([blending.md](blending.md#cross-degree)).
 
@@ -25,14 +32,19 @@ Notes on what is read:
 - **`.mgbs`.** A side whose knot line is not clamped is a closed (periodic)
   ribbon; it must be the only side of its loop, and the loop must not be
   the perimeter. The two resolutions at the end of the file must be present
-  and are not used.
+  and are not used. An h-degree of 0 in the header of a side (also in
+  `.gbs` and `.ngbs`) means "not given": `2 * layers - 1` is used.
 - **`.gbs`.** The optional trailer after the `#` line can flag the last
   layer of a side as a row of "ribbon control points", which is not part of
-  the blend surface; such layers are dropped. The other values of the
-  trailer are not used.
+  the blend surface; such layers are dropped (in `DoubleVB.gbs`, on four sides). The other
+  values of the trailer and the four values at the start of the file are
+  not used.
 - **`.ngbs`.** The ribbons are direction blends, and the `alpha` and `beta`
   functions stored with them are applied as constraints
-  ([constrained-ribbons.md](constrained-ribbons.md)). The control vector
+  ([constrained-ribbons.md](constrained-ribbons.md)): for a side whose
+  functions differ from `alpha = 1`, `beta = 0`, and which has exactly two
+  layers. A side that cannot be constrained keeps its stored ribbon, with a
+  warning. In `VShape.ngbs` all functions are the identity. The control vector
   mode and the control vectors are kept
   (`SurfGBS::input_control_vector_mode`, `input_control_vectors`) but not
   interpreted. The other values of the header, the h-splits and the ribbon
@@ -41,18 +53,19 @@ Notes on what is read:
 - **`.cgb`.** The four values at the start of the file and the multipliers
   at its end are not used.
 - **`.gbp`.** A patch of degree `d` gives every side a Bézier ribbon of
-  degree `d` with `(d + 1) / 2` layers.
+  degree `d` with `(d + 1) / 2` layers (rounded down).
 - **`.mlp`.** The two numbers at the start of every control point line are
   not used.
 - **Central control point.** `.gbs`, `.cgb` and `.gbp` files carry one. It
-  is stored in `SurfGBS::central_control_point`; the GBS evaluation does
-  not use it.
+  is stored in `SurfGBS::central_control_point`; for the other formats that
+  field is set to the mean of the innermost layer of the ribbons as given.
+  The GBS evaluation does not use it.
 
 ## Output
 
 | Function | Content |
 |---|---|
-| `SurfGBS::writeMGBS(filename)` | The ribbons in use, as an `.mgbs` file: after merging and rescaling, with the cross-degree in use. A closed ribbon is written in its periodic form |
+| `SurfGBS::writeMGBS(filename)` | The ribbons in use, as an `.mgbs` file: after merging and rescaling, with the cross-degree in use. A closed ribbon is written in its periodic form. The file ends with the fixed resolutions `400 200`. A central control point, and the scalar functions and control vectors of an `.ngbs` file, are not written |
 | `SurfGBS::writeOBJ(mesh, filename)` | A mesh as a Wavefront OBJ file |
 | `SurfGBS::writeLoops(loops, filename)` | Boundary loops (polylines per side) as an OBJ file |
 

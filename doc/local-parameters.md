@@ -47,8 +47,10 @@ previous and the next side. They are set in one of three ways:
 | `restrict_params` on (`--restrict`; default off) | From the knots of the neighbours, see below; replaces either of the above |
 
 `h_widths` can also be set directly after `compute_domain_boundary` and
-before `compute_local_parameters`; such values are used unless
-`restrict_params` is on. `SurfGBS::h_widths_in_effect` tells whether the
+before `compute_local_parameters`; such values are used if
+`use_h_widths` is on and `restrict_params` is off. (With `restrict_params`
+they are overwritten by the widths from the knots; with both off every
+width counts as 1.) `SurfGBS::h_widths_in_effect` tells whether the
 widths are used at all.
 
 **Automatic widths.** Long or strongly curved neighbours get narrower
@@ -93,7 +95,9 @@ curves and the tangent planes along them. `y` changes how fast `h` leaves
 the boundary in the middle of the side; `x` slides the parameter lines
 along the side, which gives the cross-derivative of the ribbon a component
 along the boundary. `(1/2, 1/2)` is the identity. `x` is in [0, 1] and `y`
-in [−1/4, 1]; values beyond are clamped. At `y = 0`, `h` leaves the middle
+in [−1/4, 1]. A centre given in `deform_centers` is clamped to these
+ranges; `deform_value` is used as given and should be kept within the
+range of `y` (below −1/2 the map folds). At `y = 0`, `h` leaves the middle
 of the side at half its speed; at `y = −1/4`, at a quarter.
 
 Which sides are deformed:
@@ -150,7 +154,7 @@ parabolic side, `implicit_distance` selects one of three
 
 | Value | Option | Distance |
 |---|---|---|
-| `Euclidean` | `--implicit euc` | From the nearest point of the arc |
+| `Euclidean` | `--implicit euc` | From the nearest point of the arc. (Exception: deep in the hollow of a parabola, where three normals of the parabola pass through the point, the one with the parameter of smallest absolute value is taken, which need not be the nearest) |
 | `Algebraic` | `--implicit alg` | The implicit equation of the parabola, scaled to about 1 at unit distance from the arc, beside the arc. Beyond an end of the arc it is blended into the distance from the end point; behind the arc a distance from the chord is used |
 | `Radial` (default) | `--implicit rad` | As algebraic, with the implicit equation replaced by a distance measured along a line towards the centre of the arc's osculating circle. It is not defined everywhere |
 
@@ -178,7 +182,10 @@ at right angles; on the neighbours it is the blended `s`, exactly 0 and 1.
 Here `t` is the parameter of the *foot point*, the point of the side that
 the distance is measured to: for a straight side the orthogonal projection
 on its line; for a parabola the nearest point of the parabola, or, with the
-radial distance, the point the radial distance is measured to.
+radial distance, the point the radial distance is measured to (the nearest
+point where the radial construction gives none). Where a value cannot be
+computed, the Confocal parameter falls back to the Foot parameter, and both
+to the blended `s`. The result is clamped to [0, 1].
 
 **Confocal** (`--confocal-s`). As Foot, with another `t` for a parabolic
 side: the parameter of the point where the side is met by the parabola
@@ -204,15 +211,15 @@ Three further settings apply to Foot and Confocal:
 |---|---|---|---|
 | `implicit_foot_softness` | `--foot-softness <x>` | 0.5 | Line and parabola are taken beyond their ends, and `t` is brought into [0, 1] by `t' = (sqrt(t^2 + e^2) - sqrt((t-1)^2 + e^2) + 1) / 2` with `e = softness * d[i] / chord`. On the side (`e = 0`) this is `t` clamped; away from it, the bend that clamping would leave at the ends of the side is rounded. 0 clamps everywhere |
 | `implicit_arc_length` | `--arc-s` \| `--no-arc-s` | off | After the clamp, the parameter along a parabolic side is replaced by the arc length up to it, as a fraction of the length of the side. This is a closed-form expression (a square root and an inverse hyperbolic sine). `s` then runs evenly along the side, where the parameter of the parabola itself is slow around the apex and fast along the legs |
-| `implicit_blend_power` | `--blend-power <k>` | 1 | Exponent in the weight: `lambda = P^k / (P^k + d[i]^(2k))` with `P = d[i-1] d[i+1]`. Must be above 0 |
+| `implicit_blend_power` | `--blend-power <k>` | 1 | Exponent in the weight: `lambda = P^k / (P^k + d[i]^(2k))` with `P = d[i-1] d[i+1]`. Must be above 0 (see [below](#when-they-are-not-available)) |
 
 **Sides that turn far.** On a side shaped like a U, the blended `s` stalls
 around the bend and the patch is strongly stretched there. The combination
 `--fit-by-distance --confocal-s --arc-s` (or `--foot-s` in place of
 `--confocal-s`) is meant for such sides; the fit and the arc length are
 both needed, and the fit by distance with the blended `s` is worse than the
-blended `s` alone. On a panel with a U-shaped side, with the radial
-distance, the ratio of the largest to the smallest stretch of the triangles
+blended `s` alone. In one measurement, on a panel with a U-shaped side that is not among the
+examples, with the radial distance, the ratio of the largest to the smallest stretch of the triangles
 of the patch was 13.4 at the 99th percentile and 76 at most with the
 blended `s`, 4.8 and 8.1 with `--fit-by-distance --arc-samples --confocal-s
 --arc-s`, and 2.3 and 2.6 with the harmonic parameters.
@@ -232,8 +239,8 @@ of the two neighbours. This makes `h` reach 1 sooner. It is unrelated to the
 *drawback* of the blend functions ([blending.md](blending.md#drawback)),
 which scales `h` inside the blends.
 
-**Gradual take-up** (`implicit_cut_fade`, `--cut-fade <x>`, default 0:
-off). At a width of exactly 1 a neighbour is whole. Just below 1 it is cut,
+**Gradual take-up** (`implicit_cut_fade`, `--cut-fade <x>`, in [0, 1],
+default 0: off). At a width of exactly 1 a neighbour is whole. Just below 1 it is cut,
 the piece cut off counts as a side of its own however short it is, and the
 pullback acts at its full value, so `h` jumps as a width drops below 1.
 With a fade `x` above 0, both are taken up gradually over the widths from 1
@@ -268,11 +275,16 @@ the point as before, and it is continuous in the widths. For widths of
 
 The harmonic parameters are used instead if
 
-- the perimeter has fewer than three sides,
+- the perimeter has fewer than three sides, or is a closed loop without
+  corners,
 - a hole has corners (its loop is not periodic),
-- the domain could not be simplified, or
+- the domain could not be simplified,
 - a parameter is not finite at a vertex (possible with the radial
-  distance).
+  distance), or
+- an option is out of range: `implicit_pullback` below 0,
+  `implicit_cut_fade` outside [0, 1], or, with the Foot or Confocal
+  parameter, `implicit_foot_softness` below 0 or `implicit_blend_power` not
+  above 0. The reason reported then names the distance, not the option.
 
 `SurfGBS::implicit_parameters_applied` tells whether the implicit
 parameters are in use, and `implicit_parameters_problem` why not.

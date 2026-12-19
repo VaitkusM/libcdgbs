@@ -35,9 +35,9 @@
 <Ribbon {0,ns0-1}>
 ...
 <# of sides of loop nl-1: int>
-<Ribbon {n-1,0}> ...
+<Ribbon {nl-1,0}> ...
 ...
-<Ribbon {nl-1,ns1-1}>
+<Ribbon {nl-1,ns_{nl-1}-1}>
 <# of interior CPs : int>
 <ICP^{0} : double x 3>
 ...
@@ -57,9 +57,12 @@ R_s being the derivative of the boundary curve and alpha, beta the scalar
 B-splines stored after the ribbon (one degree and one knot vector for both,
 over [0, 1]; the third number of every coefficient line is 0). alpha = 1,
 beta = 0 is the stored ribbon itself. The reader applies other values as
-constraints of the side (libcdgbs/ConstrainedRibbon.hpp); where ribbons are
-merged at smooth corners, their alpha/beta must be Bezier functions of one
-degree, and are joined.
+constraints of the side (libcdgbs/ConstrainedRibbon.hpp), which needs
+exactly two control rows. Where ribbons are merged at smooth corners, their
+alpha/beta must have the same degree (interior knots are allowed) and are
+joined, beta divided by the number of pieces. If they cannot be joined, or
+the merged side is a closed loop, a warning is printed and the side keeps
+its stored ribbon.
 
 The "control vector mode" and the list of control vectors (parameter and
 vector) are read and kept (SurfGBS::input_control_vector_mode,

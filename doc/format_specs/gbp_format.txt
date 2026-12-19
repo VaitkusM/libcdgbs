@@ -2,6 +2,17 @@
 
 <# of sides : int> <degree: int>
 <central control point : double x 3>
-<CP_000 : double x 3>
+<CP_{0,1,0} : double x 3>
 ...
-<CP_NML : double x 3>
+<CP_{L-1,n,d-L} : double x 3>
+
+With n sides, degree d and L = (d + 1) / 2 layers (rounded down), the
+control points CP_{l,i,j} after the central one are ordered
+
+    for layer l = 0 ... L - 1
+      for side i = 1 ... n
+        for column j = l ... d - 1 - l
+
+that is n * (d / 2 + 1) * L points (d / 2 rounded down). The last column of
+a side in a layer is the first of the next side and is listed with that
+side.

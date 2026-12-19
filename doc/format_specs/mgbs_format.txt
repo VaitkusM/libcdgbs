@@ -23,7 +23,12 @@
 ...
 <C^21_{l_{21}-1,n_{21}} : double x 3>
 ...
-<Side resolution: int> <Mesh resolution : int> 10
+<Side resolution : int> <Mesh resolution : int> [10]
+
+The knots of a side stand on one line; the side has (number of knots -
+s-degree - 1) control points per layer. The two resolutions must be present
+and are not used by the reader. Some files have a third value after them
+(10), which is not read.
 
 
 Closed (periodic) ribbons

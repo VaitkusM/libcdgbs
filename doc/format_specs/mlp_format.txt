@@ -3,16 +3,19 @@
 <# of loops : int>
 <# of sides in loop 1 : int>
 <# of CPs in loop 1, side 1 : int>
-0 0 <C^11_{0,0} : double x 3> <C^11_{0,1} : double x 3>
-0 0 <C^11_{1,0} : double x 3> <C^11_{1,1} : double x 3>
+<u : double> <v : double> <C^11_{0,0} : double x 3> <C^11_{0,1} : double x 3>
+<u : double> <v : double> <C^11_{1,0} : double x 3> <C^11_{1,1} : double x 3>
 ...
-0 0 <C^11_{d_1,0} : double x 3> <C^11_{d_1,1} : double x 3>
+<u : double> <v : double> <C^11_{d_1,0} : double x 3> <C^11_{d_1,1} : double x 3>
 <# of CPs in loop 1, side 2 : int>
-0 0 <C^12_{0,0} : double x 3> <C^12_{0,1} : double x 3>
+<u : double> <v : double> <C^12_{0,0} : double x 3> <C^12_{0,1} : double x 3>
 ...
 <# of sides in loop 2 : int>
 <# of CPs in loop 2, side 1 : int>
-0 0 <C^21_{0,0} : double x 3> <C^21_{0,1} : double x 3>
+<u : double> <v : double> <C^21_{0,0} : double x 3> <C^21_{0,1} : double x 3>
 ...
 
-
+The two numbers u, v at the start of every control point line are not used
+by the reader. C_{i,0} is the boundary control point of column i and C_{i,1}
+the point of the second layer. Anything after the last loop is not read
+(the example threeloops.mlp has four more lines there).

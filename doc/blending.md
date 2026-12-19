@@ -37,9 +37,11 @@ the cross-degree of the input:
 | `.mlp`; ribbons passed to `load_ribbons` without degrees | `2 * layers - 1` |
 
 `load_ribbons` takes the cross-degrees of the sides as an optional
-argument. A side with `l` layers needs a cross-degree of at least `l + 1`
-to keep tangent-plane continuity on the other sides; lower values are used
-as given, with a warning.
+argument. A side with `l` layers (two or more) needs a cross-degree of
+at least `l + 1` to keep tangent-plane continuity on the other sides. With
+cross-degree `l` only positional continuity is left there; below `l`, the
+layer of index equal to the cross-degree does not vanish on the other sides
+and the layers above it are ignored. Such values are used, with a warning.
 
 **Rescaling.** If the cross-degree in use differs from that of the input,
 the ribbons are rescaled so that the cross-derivatives they define on the
@@ -72,7 +74,8 @@ cross direction: they are evaluated at `h / x`, so they reach zero at
   an error there.
 
 The patch is the blend-normalized sum, so the blends must still cover the
-domain. This is certain if at least one side has no drawback. Where every
+domain. This is the case if at least one side has no drawback (the blend sum
+can still become very small in places). Where every
 blend is zero the patch is undefined: `evaluate_mesh` reports an error,
 leaves those vertices unevaluated and returns `false`.
 
@@ -100,19 +103,32 @@ with `L` layers has `2L` control columns:
   ribbon's end points and end derivatives, or, with `base_least_squares`
   (`--lsqbase`), fitted to the ribbon by least squares with the end points
   kept;
-- for a ribbon of lower degree, the ribbon with knots removed until `2L`
-  columns are left.
+- for a ribbon of lower degree, a spline of the ribbon's degree on a subset
+  of its knots: interior knots are removed one at a time, each time the one
+  whose removal changes the ribbon least, until `2L` columns are left. Its
+  control points are fitted to the ribbon by least squares with the end
+  points kept.
 
 The corner weights are given to the columns of the base and refined to the
 ribbon's columns by the matrix of degree elevation and knot insertion.
-Every layer of a side then contributes what its base would, so the blend
-sum does not depend on the knots of the ribbons. A ribbon with fewer than
-`2L` columns keeps the corner weights.
+Every layer of a side then contributes what its base would, so for ribbons
+of degree at least `2L − 1` the blend sum does not depend on their knots (a
+ribbon of lower degree keeps some of its knots in its base). A ribbon with
+fewer than `2L` columns keeps the corner weights, as does a side whose base
+cannot be built (a ribbon that is not parametrized over [0, 1], or a base
+that does not refine to its ribbon, which gives a warning).
 
 The two rules give the same patch for Bézier ribbons of degree `2L − 1`.
 
-A closed side (a hole given as one closed ribbon) has no neighbours; its
-columns carry no weight.
+A closed side (a hole that is one closed ribbon, as given or after merging)
+has no neighbours: the weight of its columns is 1, it has no base, and
+`displacement` leaves it as it is. The hole loops of `merge_inner_c1` have
+no weights either; they are blended with a periodic C1 cubic basis on the
+two inner columns of each ribbon.
+
+Both weights use `h` without the drawback. At a corner, where `h` and the
+`h` of a neighbour are both zero, the formulas are undefined and the weight
+is 1/2.
 
 ## Displacement GBS
 
@@ -126,7 +142,8 @@ are loaded.
 
 For Bézier ribbons of degree `2L − 1` it is the GBS patch.
 
-The implementation is in `src/BaseRefinement.cpp`;
+The bases and the refinement are in `src/BaseRefinement.cpp`, the
+evaluation in `compute_blend_functions`;
 `SurfGBS::side_base[loop][side]` holds the base of each side.
 
 ## The biharmonic surface
@@ -135,7 +152,10 @@ The implementation is in `src/BaseRefinement.cpp`;
 `evaluate_mesh_biharmonic`) computes a discrete biharmonic surface on the
 domain mesh instead of the GBS patch. It takes the positions of the
 boundary samples and, along the boundary, the cross-derivatives of the
-ribbons, which follow the cross-degree and the drawback in use.
+ribbons, which follow the cross-degree and the drawback in use. It needs the local
+parameters (`compute_local_parameters`) but not the blend functions. It
+returns `true` even if its linear system could not be solved (an error is
+then printed). The test driver has no option for it.
 
 ## Tests
 

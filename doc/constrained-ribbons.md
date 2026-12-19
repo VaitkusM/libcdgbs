@@ -56,7 +56,7 @@ and reported, together with whether it is within the tolerance
 |---|---|---|---|
 | `ng1_tolerance` | `--ng1-tolerance <deg>` | 0.1 | Largest accepted angle between the tangent planes |
 | `ng1_max_refinements` | `--ng1-refinements <n>` | 0 | While the tolerance is exceeded, every knot span is halved and the fit repeated, at most this many times. With 0 the result has the representation of the input |
-| `ng1_keep_end_derivatives` | – | off | The second row also keeps the end derivatives of the exact one (the twists at the corners of the patch), through its control points next to the end ones |
+| `ng1_keep_end_derivatives` | – | off | On an open ribbon with at least four control columns, the second row also keeps the end derivatives of the exact one (the twists at the corners of the patch), through its control points next to the end ones. If the tolerance is still missed after the last refinement and the fit without them deviates less, that fit is used instead (`ConstrainedRibbonReport::end_derivatives_kept` tells). With `ng1_max_refinements` at its default of 0 this happens whenever the tolerance is missed |
 
 ## Control vectors
 
@@ -70,8 +70,9 @@ dropped, so an edit cannot break G1. The scalars follow
 
 - by moving the one or two coefficients whose Greville abscissae surround
   `s` (`setControlVector`, after Piegl and Tiller, Section 11.2), or
-- for several vectors at once, by the smallest change of all coefficients
-  (`setControlVectors`).
+- for two or more vectors at once, by the smallest (least-squares) change
+  of the coefficients that are not pinned (`setControlVectors`; it fails if
+  the values cannot all be met).
 
 ## Pinned ends
 
@@ -83,7 +84,7 @@ kept at each end of an open side:
 |---|---|
 | 0 | Nothing (the default of the initial placement) |
 | 1 | The end values, i.e. the cross-derivatives at the corners (the default of the edits) |
-| 2 | The end derivatives as well, i.e. the twists, so that the 2 × 2 corner control points of the ribbon stay. In the approximate form, use it together with `ng1_keep_end_derivatives` |
+| 2 | The end derivatives as well, i.e. the twists, so that the 2 × 2 corner control points of the ribbon stay. In the approximate form, use it together with `ng1_keep_end_derivatives` and `ng1_max_refinements` above 0, and check `end_derivatives_kept` |
 
 It is an argument of `setScalarValues`, `interpolateScalarValues`,
 `setControlVector`, `setControlVectors`, `SurfGBS::set_control_vector` and
@@ -105,12 +106,13 @@ With cross-degree `d`, the second control row of a ribbon stands for the
 domain with the side's blend parameters `(s, 1/d)` is located in the domain
 mesh. The vector to it from the boundary point is lifted into the tangent
 plane: its tangential component goes to the tangent, its inward component
-to the inward direction of the plane, and it is scaled by the ratio of the
-3D to the 2D length of the boundary.
+to the inward direction of the plane, and it is scaled by the local ratio of
+the 3D to the 2D length of the boundary at the sample.
 
 - **By default** the lifted vector becomes the first cross difference,
-  which sets both `alpha` and `beta`. At a corner it then runs along the
-  adjacent side, as the parameterization prescribes.
+  which sets both `alpha` and `beta`. At a corner the sampled vector then runs
+  along the adjacent side of the domain, as the parameterization
+  prescribes; the fitted scalars follow it as closely as the fit allows.
 - **With `init_placement_alpha_only`** (`--placement alpha`), the rule of
   the paper: `alpha` is the length of the lifted vector divided by that of
   the direction blend's, and `beta` is left as it is.
@@ -127,10 +129,22 @@ side that ends in a reflex corner of the domain.
 Two special cases:
 
 - Next to a reflex corner of the domain the isoline turns around the
-  corner. The samples there take the values of the nearest sample whose
-  vector still points into the domain.
+  corner. In the default variant, a sample whose vector makes less than
+  `InitialPlacementOptions::min_angle` (15 degrees) with the boundary takes
+  the values of the nearest sample that meets it
+  (`InitialPlacementSide::extended` counts them). With the alpha-only rule
+  the angle is not tested; only samples without an isoline point are filled
+  in this way.
 - Where the boundary curve of a side merged from several ribbons is only
-  C0, `beta` is made to vanish, because `R_s` jumps there (`sharpKnots`).
+  C0, `beta` is made to vanish in the default variant, because `R_s` jumps
+  there (`sharpKnots`). The scalars of the side need a knot of full
+  multiplicity there, as the default ones have; otherwise the side is not
+  placed.
+
+A side is not placed either if its cross-degree is below 2, if too few
+isoline points are found, or if the fitted `alpha` is not positive
+everywhere. Such a side keeps its scalars, and
+`InitialPlacementSide::note` gives the reason.
 
 The flag places the ribbons once per `load_ribbons`: computing the
 parameters again does not undo later edits.
@@ -193,7 +207,14 @@ In the driver:
 - `--cv <loop>,<side>,<s>,<alpha>,<beta>` edits a control vector by its
   components, and `--cv <loop>,<side>,<s>,<x>,<y>,<z>` by the vector
   itself. The option may be repeated;
-- the scalars and the resulting ribbons are printed.
+- for every constrained side the ranges of `alpha` and `beta`, the degree
+  and number of control columns of the resulting ribbon and, in the
+  approximate form, the deviation of the tangent plane are printed;
+- `--alpha` must be positive. With `--init-placement` the placement
+  replaces the constants of `--alpha` and `--beta`. Several `--cv` edits
+  are applied one after the other, so a later edit on the same side can
+  change the value set by an earlier one; an edit at `s = 0` or `1` is
+  refused.
 
 ```sh
 ./libcdgbs_test ../examples/VShape_hole.mgbs --init-placement

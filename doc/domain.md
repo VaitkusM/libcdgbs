@@ -10,10 +10,15 @@ loop of the patch. `SurfGBS::compute_domain_boundary` builds the loops and
 1. **Sampling.** Every side is sampled along its boundary curve
    (`boundary_points`, with the tangents, normals and cross-derivatives at
    the samples).
-2. **Flattening.** The perimeter is developed into the plane: its segments
-   keep their lengths and the loop keeps its geodesic curvature with
-   respect to the ribbons; the result is then closed (`LoopFlattener`). A
-   hole is projected onto the least-squares plane of its samples.
+2. **Flattening.** The perimeter is developed into the plane
+   (`LoopFlattener`) from the lengths of its segments and its turning
+   angles measured in the tangent planes of the ribbons (its geodesic
+   curvature). So that the loop can close, all its interior angles are
+   scaled by one common factor to the angle sum of a closed polygon, and
+   the gap that remains is spread over the loop in proportion to arc
+   length. A hole is projected onto the least-squares plane of its samples.
+   Every loop is then centred at its centroid and turned to its principal
+   axes.
 3. **Placement of the holes.** The holes are positioned inside the
    perimeter.
 4. **Simplification** (optional). The loops are replaced by straight lines,
@@ -23,32 +28,35 @@ loop of the patch. `SurfGBS::compute_domain_boundary` builds the loops and
 
 The result of steps 1 to 4 is `domain_boundary_curves[loop][side]`, a
 polyline per side whose points correspond one to one to the samples in 3D.
-After meshing, `domain_boundary_vertices[loop][side]` are the mesh vertices
-of these points and `domain_boundary_params[loop][side]` the curve
-parameters of the samples.
+`domain_boundary_params[loop][side]` holds the curve parameters of the
+samples; after meshing, `domain_boundary_vertices[loop][side]` are the mesh
+vertices of these points.
 
 ## Sampling
 
 | Field | Option | Default | Meaning |
 |---|---|---|---|
-| `target_length` | `--target-length <x>` | 3 | Distance between neighbouring samples, in model units. It is also the edge length the mesh aims at |
+| `target_length` | `--target-length <x>` | 3 | Approximate distance between neighbouring samples, in model units: a side of length L gets max(5, floor(L / `target_length`)) samples. It is also the edge length the mesh aims at |
 | `arclength_sampling` | `--arclength` \| `--noarclength` | on | Samples evenly spaced by arc length; off: evenly spaced in the curve parameter |
 
 A side gets at least five samples. A side merged from several ribbons is
 sampled ribbon by ribbon (at least five samples each), so that every joint
 is a sample. A closed ribbon that was given as one side gets at least four
-samples per knot span.
+samples for every knot span it has (4 × spans + 1 in all, the last
+repeating the first), spread over the whole loop.
 
 ## Placement of the holes
 
 A helper patch is built from the perimeter alone, and every hole is
-projected onto it; this gives the position of the hole in the domain.
+projected onto it. The projection gives the position (the centroid) and
+the orientation of the hole in the domain; its shape remains that of
+step 2.
 `global_inner_loop_scale` (`--inner-scale <x>`, default 1) selects what
 happens next:
 
 | Value | Placement |
 |---|---|
-| 1 | The holes stay as projected |
+| 1 (or above) | The holes stay where they were projected, at full size |
 | between 0 and 1 | Every hole is shrunk about its centroid by this factor |
 | 0 (or below) | Every hole is placed by a fit |
 
@@ -67,8 +75,10 @@ close to distances measured in space:
 - across the hole, from every n-th of its samples to the sample half way
   around the loop.
 
-It is a damped Gauss–Newton iteration that starts from the hole at half
-its size. The scale of a hole stays between 0 and 1. Its parameters are
+It is a damped Gauss–Newton iteration. It starts from every hole scaled
+by one half about the origin of the domain (the centroid of the
+perimeter): at half its size and half as far from the origin. The scale
+of a hole stays between 0 and 1. Its parameters are
 the fields of `hole_fit`, a `LoopFlattener::PlacementOptions`:
 
 | Field | Option | Default | Meaning |
@@ -76,7 +86,7 @@ the fields of `hole_fit`, a `LoopFlattener::PlacementOptions`:
 | `max_iterations` | `--fit-iterations <n>` | 100 | Most steps. With 0 the holes stay at the starting configuration |
 | `damping` | `--fit-damping <x>` | 0.001 | Damping of the first step; it adapts as steps are accepted or refused |
 | `step_tolerance` | `--fit-step-tolerance <x>` | 1e-9 | The fit ends when a step is shorter |
-| `cost_tolerance` | `--fit-cost-tolerance <x>` | 1e-13 | The fit ends when a step lowers the cost by a smaller fraction |
+| `cost_tolerance` | `--fit-cost-tolerance <x>` | 1e-13 | The fit ends when a step lowers the cost by less than this times max(1, cost) |
 | `relative` | `--fit-relative` \| `--fit-absolute` | relative | Residuals divided by the target distance (every distance counts alike), or absolute (long distances count more) |
 | `rotate` | `--fit-rotate` \| `--fit-no-rotate` | off | Allow the holes to turn as well |
 | `diameter_stride` | `--fit-diameter-stride <n>` | 5 | The n of the distances across a hole; 0: none |
@@ -92,13 +102,16 @@ boundary vertices of the mesh; no vertices are added on the loops.
 | `mesh_min_angle` | `--mesh-angle <deg>` | 25 | Smallest angle of a triangle. 0: no bound. Values above 33 count as 33, beyond which the refinement may not terminate |
 | `mesh_area_factor` | `--mesh-area <x>` | 1 | Largest area of a triangle, as a multiple of the area of the equilateral triangle with edge `target_length`. Above 1 the interior of the mesh is coarser than its boundary, below 1 finer |
 
-Because the boundary samples are fixed, the two bounds hold in the interior
-of the domain but not for every triangle at a loop.
+Because the boundary samples are fixed, the two bounds hold away from the
+loops; at a loop and within about one `target_length` of it, triangles may
+break them.
 
 ## The simplified domain
 
-With `simple_domain` (`--simple-domain`) the loops are approximated by
-straight lines and conic sections before the domain is meshed:
+With `simple_domain` (`--simple-domain`), and whenever the implicit local
+parameters are requested (`implicit_parameters`, `--implicit`), the loops
+are approximated by straight lines and conic sections before the domain is
+meshed:
 
 - A side of the perimeter becomes the **straight line** between its end
   points or, if it curves into the domain far enough, a **parabolic arc**
@@ -109,7 +122,7 @@ straight lines and conic sections before the domain is meshed:
 
 | Field | Option | Default | Meaning |
 |---|---|---|---|
-| `simple_domain_min_bulge` | `--min-bulge <x>` | 0.1 | A side becomes a parabola if the fitted middle control point lies at least this far from the chord, on the domain's side of it, as a fraction of the chord length. (The arc itself departs half as far from the chord.) A side that curves away from the domain is always straightened |
+| `simple_domain_min_bulge` | `--min-bulge <x>` | 0.1 | A side becomes a parabola if the fitted middle control point lies at least this far from the chord, on the domain's side of it, as a fraction of the chord length. (The arc itself departs half as far from the chord.) A side that curves away from the domain is always straightened. The value must not be negative (the simplification is then refused) |
 | `simple_domain_fit` | `--fit-by-parameter` \| `--fit-by-distance` | by parameter | How the middle control point is fitted, see below |
 | `simple_domain_fit_iterations` | – | 200 | Most rounds of the fit by distance |
 | `simple_domain_arc_samples` | `--no-arc-samples` \| `--arc-samples` | off | Samples of a parabolic side at equal arc lengths along it instead of at uniform parameters of the parabola |
@@ -145,7 +158,9 @@ distance is meant for such sides.
 
 Straightening can make the loops cross: a chord can cut through a hole, or
 a circle can be wider than the gap it lies in. A result that is not a valid
-domain is refused. The developed domain is then kept,
+domain is refused: loops that intersect, a hole outside the perimeter or
+inside another hole, a loop turned inside out. The developed domain is then
+kept, a warning is written to `std::cerr`,
 `SurfGBS::simple_domain_applied` stays `false` and
 `SurfGBS::simple_domain_problem` gives the reason. Of the examples, this
 happens for `Palack_V3.mgbs`.

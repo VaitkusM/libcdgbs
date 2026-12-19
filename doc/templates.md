@@ -37,17 +37,23 @@ The fields of `TemplatePatchOptions`:
 
 | Field | Default | Meaning |
 |---|---|---|
-| `depth` | 4 | Depth of the template. 4 is the lowest with interior control points |
+| `depth` | 4 | Depth of the template, 4 to 10. 4 is the lowest with interior control points; a lower depth is an error, a higher one counts as 10 |
 | `type` | `Auto` | `Bezier`, `BSpline`, or `Auto`: Bézier if the domain has no holes and every ribbon is a single Bézier span (no merged sides), B-spline otherwise |
 | `kind` | `Template` | `Template` (the approximating patch), `Hybrid` (the Hybrid GBS patch) or `Subdivision` (the Catmull-Clark subdivision of the control net) |
-| `interior` | `Smoothing` | How the interior control points are set: `Smoothing`, `Elevation` (Bézier type only), `GuideGBS` or `GuideBiharmonic` (smoothing, then a fit to that surface of the same ribbons) |
-| `smoothing_order` | 3 | Order of the smoothing |
+| `interior` | `Smoothing` | How the interior control points are set: `Smoothing`, `Elevation` (Bézier type only), `GuideGBS` or `GuideBiharmonic` (smoothing, then a fit to that surface of the same ribbons). Not used by the `Subdivision` kind, which always smooths |
+| `smoothing_order` | 3 | Order of the smoothing: 1, 2 or 3 |
 | `guide_regularization` | 0.02 | Weight of the regularization in the fit to a guide |
 | `mu`, `interior_mu` | `Default`, on | Weights of the template's blending functions, see [Weights](#weights) |
-| `fixed_interior` | empty | Interior control points that are given, as pairs of template vertex and position. The smoothing and the guide fit keep them and let the others follow |
+| `fixed_interior` | empty | Interior control points that are given, as pairs of template vertex and position. The smoothing and the guide fit keep them and let the others follow; after `Elevation` they replace the elevated points. Entries for vertices that are not interior are ignored |
+| `medial` | defaults | A `MedialTemplateOptions`, for the simplification of the medial axis and manual edits. Its `depth`, `type` and `refinement` are overridden (the `Lattice` refinement is always used) and its Euclidean variant is switched off |
 
-For the `Hybrid` kind the ribbons must have been loaded with
-`InputParams::cross_degree` equal to `depth`.
+For the `Hybrid` kind the cross-degree of every side must equal `depth`:
+load the ribbons with `InputParams::cross_degree = depth`, unless the
+cross-degree of the input is the depth already. Otherwise the call fails.
+
+A periodic side needs the B-spline type, and a side with corners needs at
+least five columns with it. With the `Subdivision` kind the mesh returned is
+the refined control net, not the domain mesh.
 
 ## The template
 
@@ -60,8 +66,9 @@ transversal edges along curves of constant side parameter `s`.
 `MedialTemplateOptions::euclidean` uses the distances to the sides in the
 domain instead.
 
-For a four-sided domain, depth `d` has the topology of a Bézier control net
-of degree `d`. Higher depths are produced in one of three ways
+For a four-sided domain, the parametric template of depth `d` has the
+topology of a Bézier control net of degree `d` (the Euclidean variant need
+not). `buildMedialTemplate` brings a depth outside 2 to 10 into that range. Higher depths are produced in one of three ways
 (`MedialTemplateOptions::refinement`):
 
 - **`Dual`** (default): repeated dual refinement, the topological
@@ -110,8 +117,9 @@ too small for the domain mesh to resolve its surroundings.
 
 `templateLayers` finds the control-net structure of a template: along every
 side the vertices form `depth / 2 + 1` rows with the same columns in each
-row. Rows 0 and 1 of a side are its exterior vertices (boundary curve and
-cross-derivative); the vertices beyond them are interior.
+row. Rows 0 and 1 of a side carry its boundary curve and cross-derivative.
+A vertex is exterior if it lies in row 0 or 1 of some side (it then has one
+control point per such side), and interior otherwise.
 
 `templateBlendFunctions` gives the blending functions at the vertices of
 the domain mesh, for templates of depth 4 or more: the exterior functions
@@ -137,7 +145,8 @@ blending functions:
 | `Default` | The rule of the papers: `Corner` for the Bézier type, `BaseRefined` for the B-spline type |
 
 `interior_mu` (default on) says whether the interior rows carry the weights
-as well.
+as well. A periodic side has weight 1. `BaseRefined` on a Bézier-type side
+with fewer than four columns falls back to `Corner`.
 
 ## Control points and evaluation
 
@@ -146,7 +155,7 @@ both types:
 
 | Function | Purpose |
 |---|---|
-| `fitTemplateExterior` | Sets the exterior control points by least-squares approximation of the boundary curves and cross-derivatives, given as a `TemplateBoundary` (`SurfGBS::template_boundary` gives those of the ribbons). Bézier boundaries are reproduced by the Bézier type |
+| `fitTemplateExterior` | Sets the exterior control points by least-squares approximation of the boundary curves and cross-derivatives, given as a `TemplateBoundary` (`SurfGBS::template_boundary` gives those of the ribbons). Bézier boundaries of degree up to the number of columns of the side minus 1 are reproduced by the Bézier type; a side with fewer columns approximates them (degree-5 ribbons at depth 4, for example) |
 | `placeTemplateInterior` | Sets the interior control points by smoothing the control net: a power of a Laplacian with mean-value weights, the exterior fixed |
 | `fitTemplateInteriorToGuide` | Moves the interior control points so that the patch approximates a guide surface given at the vertices of the domain mesh |
 | `elevateTemplateControlPoints` | Sets all control points of a Bézier-type template by the progressive depth elevation of the 2024 paper (Section 6.1): the degree elevation rule of Bézier surfaces applied per side from depth to depth, starting from the ribbons |
@@ -204,14 +213,18 @@ in position and tangent plane. `fitSubdivisionNet` and
 `--template <depth>` (4 to 10) builds the template patch in addition to the
 GBS patch and writes `<name>_template.obj` (the template drawn on the
 patch), `<name>_template_net.obj` (its control net) and
-`<name>_template_surf.obj` (the patch).
+`<name>_template_surf.obj` (the patch). With `--subdivision` the last is
+the refined control net, and the template is drawn on the template patch of
+the same net, which only approximates the subdivision surface. The template
+options have no effect without `--template`; of `--hybrid`, `--nohybrid`
+and `--subdivision` the last one given counts.
 
 | Option | Meaning |
 |---|---|
-| `--hybrid` \| `--nohybrid` | The Hybrid GBS patch instead of the template patch. Sets the cross-degree to the depth, and `--basemu` unless `--cornermu` is given |
+| `--hybrid` \| `--nohybrid` | The Hybrid GBS patch instead of the template patch. The ribbons are loaded with the depth as cross-degree (overriding `--cross-degree`, also for the GBS patch in `<name>_surf.obj`). The weights stay base-refined unless `--cornermu` is given |
 | `--subdivision` | The Catmull-Clark subdivision instead (depth 5 or more) |
 | `--template-type auto` \| `bezier` \| `bspline` | The type of the template |
-| `--template-interior smooth` \| `elevate` \| `gbs` \| `biharmonic` | How the interior control points are set |
+| `--template-interior smooth` \| `elevate` \| `gbs` \| `biharmonic` | How the interior control points are set (`elevate`: Bézier type only; not used with `--subdivision`) |
 | `--basemu` \| `--cornermu` | Select the weights of the template's blending functions as well |
 | `--interior-mu` \| `--no-interior-mu` | Whether the interior rows carry the weights |
 
@@ -225,14 +238,16 @@ patch), `<name>_template_net.obj` (its control net) and
 ## Independence from SurfGBS
 
 The template code reads only a `TemplateDomain`: points, triangles,
-boundary polylines, the per-side `s` and `h` at the vertices, and the table
-of loops. It can therefore be used without `SurfGBS`.
+boundary polylines, the per-side `s` and `h` at the vertices, the table
+of loops, and the 3D point of each vertex (used to lift the template). It can therefore be used without `SurfGBS`.
 
 ## Limitations
 
-- With the `Lattice` refinement, the Coons patch of a quad folds at a
-  reflex corner of the domain; from about depth 5 the result is refused
-  there.
+- With the `Lattice` refinement, the Coons patch of the quad at a reflex
+  corner of the domain folds. From about depth 5 the points next to the
+  corner can leave the domain, and `buildMedialTemplate` refuses the result
+  once an edge is clearly outside. `DualOnLattice` then keeps the positions
+  of the dual refinement, except on a domain with holes, where it fails.
 - A hole with corners gives templates of different structure when its sides
   are given clockwise and when they are given counter-clockwise. One check
   of `tests/medial_template_test.cpp` fails for this reason.

@@ -1,6 +1,6 @@
 .cgb (Concave Generalized Bézier) format:
 
-<central weight type : int> (fix 0)
+<central weight type : int> (not used)
 <domain type : int> (fix 3)
 <parameter dilation : double> (fix 0)
 <domain tolerance : double> (fix 0)
@@ -17,4 +17,8 @@
 <C^n_{d_n,l_n-1} : double x 3>
 ...
 <1st multiplier : double> ... <nth multiplier : double> (fix n x 1.0)
+
+The four values at the start and the multipliers are read and not used.
+(The example Pocket.cgb has ten values after its eight ribbons: a line with
+0, then nine times 1.0. The reader takes the first eight.)
 

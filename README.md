@@ -61,7 +61,7 @@ Detailed documentation is in `doc/`:
 ## Requirements
 
 - A C++17 compiler (GCC, Clang or MSVC)
-- CMake 3.15 or newer
+- CMake 3.25 or newer (the version the libgeom submodule requires)
 - Git, to fetch the submodules
 
 The dependencies are git submodules under `external/` and are built with the
@@ -87,7 +87,7 @@ In a clone made without `--recurse-submodules`, run
 `git submodule update --init --recursive` first. With MinGW on Windows,
 configure with `cmake .. -G "MinGW Makefiles"`.
 
-The build produces the static library `libcdgbs`, the test driver
+The build produces the static library (CMake target `libcdgbs`), the test driver
 `libcdgbs_test` and the regression tests (see [Tests](#tests)). The public
 headers are in `include/libcdgbs/`.
 
@@ -147,9 +147,10 @@ surf.writeOBJ(mesh, "patch.obj");
 - **The patch.** A point of the patch is the mean of the ribbons' control
   points, weighted by blend functions of `(s, h)` and normalized by the sum
   of the weights.
-- **Smooth corners.** Consecutive ribbons that join without a corner are
-  merged into one side by default; a hole whose ribbons all join smoothly
-  becomes one closed side
+- **Smooth corners.** Consecutive Bézier ribbons (one span, same degree and
+  number of layers) that join without a corner are merged into one side by
+  default; a hole whose ribbons are all merged and close smoothly becomes
+  one closed side
   ([doc/loops-and-merging.md](doc/loops-and-merging.md)).
 
 ## The pipeline
@@ -167,11 +168,20 @@ in this order. Each uses the results of those before it.
 | Evaluation | `evaluate_mesh(mesh, reset, type)` | the patch as a mesh with the connectivity of `meshDomain`; `type` is `SurfGBS::GBS` (default) or `SurfGBS::BIHARMONIC` |
 | Output | `writeOBJ`, `writeMGBS` | files |
 
-`load_ribbons_and_evaluate` runs all steps in one call.
+`load_ribbons_and_evaluate(ribbons, mesh, params, type)` runs the steps
+from `load_ribbons` to `evaluate_mesh` in one call. It takes no per-side
+cross-degrees or closed ribbons and returns nothing, so it does not report
+a failure.
 
 The readers and `load_ribbons` take a `SurfGBS::InputParams`, which holds
 every parameter listed below. The reading functions return `false` if the
-file cannot be read; the computing steps return `false` if they fail.
+file cannot be opened. `readMGBS` and `readNGBS` also detect some malformed
+content; the other readers do not validate the file, and a malformed one
+can be accepted, crash the program or keep it running without end. Of the computing steps,
+`compute_local_parameters` and `evaluate_mesh` return `false` on failure
+(a linear system that cannot be solved; with GBS, a vertex where every
+blend is zero); the others always return `true`, and a triangulation that
+fails throws `std::runtime_error`.
 
 ## Parameters
 
@@ -195,18 +205,18 @@ default is marked.
 |---|---|---|---|
 | `target_length` | `--target-length <x>` | 3 | Edge length of the boundary samples and the domain mesh, in model units |
 | `arclength_sampling` | `--arclength` \| `--noarclength` | on | Sample a side evenly by arc length, or by its curve parameter |
-| `global_inner_loop_scale` | `--inner-scale <x>` | 1 | Holes as projected (1), shrunk about their centroids (between 0 and 1), or placed by a fit (0) |
+| `global_inner_loop_scale` | `--inner-scale <x>` | 1 | Holes as projected (1 or above), shrunk about their centroids (between 0 and 1), or placed by a fit (0 or below) |
 | `hole_fit.max_iterations` | `--fit-iterations <n>` | 100 | Fitted placement: most steps |
 | `hole_fit.damping` | `--fit-damping <x>` | 0.001 | Fitted placement: initial damping |
 | `hole_fit.step_tolerance` | `--fit-step-tolerance <x>` | 1e-9 | Fitted placement: stop when a step is shorter |
-| `hole_fit.cost_tolerance` | `--fit-cost-tolerance <x>` | 1e-13 | Fitted placement: stop when a step lowers the cost by a smaller fraction |
+| `hole_fit.cost_tolerance` | `--fit-cost-tolerance <x>` | 1e-13 | Fitted placement: stop when a step lowers the cost by less than this times max(1, cost) |
 | `hole_fit.relative` | `--fit-relative` \| `--fit-absolute` | relative | Fitted placement: residuals relative to the target distances, or absolute |
 | `hole_fit.rotate` | `--fit-rotate` \| `--fit-no-rotate` | off | Fitted placement: let the holes turn as well as shift and shrink |
 | `hole_fit.diameter_stride` | `--fit-diameter-stride <n>` | 5 | Fitted placement: distances across a hole from every n-th sample (0: none) |
 | `mesh_min_angle` | `--mesh-angle <deg>` | 25 | Smallest angle of the mesh triangles (0: no bound; at most 33) |
 | `mesh_area_factor` | `--mesh-area <x>` | 1 | Largest triangle area, as a multiple of the equilateral triangle of edge `target_length` |
-| `simple_domain` | `--simple-domain` \| `--no-simple-domain` | off | Replace the domain by straight lines, parabolas and circles |
-| `simple_domain_min_bulge` | `--min-bulge <x>` | 0.1 | Simplified domain: how far a side must curve into the domain to become a parabola |
+| `simple_domain` | `--simple-domain` \| `--no-simple-domain` | off | Replace the domain by straight lines, parabolas and circles (always done with `implicit_parameters`) |
+| `simple_domain_min_bulge` | `--min-bulge <x>` | 0.1 | Simplified domain: how far the middle control point of the fitted parabola must lie from the chord, towards the domain, as a fraction of the chord length, for the side to become a parabola |
 | `simple_domain_fit` | `--fit-by-distance` \| `--fit-by-parameter` | by parameter | Simplified domain: fit the parabolas to the shape of the sides, or to samples at given parameters |
 | `simple_domain_fit_iterations` | – | 200 | Simplified domain: most rounds of the fit by distance |
 | `simple_domain_arc_samples` | `--arc-samples` \| `--no-arc-samples` | off | Simplified domain: place the samples of a parabolic side at equal arc lengths |
@@ -233,7 +243,7 @@ default is marked.
 | Field | Driver option | Default | Meaning |
 |---|---|---|---|
 | `cross_degree` | `--cross-degree <n>` | 0 | Bézier degree of the blends in `h`; 0 uses the cross-degree of the input |
-| `drawback` | `--drawback <x>` or `<list>` | none | `h` value at which the blends of a side reach zero, per side |
+| `drawback` | `--drawback <x>` or `<list>` | none | `h` value at which the blends of a side reach zero, per side. The driver applies a single `<x>` to every side. Through the API, a list that does not match the sides after merging is ignored with a warning |
 | `base_refined_mu` | `--basemu` \| `--cornermu` | base-refined | Weights of the control columns refined from the base patch, or corner weights on the ribbon's own columns |
 | `base_least_squares` | `--lsqbase` \| `--jetbase` | off | Base of a side by least squares, or by its end derivatives |
 | `displacement` | `--displacement` \| `--nodisplacement` | off | Evaluate the Displacement GBS patch |
@@ -271,17 +281,19 @@ The template patches have their own options
 ## The test driver
 
 ```
-./libcdgbs_test [example] [options]
+./libcdgbs_test <example> [options]
 ```
 
 - The format follows the extension of the input file. A name without one of
   the six extensions is tried with each of them, `.mgbs` first.
 - Options can be given in any order. `./libcdgbs_test --help` lists all of
   them with their defaults; the parameter tables above name the option of
-  every field.
+  every field that has one.
 - For compatibility, up to three bare numbers are accepted and mean, in
   order, the target length, the deformation value and the inner-loop scale.
-- The effective parameters are printed at startup.
+- Most parameters are printed at startup, as given on the command line
+  (the cross-degree that `--hybrid` sets is not shown there).
+- Existing output files are overwritten.
 
 Output files are named after the input, without its extension:
 
@@ -290,14 +302,16 @@ Output files are named after the input, without its extension:
 | `<name>.obj` | The domain mesh |
 | `<name>_surf.obj` | The patch |
 | `<name>_out.mgbs` | The ribbons in use (after merging and rescaling), with the cross-degree in use |
-| `<name>_template.obj`, `<name>_template_net.obj`, `<name>_template_surf.obj` | With `--template`: the template drawn on the patch, its control net, and the template patch |
+| `<name>_template.obj`, `<name>_template_net.obj`, `<name>_template_surf.obj` | With `--template`: the template drawn on the patch, its control net, and the template patch (the Hybrid GBS patch with `--hybrid`, the subdivided control net with `--subdivision`) |
 
-The driver also switches on the library's diagnostic output
-(`SurfGBS::debug_outputs`), which writes OBJ files of intermediate results
-into the current directory: `h<loop><side>.obj` and `s<loop><side>.obj` (the
-domain mesh for the local parameters of each side), `boundary_*.obj` (the
-boundary loops at the stages of the domain generation) and, for a patch
-with holes, `perimeter.obj`.
+The driver also writes files of intermediate results into the current
+directory: `h<loop><side>.obj` and `s<loop><side>.obj`, the domain mesh with
+the `h` or `s` of that side as height (scaled by the diagonal of the
+domain). It switches on the library's diagnostic output
+(`SurfGBS::debug_outputs`) as well, which adds console messages and
+`boundary_*.obj` (the boundary loops at the stages of the domain
+generation), for a patch with holes `perimeter.obj` and
+`boundary_proj_<loop>.obj`, and with `--legacycut` `cut_curve_<loop>.obj`.
 
 Further options of the driver that are not fields of `InputParams`:
 
@@ -306,11 +320,14 @@ Further options of the driver that are not fields of `InputParams`:
 | `--alpha <x>`, `--beta <x>` | Constant scaling and shearing of the cross-derivative on every side |
 | `--cv <loop>,<side>,<s>,<alpha>,<beta>` | Edit a control vector: set `alpha` and `beta` at parameter `s`. With six numbers, `<loop>,<side>,<s>,<x>,<y>,<z>`, the cross-derivative wanted there. May be repeated |
 | `--template <depth>` | Also build the template patch of this depth (4 to 10) |
-| `--hybrid` \| `--nohybrid` | The Hybrid GBS patch instead of the template patch |
+| `--hybrid` \| `--nohybrid` | The Hybrid GBS patch instead of the template patch. It sets the cross-degree of the whole run to the depth, and base-refined weights unless `--cornermu` or `--displacement` is given, so `<name>_surf.obj` and `<name>_out.mgbs` change as well |
 | `--subdivision` | The Catmull-Clark subdivision of the template's control net instead (depth 5 or more) |
 | `--template-type auto` \| `bezier` \| `bspline` | Type of the template |
-| `--template-interior smooth` \| `elevate` \| `gbs` \| `biharmonic` | How the interior control points of the template are set |
+| `--template-interior smooth` \| `elevate` \| `gbs` \| `biharmonic` | How the interior control points of the template are set (`elevate`: Bézier type only; not used with `--subdivision`) |
 | `--interior-mu` \| `--no-interior-mu` | Whether the interior rows of the template's blending functions carry the weights |
+
+The template options have no effect without `--template`. Of `--hybrid`,
+`--nohybrid` and `--subdivision` the last one given counts.
 
 Examples:
 
@@ -336,6 +353,9 @@ Examples:
 | `constrained_ribbon` | `tests/constrained_ribbon_test.cpp` | Constrained ribbons, control vectors, initial placement |
 | `simple_domain` | `tests/simple_domain_test.cpp` | Simplified domain, implicit local parameters |
 
+At present seven of the eight pass: one check of `medial_template` fails
+(see [Known limitations](#known-limitations)).
+
 ## Project structure
 
 ```
@@ -347,6 +367,7 @@ libcdgbs/
 ├── doc/                documentation; doc/format_specs: the file formats
 ├── external/           submodules: Eigen, Triangle, OpenMesh, libgeom
 ├── CMakeLists.txt
+├── LICENSE
 └── README.md
 ```
 
@@ -362,6 +383,7 @@ The main headers:
 | `TriangleWrapper.hpp` | Triangulation of a domain |
 | `Mesh.hpp` | The mesh type (OpenMesh) |
 | `Example.hpp` | The pipeline of the test driver |
+| `GeomUtil.hpp`, `MatrixUtil.hpp`, `Ribbon.hpp` | Helpers: point sets and loops, matrices, a B-spline ribbon wrapper |
 
 ## Known limitations
 
@@ -369,17 +391,20 @@ The main headers:
   same structure for both orders". A hole with corners gives templates of
   different structure when its sides are given clockwise and when they are
   given counter-clockwise.
-- With the `Lattice` refinement of the templates, the Coons patch of a quad
-  folds at a reflex corner of the domain; from about depth 5 the result is
-  refused there.
+- With the `Lattice` refinement of the templates, the Coons patch of the
+  quad at a reflex corner of the domain (the inner corner of an L, a corner
+  of a hole) folds. From about depth 5 its innermost points can leave the
+  domain, and a template with an edge outside the domain is refused. The
+  tests cover such domains up to depth 4.
 - The implicit local parameters need a perimeter of at least three sides and
-  holes without corners; where they cannot be computed, the harmonic ones
-  are used.
+  holes without corners, and the simplified domain (see the last item);
+  where they cannot be computed, the harmonic ones are used, with a warning.
 - With the Euclidean distance of the implicit parameters, the distance from
   a parabolic side that turns far can be measured to a point of the arc that
   is not the nearest one (the wrong root of a cubic is selected).
-- A simplified domain whose loops would cross is refused, and the curved
-  domain is used instead.
+- A simplified domain that is not valid (loops that intersect each other or
+  themselves, a hole outside the perimeter or inside another hole) is
+  refused with a warning, and the curved domain is used instead.
 
 ## Changes in default behaviour
 
@@ -403,7 +428,8 @@ For users of earlier versions:
 ## Roadmap
 
 - [ ] Patch types
-  - [x] Generalized Bézier (GB)
+  - [x] Generalized Bézier (GB) input, evaluated as a GBS patch of Bézier
+        ribbons (without the central control point)
   - [x] Generalized B-spline (GBS)
   - [x] Displacement GBS
   - [x] Hybrid GBS
