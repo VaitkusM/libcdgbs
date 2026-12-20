@@ -104,6 +104,62 @@ another cross-degree is rescaled to it, so that the cross-derivatives it
 defines on the boundary stay the same (see
 [blending.md](blending.md#cross-degree)).
 
+## Corners: making the ribbons agree
+
+Where two sides meet at a corner the patch is made of both their ribbons,
+and it has well-defined derivatives there only as far as the two ribbons
+agree. Let side A end at the corner (parameter 1) and side B start there
+(parameter 0), `C` be the boundary curve of a ribbon and
+`T(s) = d (Q1(s) − Q0(s))` its cross derivative (`d` the cross-degree of
+the side, `Q0` and `Q1` its first two control rows). The conditions are
+
+    T_B(0) = −C_A'(1)      T_A(1) = C_B'(0)        (derivatives)
+    T_B'(0) = −T_A'(1)                             (twists)
+
+The first pair says that the cross derivative of each side is the direction
+of the other's boundary curve; the second, that the mixed derivative —
+along the one side and across the other — is the same vector from both
+ribbons. Where the first pair fails, the first derivatives of the patch at
+the corner depend on the direction from which the corner is approached;
+where only the twists fail, its curvature does. Ribbons that are the outer
+rows of a tensor-product Bézier patch satisfy both.
+
+Two options of `InputParams` change the ribbons as they are loaded, after
+the merging, so that the conditions hold. Both are off by default, and both
+change control points of the second rows only; the boundary curves stay.
+
+| Field | Option | What is changed |
+|---|---|---|
+| `compatible_corner_twists` | `--compatible-twists` | The control point next to the end of the second row of each of the two ribbons (the twist point) moves so that both twists become the mean of the two: each ribbon gives way by half of the difference |
+| `compatible_corner_derivatives` | `--compatible-derivatives` | The end points of the second rows are set so that the first pair holds: each ribbon takes the direction of the other's boundary curve, in the length that its cross-degree gives it |
+
+- The twists only describe one surface where the derivatives agree. The
+  derivatives can also be made to agree without changing the input, by
+  scalar functions `alpha` and `beta` of the sides
+  ([constrained-ribbons.md](constrained-ribbons.md)): the direction of the
+  other curve lies in the tangent plane. The twists cannot, which is why
+  this is a change of the input: it changes the tangent planes along the
+  sides near the corner.
+- With both options the derivatives are set first, then the twists, which
+  are derivatives of the cross derivatives.
+- A joint where the boundary turns by less than 5 degrees is not a corner
+  and is left (two sides in line that were not merged). A loop without
+  corners — a closed ribbon — has none.
+- For the twists both ribbons need four control columns, so that the twist
+  point of one end is not that of the other, or an end point; with fewer
+  the twists are reported and left.
+- `SurfGBS::corner_compatibility` has, per loop and corner, how far the
+  conditions were from holding (relative to the sizes of the vectors
+  compared) and how far control points were moved; without the options it
+  only reports. `makeCornersCompatible` (`CornerCompatibility.hpp`) does
+  the same for a loop of ribbons that is not in a `SurfGBS`.
+
+As given, the examples differ: `Pocket.cgb` and `Pocket6.gbp` satisfy both
+pairs; `patch-1.mgbs` the derivatives, with twists 17 % apart;
+`VShape.ngbs` the derivatives, with twists 96 % apart; `DoubleVB.gbs` and
+`pd-pocket.mgbs` neither (their cross derivatives have other lengths, or
+other directions in the tangent plane, than the neighbouring curves).
+
 ## Hole loops
 
 A hole can be given in three ways:
@@ -161,6 +217,8 @@ across its cut has a fixed sign, so it is wrong for one of the two
 directions in which a loop can run.
 
 ## Tests
+
+`tests/corner_compatibility_test.cpp` covers the corners.
 
 `tests/periodic_test.cpp` covers closed ribbons, merging on holes in both
 forms, and the angle tolerance.

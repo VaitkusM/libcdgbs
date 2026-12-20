@@ -2,6 +2,7 @@
 #include <geometry.hh>
 #include "Mesh.hpp"
 #include "ConstrainedRibbon.hpp"
+#include "CornerCompatibility.hpp"
 #include "SimpleDomain.hpp"
 #include "LoopFlattener.hpp"
 #include <Eigen/Eigen>
@@ -175,6 +176,25 @@ namespace libcdgbs {
         /// The samples of such a hole are not evenly spaced in arc length
         /// where its parameter is not.
         bool uniform_hole_sampling = false;
+        /// The ribbons that meet at a corner are made to agree there
+        /// when they are loaded (after the merging of smooth corners), by
+        /// changing control points of their second rows; see
+        /// CornerCompatibility.hpp. Off by default: the ribbons are taken
+        /// as they are given.
+        ///  - compatible_corner_twists: the mixed derivatives along the one
+        ///    side and across the other become the same vector, each ribbon
+        ///    giving way by half of the difference (its control point next
+        ///    to the end of the second row moves).
+        ///  - compatible_corner_derivatives: the cross derivative of each
+        ///    of the two sides becomes the direction of the other's boundary
+        ///    curve there (the end points of the second rows are set).
+        /// The twists only mean one surface where the derivatives agree; a
+        /// scalar function alpha, beta (ConstrainedRibbon.hpp) can make the
+        /// derivatives agree without leaving the tangent planes, but not
+        /// the twists. SurfGBS::corner_compatibility tells what was found
+        /// and done.
+        bool compatible_corner_twists = false;
+        bool compatible_corner_derivatives = false;
         /// The implicit (side-based) local parameters of the simplified
         /// domain in place of the harmonic ones; implies simple_domain. See
         /// SurfGBS::implicit_parameters.
@@ -401,6 +421,11 @@ namespace libcdgbs {
     bool simple_domain_arc_samples = false;
     /// InputParams::uniform_hole_sampling.
     bool uniform_hole_sampling = false;
+    /// What InputParams::compatible_corner_twists and
+    /// compatible_corner_derivatives found and did when the ribbons were
+    /// loaded, per loop (a loop without corners has no entries). Without
+    /// either option: the gaps as they are, nothing changed.
+    std::vector<CornerCompatibilityReport> corner_compatibility;
     /// The parameters in s_coords and h_coords are the implicit ones.
     bool implicit_parameters_applied = false;
     std::string implicit_parameters_problem;

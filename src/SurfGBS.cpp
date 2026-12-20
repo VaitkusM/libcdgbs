@@ -267,6 +267,21 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
     merge_smooth_corners();
   }
 
+  // The ribbons that meet at a corner, made to agree there if asked for
+  // (CornerCompatibility.hpp); in any case what there is to agree on. Not
+  // the loops without corners: a closed ribbon, the holes of merge_inner_c1.
+  corner_compatibility.assign(ribbons.size(), CornerCompatibilityReport());
+  {
+    CornerCompatibilityOptions corners;
+    corners.derivatives = params.compatible_corner_derivatives;
+    corners.twists = params.compatible_corner_twists;
+    for (size_t loop = 0; loop < ribbons.size(); ++loop) {
+      const bool closed = (loop < periodic_ribbon.size() && periodic_ribbon[loop]) || (loop < periodic.size() && periodic[loop]);
+      if (closed || ribbons[loop].size() < 2 || loop >= deg_h.size() || deg_h[loop].size() != ribbons[loop].size()) { continue; }
+      corner_compatibility[loop] = makeCornersCompatible(ribbons[loop], deg_h[loop], corners);
+    }
+  }
+
   // The drawbacks refer to the sides after merging; init_data() has
   // reset them to none.
   if (!params.drawback.empty()) {

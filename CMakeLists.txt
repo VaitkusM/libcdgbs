@@ -268,6 +268,21 @@ target_link_libraries(libcdgbs_c2_merge_test libcdgbs)
 add_test(NAME c2_merge COMMAND libcdgbs_c2_merge_test
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 
+add_executable(libcdgbs_corner_compatibility_test tests/corner_compatibility_test.cpp)
+target_precompile_headers(libcdgbs_corner_compatibility_test REUSE_FROM libcdgbs_test)
+target_include_directories(libcdgbs_corner_compatibility_test
+    PRIVATE
+        ${OPENMESH_SOURCE_DIR}
+        ${LIBGEOM_SOURCE_DIR}
+        ${TRIANGLE_BINARY_DIR}
+)
+if(WIN32)
+target_compile_definitions(libcdgbs_corner_compatibility_test PRIVATE NOMINMAX)
+endif()
+target_link_libraries(libcdgbs_corner_compatibility_test libcdgbs)
+add_test(NAME corner_compatibility COMMAND libcdgbs_corner_compatibility_test
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+
 add_executable(libcdgbs_reader_test tests/reader_test.cpp)
 target_precompile_headers(libcdgbs_reader_test REUSE_FROM libcdgbs_test)
 target_include_directories(libcdgbs_reader_test
