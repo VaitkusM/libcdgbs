@@ -237,6 +237,9 @@ default is marked.
 | `implicit_line_distance` | `--line-distance smooth` \| `segment` | smooth | Implicit: how the distance from a straight side is measured: twice continuously differentiable, or the Euclidean distance from the segment |
 | `implicit_pullback` | `--pullback <x>` | 2 | Implicit: strength of the pullback on sides with an h-width below 1 (0: off) |
 | `implicit_cut_fade` | `--cut-fade <x>` | 0 | Implicit: take the h-widths up gradually between 1 and 1 − x (0: off) |
+| `implicit_line_blend_order` | `--line-order <k>` | 2 | Implicit: smoothness order (1 to 6) of the blend at the end of a straight side (smooth line distance) |
+| `implicit_parabola_blend_order` | `--parabola-order <k>` | 2 | Implicit: smoothness order of the blend at the end of a parabola (algebraic and radial distances) |
+| `implicit_cut_fade_order` | `--cut-fade-order <k>` | 1 | Implicit: smoothness order of the gradual take-up of the h-widths |
 | `implicit_side_parameter` | `--blended-s` \| `--foot-s` \| `--confocal-s` | blended | Implicit: what `s` of a side of the perimeter is |
 | `implicit_foot_softness` | `--foot-softness <x>` | 0.5 | Implicit, foot or confocal `s`: softness of the clamp at the ends of the side |
 | `implicit_arc_length` | `--arc-s` \| `--no-arc-s` | off | Implicit, foot or confocal `s`: parameter along a parabolic side by arc length |

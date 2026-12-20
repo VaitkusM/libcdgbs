@@ -218,6 +218,9 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::implicit_arc_length = params.implicit_arc_length;
   SurfGBS::implicit_blend_power = params.implicit_blend_power;
   SurfGBS::implicit_cut_fade = params.implicit_cut_fade;
+  SurfGBS::implicit_line_blend_order = params.implicit_line_blend_order;
+  SurfGBS::implicit_parabola_blend_order = params.implicit_parabola_blend_order;
+  SurfGBS::implicit_cut_fade_order = params.implicit_cut_fade_order;
   SurfGBS::simple_domain_fit = params.simple_domain_fit;
   SurfGBS::simple_domain_fit_iterations = params.simple_domain_fit_iterations;
   SurfGBS::simple_domain_arc_samples = params.simple_domain_arc_samples;
@@ -1182,6 +1185,9 @@ bool SurfGBS::implicit_parameters_at_vertices(std::vector<std::vector<std::vecto
   options.arc_length = implicit_arc_length;
   options.blend_power = implicit_blend_power;
   options.cut_fade = implicit_cut_fade;
+  options.line_blend_order = implicit_line_blend_order;
+  options.parabola_blend_order = implicit_parabola_blend_order;
+  options.cut_fade_order = implicit_cut_fade_order;
   const std::vector<std::array<double, 2> > widths =
     h_widths_in_effect() ? h_widths[0] : std::vector<std::array<double, 2> >();
   const std::vector<size_t> hole_sides(num_sides.begin() + 1, num_sides.end());

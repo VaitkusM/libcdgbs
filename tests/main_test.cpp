@@ -92,6 +92,13 @@ void printUsage(const char* prog) {
         << "  --cut-fade <x>          with --implicit: the h-widths taken up gradually\n"
         << "                          between 1 and 1 - x, so that h does not jump\n"
         << "                          when a width drops below 1 (0: off) [0]\n"
+        << "  --line-order <k> | --parabola-order <k> | --cut-fade-order <k>\n"
+        << "                          with --implicit: the smoothness order, 1 ... 6,\n"
+        << "                          of the blend at the end of a straight side\n"
+        << "                          (--line-distance smooth), at the end of a\n"
+        << "                          parabola (alg, rad) and of --cut-fade: the\n"
+        << "                          blend is k times continuously differentiable\n"
+        << "                          where it starts and ends [2, 2, 1]\n"
         << "  --foot-s | --blended-s  with --implicit: s of a side mixed with the\n"
         << "                          parameter of the side's point nearest to\n"
         << "                          the point, or the blended s alone [blended-s]\n"
@@ -277,6 +284,8 @@ int main(int argc, char* argv[]) {
     };
     // (Whole numbers, read as the other values and converted below.)
     double fit_iterations = double(params.hole_fit.max_iterations);
+    double line_order = double(params.implicit_line_blend_order), parabola_order = double(params.implicit_parabola_blend_order),
+           cut_fade_order = double(params.implicit_cut_fade_order);
     double fit_diameter_stride = double(params.hole_fit.diameter_stride);
     const Value values[] = {
         {"--target-length", &params.target_length},
@@ -290,6 +299,9 @@ int main(int argc, char* argv[]) {
         {"--foot-softness", &params.implicit_foot_softness},
         {"--blend-power", &params.implicit_blend_power},
         {"--cut-fade", &params.implicit_cut_fade},
+        {"--line-order", &line_order},
+        {"--parabola-order", &parabola_order},
+        {"--cut-fade-order", &cut_fade_order},
         {"--merge-angle", &params.merge_angle_tolerance},
         {"--min-bulge", &params.simple_domain_min_bulge},
         {"--mesh-angle", &params.mesh_min_angle},
@@ -553,6 +565,15 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     params.hole_fit.max_iterations = int(fit_iterations);
+    for (const double order : {line_order, parabola_order, cut_fade_order}) {
+        if (!(order >= 1.0 && order <= 6.0 && order == std::floor(order))) {
+            std::cerr << "Error: --line-order, --parabola-order and --cut-fade-order need a whole number from 1 to 6" << std::endl;
+            return 1;
+        }
+    }
+    params.implicit_line_blend_order = int(line_order);
+    params.implicit_parabola_blend_order = int(parabola_order);
+    params.implicit_cut_fade_order = int(cut_fade_order);
     params.hole_fit.diameter_stride = size_t(fit_diameter_stride);
 
     std::cout << "Example: " << filename << "\n"
@@ -589,6 +610,8 @@ int main(int argc, char* argv[]) {
                                          : params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::Confocal ? "confocal" : "blended")
               << (params.implicit_arc_length ? ", by arc length" : "") << ", blend power " << params.implicit_blend_power << "\n"
               << "  cut fade       " << params.implicit_cut_fade << "\n"
+              << "  blend orders   line " << params.implicit_line_blend_order << ", parabola "
+              << params.implicit_parabola_blend_order << ", cut fade " << params.implicit_cut_fade_order << "\n"
               << "  restrict       " << params.restrict_params << "\n"
               << "  c1 merge       " << params.c1_merge << "\n"
               << "  use h-widths   " << params.use_h_widths << "\n"

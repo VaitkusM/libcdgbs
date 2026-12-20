@@ -5,6 +5,7 @@
 // the side-params branch of github.com/salvipeter/libcdgbs), kept as they are
 // there; what differs is said where it does.
 
+#include "SmoothStep.hpp"
 #include "libcdgbs/SimpleDomain.hpp"
 
 #include <algorithm>
@@ -157,28 +158,30 @@ double eucLineDistance(const Vec3 &p, const Segment &edge, bool infinite) {
 // perpendicular, a quarter turn on the line beyond the end),
 //
 //     r (cos(phi) (1 - w) + w),    w = W(phi / (pi / 2)),
-//     W(t) = 6 t^5 - 15 t^4 + 10 t^3
+//     W the step of the given order (smoothStep; 6 t^5 - 15 t^4 + 10 t^3 for 2)
 //
 // that is the distance from the line (r cos(phi)) blended into the distance
 // from the end (r). This is computeCapDistance, the end of a parabola,
 // with the line in place of the parabola: there d_alg = r cos(phi) and
 // d_r = r, and d_alg (1 - w) + d_r w (1 - w) + r w^2 is the expression above.
 //
-// W has two vanishing derivatives at 0 and at 1, so the value agrees with
-// the distance from the line to the fourth order at the perpendicular, and
-// with r to the third order at the line beyond the end, where the two
-// sides of the line mirror each other: the second derivatives are
-// continuous everywhere but on the side itself. (The distance from the
+// With the order 2: W has two vanishing derivatives at 0 and at 1, so the
+// value agrees with the distance from the line to the fourth order at the
+// perpendicular, and with r to the second order at the line beyond the
+// end, where the two sides of the line mirror each other: the second
+// derivatives are continuous everywhere but on the side itself. With the
+// order k: to the order k + 2 at the perpendicular, to the order k at the
+// line beyond the end. (The distance from the
 // segment, eucLineDistance, is r beyond the perpendicular: its second
 // derivative across the perpendicular jumps from 0 to 1 / r.) The value is
 // between the distance from the line and that from the segment, and 0 only
 // on the side.
 //
 // The angle is taken with atan2, not as the acos of the cosine, which has
-// no derivative at the perpendicular. The third derivative across the line
+// no derivative at the perpendicular. With the order 2, the third derivative across the line
 // beyond an end jumps: with y the distance from that line the value is
 // r - 10 (2 / pi)^3 |y|^3 / r^2 + ..., so by 120 (2 / pi)^3 / r^2, about 31 / r^2.
-double smoothLineDistance(const Vec3 &p, const Segment &edge) {
+double smoothLineDistance(const Vec3 &p, const Segment &edge, int order) {
   using std::abs;
   using std::atan2;
   using std::pow;
@@ -198,7 +201,7 @@ double smoothLineDistance(const Vec3 &p, const Segment &edge) {
   if (!(r > 0)) { return 0.0; }
   const double phi = atan2(beyond, across);
   const double u = phi / (kPi / 2);
-  const double w = 6 * pow(u, 5) - 15 * pow(u, 4) + 10 * pow(u, 3);
+  const double w = smoothStep<double>(u, order);
   return across * (1 - w) + r * w;
 }
 
@@ -220,11 +223,9 @@ double eucParabolaDistance(const Vec3 &p, const Parabola &edge, bool infinite) {
 }
 
 double computeCapDistance(const Vec3 &p, const std::function<double(double,double)> &C,
-                          const Vec3 &v, const Vec3 &n) {
-  // static auto w = [](double t) { return 3 * t * t - 2 * t * t * t; };
-  static auto w = [](double t) {
-    return 6 * std::pow(t, 5) - 15 * std::pow(t, 4) + 10 * std::pow(t, 3);
-  };
+                          const Vec3 &v, const Vec3 &n, int order) {
+  // (ParameterOptions::parabola_blend_order; 2, the quintic, is the fork's.)
+  const auto w = [order](double t) { return smoothStep<double>(t, order); };
 
   auto r = (p - v).norm();
   Vec3 p_r = v + n * r;
@@ -418,7 +419,7 @@ namespace bezier_parabola {
 
 } // namespace bezier_parabola
 
-double tomiParabolaDistance(const Vec3 &p, const Parabola &edge, bool radial) {
+double tomiParabolaDistance(const Vec3 &p, const Parabola &edge, bool radial, int order) {
   // Compute important quantities
   auto vl = edge[0], vr = edge[2];
   auto tl = edge[1] - edge[0], tr = edge[2] - edge[1];
@@ -449,11 +450,11 @@ double tomiParabolaDistance(const Vec3 &p, const Parabola &edge, bool radial) {
 
   // Left line
   if (tl.dot(p - vl) < 0 && nl.dot(p - vl) >= 0)
-    return computeCapDistance(p, F, vl, nl);
+    return computeCapDistance(p, F, vl, nl, order);
 
   // Right line
   if (tr.dot(p - vr) > 0 && nr.dot(p - vr) >= 0)
-    return computeCapDistance(p, F, vr, nr);
+    return computeCapDistance(p, F, vr, nr, order);
 
   // Inside normal region
   return std::abs(F(p[0], p[1]));
@@ -474,15 +475,16 @@ std::pair<EdgeCurve, EdgeCurve> divideEdge(const EdgeCurve &e, double t) {
 
 // ---- The parameters -------------------------------------------------------
 
-double sideDistance(const Vec3& p, const EdgeCurve& curve, SimpleDomain::Distance distance,
-                    SimpleDomain::LineDistance line_distance) {
+double sideDistance(const Vec3& p, const EdgeCurve& curve, const SimpleDomain::ParameterOptions& options) {
+  const SimpleDomain::Distance distance = options.distance;
   if (std::holds_alternative<Segment>(curve)) {
-    return line_distance == SimpleDomain::LineDistance::Smooth ? smoothLineDistance(p, std::get<Segment>(curve))
-                                                               : eucLineDistance(p, std::get<Segment>(curve), false);
+    return options.line_distance == SimpleDomain::LineDistance::Smooth
+               ? smoothLineDistance(p, std::get<Segment>(curve), options.line_blend_order)
+               : eucLineDistance(p, std::get<Segment>(curve), false);
   }
   const Parabola& parabola = std::get<Parabola>(curve);
   if (distance == SimpleDomain::Distance::Euclidean) { return eucParabolaDistance(p, parabola, false); }
-  return tomiParabolaDistance(p, parabola, distance == SimpleDomain::Distance::Radial);
+  return tomiParabolaDistance(p, parabola, distance == SimpleDomain::Distance::Radial, options.parabola_blend_order);
 }
 
 // The weights of the fork's computeH_1side: for the first n distances (the
@@ -761,11 +763,11 @@ double fadedShare(const std::vector<double>& d, std::size_t n, std::initializer_
 }
 
 // How far a neighbour cut at `width` counts as cut: see ParameterOptions::cut_fade.
-double cutShare(double width, double fade) {
+double cutShare(double width, double fade, int order) {
   if (!(width < 1)) { return 0.0; }
   if (!(fade > 0)) { return 1.0; }
   const double t = std::clamp((1 - width) / fade, 0.0, 1.0);
-  return t * t * (3 - 2 * t);
+  return smoothStep<double>(t, order);
 }
 
 struct Piece {
@@ -864,7 +866,7 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   }
   std::vector<double> d;
   for (std::size_t i = 0; i < n; ++i) {
-    d.push_back(onPiece(i, 0.0, 1.0) ? 0.0 : sideDistance(p, boundaries[i], options.distance, options.line_distance));
+    d.push_back(onPiece(i, 0.0, 1.0) ? 0.0 : sideDistance(p, boundaries[i], options));
   }
   d.insert(d.end(), hole_distance.begin(), hole_distance.end());
 
@@ -900,10 +902,10 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
     const std::vector<Piece> b = dividedPerimeter(boundaries, i, hl, hr);
     std::vector<double> d1;
     for (const Piece& piece : b) {
-      d1.push_back(onPiece(piece.side, piece.from, piece.to) ? 0.0 : sideDistance(p, piece.curve, options.distance, options.line_distance));
+      d1.push_back(onPiece(piece.side, piece.from, piece.to) ? 0.0 : sideDistance(p, piece.curve, options));
     }
     // How far the two neighbours count as cut (1: as they are cut).
-    const double mu_l = cutShare(hl, options.cut_fade), mu_r = cutShare(hr, options.cut_fade);
+    const double mu_l = cutShare(hl, options.cut_fade, options.cut_fade_order), mu_r = cutShare(hr, options.cut_fade, options.cut_fade_order);
     const double pullback = options.cut_fade > 0 ? options.pullback * std::max(mu_l, mu_r) : options.pullback;
     if (pullback > 0) {
       // The fork scales d1[3 .. size - 3] of the distances that include the

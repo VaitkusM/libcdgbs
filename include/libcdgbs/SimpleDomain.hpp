@@ -233,9 +233,11 @@ struct SimpleDomain {
     /// distance from the end over the quarter turn from the perpendicular
     /// to the line beyond the end: with r the distance from the end and
     /// phi the angle from the perpendicular, r (cos(phi) (1 - w) + w),
-    /// w = W(phi / (pi / 2)), W(t) = 6 t^5 - 15 t^4 + 10 t^3 -- the end of
-    /// a parabola of Distance::Algebraic and Radial, for a line. Twice
-    /// continuously differentiable away from the side; between the
+    /// w = W(phi / (pi / 2)), W the step of
+    /// ParameterOptions::line_blend_order (6 t^5 - 15 t^4 + 10 t^3 by
+    /// default) -- the end of a parabola of Distance::Algebraic and
+    /// Radial, for a line. As many times continuously differentiable away
+    /// from the side as that order says, twice by default; between the
     /// distance from the line and that from the segment.
     Smooth
   };
@@ -275,7 +277,8 @@ struct SimpleDomain {
     /// side of its own however short it is, and the pullback sets in at its
     /// full value: h jumps. With cut_fade > 0 both come in over the widths
     /// from 1 down to 1 - cut_fade instead. With
-    ///     mu = smoothstep((1 - width) / cut_fade), 0 at width 1, 1 from 1 - cut_fade on,
+    ///     mu = smoothstep((1 - width) / cut_fade), 0 at width 1, 1 from 1 - cut_fade on
+    /// (the step of cut_fade_order below),
     /// the sum of the weights is the mean of the sum with the piece cut
     /// off (weight mu) and the sum without it (1 - mu) -- where the
     /// corners the piece has with its two neighbours contribute
@@ -286,6 +289,32 @@ struct SimpleDomain {
     /// 1 - cut_fade and below are as with cut_fade = 0 (the default: off).
     /// From 0 to 1.
     double cut_fade = 0.0;
+
+    // ---- The smoothness of the blends ----
+    // Three of the formulas go over from one expression into another with
+    // a step function. Its order k, from 1 to 6 (other values count as the
+    // nearer of the two), is the number of its derivatives that vanish at
+    // both ends: the step is the polynomial of degree 2k + 1
+    //     S_k(t) = t^(k+1) * sum over j = 0..k of (-1)^j C(k+j, j) C(2k+1, k-j) t^j
+    // (S_1 = 3 t^2 - 2 t^3, S_2 = 10 t^3 - 15 t^4 + 6 t^5, ...), and what
+    // it blends is k times continuously differentiable where the blend
+    // starts and ends. A higher order is smoother there and steeper in
+    // between: the largest slope of S_k is 1.5, 1.875, 2.19, 2.46, 2.71,
+    // 2.93 for k = 1 ... 6.
+
+    /// LineDistance::Smooth: the order of w, the step from the distance
+    /// from the line to the distance from the end. The distance is then
+    /// k times continuously differentiable off the side.
+    int line_blend_order = 2;
+    /// Distance::Algebraic and Radial: the order of the step from the
+    /// distance of the parabola to the distance from its end, beyond an end
+    /// of the arc. (Not the Euclidean distance, which has no blend, nor the
+    /// distance behind the chord.)
+    int parabola_blend_order = 2;
+    /// cut_fade: the order of the smoothstep that mu is; the parameters are
+    /// then k times continuously differentiable in an h-width at 1 and at
+    /// 1 - cut_fade.
+    int cut_fade_order = 1;
   };
 
   /// A point that is known to lie on the boundary: its distance from that

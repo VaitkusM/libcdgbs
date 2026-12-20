@@ -169,7 +169,7 @@ to the side (0 on the perpendicular, a quarter turn on the line of the
 side beyond the end). The smooth distance is
 
     d = r (cos(phi) (1 - w) + w),    w = W(phi / (pi / 2)),
-    W(t) = 6 t^5 - 15 t^4 + 10 t^3
+    W(t) = 6 t^5 - 15 t^4 + 10 t^3    (by default: see "Smoothness orders")
 
 that is, the distance from the line, `r cos(phi)`, at the perpendicular,
 going over into the distance from the end, `r`, on the line beyond the end.
@@ -179,7 +179,10 @@ written for a line. Properties:
 - It is twice continuously differentiable everywhere off the side. At the
   perpendicular it agrees with the distance from the line to the fourth
   order; across the line beyond the end its third derivative jumps (by
-  `120 (2 / pi)^3 / r^2`).
+  `120 (2 / pi)^3 / r^2`). With a step of order `k` in place of this one,
+  of order 2: `k` times continuously differentiable, agreeing to the order
+  `k + 2` at the perpendicular, with a jump of the derivative of order
+  `k + 1` across the line beyond the end.
 - It lies between the distance from the line and the distance from the
   segment, and is 0 only on the side.
 - Along a ray from the end it is proportional to `r`, as the distance from
@@ -205,6 +208,37 @@ own. In the examples these jumps are of the order of the curvature itself
 | `Euclidean` | `--implicit euc` | From the nearest point of the arc. (Exception: deep in the hollow of a parabola, where three normals of the parabola pass through the point, the one with the parameter of smallest absolute value is taken, which need not be the nearest) |
 | `Algebraic` | `--implicit alg` | The implicit equation of the parabola, scaled to about 1 at unit distance from the arc, beside the arc. Beyond an end of the arc it is blended into the distance from the end point; behind the arc a distance from the chord is used |
 | `Radial` (default) | `--implicit rad` | As algebraic, with the implicit equation replaced by a distance measured along a line towards the centre of the arc's osculating circle. It is not defined everywhere |
+
+### Smoothness orders
+
+Three of the formulas go over from one expression into another with a step
+function `S(t)`, 0 at `t = 0` and 1 at `t = 1`. The order `k` of a step is
+the number of its derivatives that vanish at both ends; the step of order
+`k` is the polynomial of degree `2k + 1`
+
+    S_k(t) = t^(k+1) * sum over j = 0..k of (-1)^j C(k+j, j) C(2k+1, k-j) t^j
+
+    S_1 = 3 t^2 - 2 t^3
+    S_2 = 10 t^3 - 15 t^4 + 6 t^5
+    S_3 = 35 t^4 - 84 t^5 + 70 t^6 - 20 t^7
+
+What is blended with `S_k` is `k` times continuously differentiable where
+the blend starts and ends (and as smooth as its two parts in between). A
+higher order is smoother at the ends and steeper in the middle: the largest
+slope of `S_k` is 1.5, 1.875, 2.19, 2.46, 2.71 and 2.93 for `k` = 1 to 6.
+Each blend has its own order, from 1 to 6 (a value outside counts as the
+nearer of the two):
+
+| Field | Option | Default | The blend |
+|---|---|---|---|
+| `implicit_line_blend_order` | `--line-order <k>` | 2 | The end of a straight side with the smooth distance: from the distance from the line to the distance from the end, over the quarter turn from the perpendicular |
+| `implicit_parabola_blend_order` | `--parabola-order <k>` | 2 | The end of a parabola with the algebraic or the radial distance: from the distance of the parabola to the distance from its end, over the quarter turn from the end normal |
+| `implicit_cut_fade_order` | `--cut-fade-order <k>` | 1 | The gradual take-up of the h-widths (`implicit_cut_fade`): `mu` as a function of the width; the parameters are then `k` times continuously differentiable in a width at 1 and at `1 - x` |
+
+The defaults are the steps that were fixed before the orders could be
+chosen. The orders have no effect on the Euclidean distance from a
+parabola or from a segment, which have no blend, nor on the distance
+behind the chord of a parabola, which is mixed with rational weights.
 
 ### The side parameter
 
@@ -292,7 +326,9 @@ default 0: off). At a width of exactly 1 a neighbour is whole. Just below 1 it i
 the piece cut off counts as a side of its own however short it is, and the
 pullback acts at its full value, so `h` jumps as a width drops below 1.
 With a fade `x` above 0, both are taken up gradually over the widths from 1
-down to `1 - x`. With `mu = smoothstep((1 - width) / x)`:
+down to `1 - x`. With `mu = S((1 - width) / x)`, `S` the step of
+`implicit_cut_fade_order` (the cubic `S_1` by default, see
+[Smoothness orders](#smoothness-orders)):
 
 - the sum of the weights is the mean of the sum with the piece cut off
   (weight `mu`) and the sum without it (weight `1 - mu`);
@@ -402,7 +438,9 @@ With the defaults there is one more difference:
   The distances from parabolas and from holes are his without change.
 
 The Foot and Confocal side parameters, the arc length, the blend power,
-the gradual take-up of the h-widths, and the s of a hole taken as the angle
+the gradual take-up of the h-widths, the choice of the smoothness orders
+(his step at the end of a parabola is the quintic, order 2, the default
+here), and the s of a hole taken as the angle
 itself under `uniform_hole_sampling` (his maps it piecewise linearly to
 the loop's parameter, as the default here does) are additions.
 

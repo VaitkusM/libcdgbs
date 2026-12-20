@@ -16,6 +16,8 @@
 #include "libcdgbs/SimpleDomain.hpp"
 #include "libcdgbs/SurfGBS.hpp"
 
+#include "../src/SmoothStep.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -1597,6 +1599,264 @@ void testLineDistance() {
           "line distance: the first derivative of both is continuous there");
 }
 
+// The smoothness orders of the blends: ParameterOptions::line_blend_order,
+// parabola_blend_order, cut_fade_order, and the step they choose.
+void testBlendOrders() {
+    using libcdgbs::smoothStep;
+    const double pi = 3.14159265358979323846;
+    // The defaults: the steps that were fixed before.
+    {
+        const SimpleDomain::ParameterOptions o;
+        const SurfGBS::InputParams p;
+        check(o.line_blend_order == 2 && o.parabola_blend_order == 2 && o.cut_fade_order == 1 && p.implicit_line_blend_order == 2 &&
+                  p.implicit_parabola_blend_order == 2 && p.implicit_cut_fade_order == 1,
+              "blend orders: 2 for the ends of lines and parabolas, 1 for the cut fade, by default");
+    }
+    // The step: 0 and 1 at the ends, symmetric, increasing; of the order asked for.
+    const double leading[] = {3, 10, 35, 126, 462, 1716}; // C(2k + 1, k): S_k(t) = this * t^(k+1) + ...
+    for (int k = 1; k <= 6; ++k) {
+        const std::string name = "step of order " + std::to_string(k);
+        check(smoothStep<double>(0.0, k) == 0.0 && std::abs(smoothStep<double>(1.0, k) - 1.0) <= 1e-12 &&
+                  std::abs(smoothStep<double>(0.5, k) - 0.5) <= 1e-13,
+              name + ": 0, 1/2 and 1 at 0, 1/2 and 1");
+        bool symmetric = true, increasing = true;
+        double slope = 0.0;
+        for (int i = 0; i < 1000; ++i) {
+            const double t = i / 1000.0, next = (i + 1) / 1000.0;
+            symmetric = symmetric && std::abs(smoothStep<double>(t, k) + smoothStep<double>(1 - t, k) - 1.0) <= 1e-12;
+            // (Strictly, but for the ends, where a high order is flat to the last digit.)
+            increasing = increasing && smoothStep<double>(next, k) >= smoothStep<double>(t, k) &&
+                         (t < 0.1 || t > 0.9 || smoothStep<double>(next, k) > smoothStep<double>(t, k));
+            slope = std::max(slope, (smoothStep<double>(next, k) - smoothStep<double>(t, k)) * 1000.0);
+        }
+        check(symmetric && increasing, name + ": S(t) + S(1 - t) = 1, increasing");
+        // k vanishing derivatives at 0 (and by the symmetry at 1): S(t) / t^(k+1) -> C(2k + 1, k).
+        const double e = 1e-3;
+        check(std::abs(smoothStep<double>(e, k) / std::pow(e, k + 1) - leading[k - 1]) <= 0.02 * leading[k - 1],
+              name + ": begins with t^(k+1)");
+        const double slopes[] = {1.5, 1.875, 2.1875, 2.4609375, 2.70703125, 2.9326171875};
+        check(std::abs(slope - slopes[k - 1]) <= 1e-3, name + ": its largest slope (" + std::to_string(slope) + ")");
+    }
+    {
+        bool as_written = true;
+        for (int i = 0; i <= 100; ++i) {
+            const double t = i / 100.0;
+            as_written = as_written && smoothStep<double>(t, 1) == t * t * (3 - 2 * t) &&
+                         smoothStep<double>(t, 2) == 6 * std::pow(t, 5) - 15 * std::pow(t, 4) + 10 * std::pow(t, 3);
+        }
+        check(as_written, "steps of order 1 and 2: the cubic and the quintic as they were written");
+        check(smoothStep<double>(0.3, 0) == smoothStep<double>(0.3, 1) && smoothStep<double>(0.3, -5) == smoothStep<double>(0.3, 1) &&
+                  smoothStep<double>(0.3, 7) == smoothStep<double>(0.3, 6) && smoothStep<double>(0.3, 100) == smoothStep<double>(0.3, 6),
+              "an order outside 1 ... 6 counts as the nearer of the two");
+    }
+
+    // The quadrilateral of testFootParameter, and the same with side 2 a parabola.
+    const Vec3 corners[4] = {Vec3(0, 0, 0), Vec3(10, 0, 0), Vec3(8, 6, 0), Vec3(1, 6, 0)};
+    const std::vector<SimpleDomain::HWidth> none;
+    std::vector<Vec3> points;
+    for (int ix = 1; ix < 40; ++ix) {
+        for (int iy = 1; iy < 13; ++iy) {
+            const Vec3 p(0.25 * ix, 0.25 * iy, 0);
+            if (p[0] <= p[1] / 6 + 0.02 || p[0] >= 10 - p[1] / 3 - 0.02) { continue; }
+            points.push_back(p);
+        }
+    }
+    for (const bool curved : {false, true}) {
+        const std::string name = curved ? "blend orders, parabola" : "blend orders, lines";
+        const std::vector<Loop> loops = {{line(corners[0], corners[1], 16), line(corners[1], corners[2], 16),
+                                          curved ? bezier(corners[2], Vec3(4.5, 3.5, 0), corners[3], 16)
+                                                 : line(corners[2], corners[3], 16),
+                                          line(corners[3], corners[0], 16)}};
+        SimpleDomain shape;
+        check(shape.fit(loops), name + ": fitted");
+        if (shape.sides.size() != 4 || shape.sides[2].parabola != curved) {
+            check(false, name + ": the sides");
+            continue;
+        }
+        const auto distances = [&](const Vec3& p, const SimpleDomain::ParameterOptions& options) {
+            Params s, h;
+            SimpleDomain::ParameterDetails details;
+            if (!shape.computeParameters(p, none, {}, options, s, h, nullptr, &details) || details.distance.size() != 4) {
+                check(false, name + ": parameters inside");
+                return std::vector<double>(4, 0.0);
+            }
+            return details.distance;
+        };
+        for (const Distance distance : {Distance::Algebraic, Distance::Radial}) {
+            const std::string with = name + " (distance " + std::to_string(int(distance)) + ")";
+            SimpleDomain::ParameterOptions base;
+            base.distance = distance;
+            // The line order: the distance from a straight side is the formula with that step, and
+            // nothing else changes; the parabola order: only the distance from the parabola changes.
+            double worst = 0.0;
+            bool lines_only = true, parabola_only = true, line_differs = false, parabola_differs = false, finite = true;
+            for (int k = 1; k <= 6; ++k) {
+                SimpleDomain::ParameterOptions lines = base, parabolas = base;
+                lines.line_blend_order = k;
+                parabolas.parabola_blend_order = k;
+                for (const Vec3& p : points) {
+                    if (curved && p[1] >= 3.3) { continue; } // below the parabola
+                    const std::vector<double> d0 = distances(p, base), dl = distances(p, lines), dp = distances(p, parabolas);
+                    for (std::size_t i = 0; i < 4; ++i) {
+                        finite = finite && std::isfinite(dl[i]) && std::isfinite(dp[i]) && dl[i] > 0 && dp[i] > 0;
+                        const bool parabola = curved && i == 2;
+                        if (parabola) {
+                            lines_only = lines_only && dl[i] == d0[i];
+                            parabola_differs = parabola_differs || (k != 2 && std::abs(dp[i] - d0[i]) > 1e-6);
+                            if (k == 2) { parabola_only = parabola_only && dp[i] == d0[i]; }
+                            continue;
+                        }
+                        parabola_only = parabola_only && dp[i] == d0[i];
+                        line_differs = line_differs || (k != 2 && std::abs(dl[i] - d0[i]) > 1e-6);
+                        // The formula, by its definition.
+                        const Vec3 a = corners[i], b = corners[(i + 1) % 4];
+                        const Vec3 t = (b - a).normalized();
+                        const double along = t.dot(p - a), length = (b - a).norm();
+                        const double across = ((p - a) - t * along).norm();
+                        double expected = across;
+                        if (along < 0 || along > length) {
+                            const double r = along < 0 ? (p - a).norm() : (p - b).norm();
+                            const double w = smoothStep<double>(std::acos(std::min(1.0, across / r)) / (pi / 2), k);
+                            expected = across * (1 - w) + r * w;
+                        }
+                        worst = std::max(worst, std::abs(dl[i] - expected));
+                    }
+                }
+            }
+            check(finite, with + ": finite, positive distances with every order");
+            check(worst <= 1e-12, with + ": the distance from a straight side is the blend with the step of the line order (off by " +
+                                      std::to_string(worst) + ")");
+            check(lines_only && parabola_only, with + ": each order changes the distances of its own kind of side only");
+            // (Below the parabola no point is beyond an end of a straight side.)
+            check(line_differs || curved, with + ": (the case) the line order changes a distance");
+            // (This domain has no point beyond an end of its parabola; the next test has.)
+            check(!parabola_differs || curved, with + ": no parabola, no effect of the parabola order");
+        }
+    }
+
+    // The end of a parabola: a domain that reaches beyond the ends of the arc.
+    // The parabola, side 3, dips into the domain from c to d, and the sides
+    // next to it rise from its ends, so that the domain has two flanks beyond them.
+    {
+        const std::string name = "blend orders, the end of a parabola";
+        const Vec3 c(8, 4, 0), d(2, 4, 0);
+        const std::vector<Loop> loops = {{line(Vec3(-2, -2, 0), Vec3(12, -2, 0), 16), line(Vec3(12, -2, 0), Vec3(11, 8, 0), 16),
+                                          line(Vec3(11, 8, 0), c, 16), bezier(c, Vec3(5, 0, 0), d, 24), line(d, Vec3(-1, 8, 0), 16),
+                                          line(Vec3(-1, 8, 0), Vec3(-2, -2, 0), 16)}};
+        SimpleDomain shape;
+        const bool fitted = shape.fit(loops) && shape.sides.size() == 6 && shape.sides[3].parabola;
+        check(fitted, name + ": fitted, side 3 a parabola");
+        // Beside the arc, under it; and on the two flanks, beyond its ends.
+        std::vector<Vec3> beside, beyond;
+        for (int ix = 0; ix <= 10; ++ix) {
+            for (int iy = 0; iy <= 6; ++iy) { beside.push_back(Vec3(2.5 + 0.5 * ix, -1.5 + 0.5 * iy, 0)); }
+        }
+        for (const auto& q : {Vec3(9.5, 5, 0), Vec3(10, 6, 0), Vec3(10.5, 6.5, 0), Vec3(9.8, 5.5, 0), Vec3(10.2, 5, 0)}) {
+            beyond.push_back(q);
+            beyond.push_back(Vec3(10 - q[0], q[1], 0)); // the other flank
+        }
+        for (const Distance distance : {Distance::Algebraic, Distance::Radial}) {
+            if (!fitted) { break; }
+            const std::string with = name + " (distance " + std::to_string(int(distance)) + ")";
+            // The largest change of the distance from the parabola among the orders 1 and 4 against 2; -1: no parameters there.
+            bool lines_same = true, positive = true;
+            const auto change = [&](const Vec3& p) {
+                std::vector<std::vector<double> > ds;
+                for (const int k : {2, 1, 4}) {
+                    SimpleDomain::ParameterOptions options;
+                    options.distance = distance;
+                    options.parabola_blend_order = k;
+                    Params s, h;
+                    SimpleDomain::ParameterDetails details;
+                    if (!shape.computeParameters(p, none, {}, options, s, h, nullptr, &details) || details.distance.size() != 6) {
+                        return -1.0;
+                    }
+                    ds.push_back(details.distance);
+                }
+                for (std::size_t i = 0; i < 6; ++i) {
+                    if (i != 3) { lines_same = lines_same && ds[1][i] == ds[0][i] && ds[2][i] == ds[0][i]; }
+                }
+                positive = positive && ds[0][3] > 0 && ds[1][3] > 0 && ds[2][3] > 0;
+                return std::max(std::abs(ds[1][3] - ds[0][3]), std::abs(ds[2][3] - ds[0][3]));
+            };
+            std::size_t same = 0, moved = 0, differ = 0;
+            double largest = 0.0;
+            for (const Vec3& p : beside) {
+                const double x = change(p);
+                same += x == 0.0 ? 1 : 0;
+                moved += x > 0.0 ? 1 : 0;
+            }
+            for (const Vec3& p : beyond) {
+                const double x = change(p);
+                differ += x > 1e-6 ? 1 : 0;
+                largest = std::max(largest, x);
+            }
+            check(positive && lines_same, with + ": positive distances; those from the straight sides do not depend on the parabola order");
+            check(same > 60 && moved == 0, with + ": beside the arc the order does not matter (" + std::to_string(same) + " points)");
+            check(differ >= 8, with + ": beyond the ends of the arc it does (" + std::to_string(differ) + " of 10 points, by up to " +
+                                   std::to_string(largest) + ")");
+        }
+    }
+
+    // The cut fade: mu is the step of its order.
+    {
+        const std::string name = "blend orders, cut fade";
+        const std::vector<Loop> loops = {{line(corners[0], corners[1], 16), line(corners[1], corners[2], 16),
+                                          line(corners[2], corners[3], 16), line(corners[3], corners[0], 16)}};
+        SimpleDomain shape;
+        check(shape.fit(loops), name + ": fitted");
+        if (shape.sides.size() != 4) { return; }
+        const auto all = [&](int order, double fade, double width) {
+            SimpleDomain::ParameterOptions options;
+            options.cut_fade = fade;
+            options.cut_fade_order = order;
+            std::vector<SimpleDomain::HWidth> widths(4, SimpleDomain::HWidth{1.0, 1.0});
+            widths[0] = {width, width};
+            std::vector<double> values;
+            for (const Vec3& p : points) {
+                Params s, h;
+                if (!shape.computeParameters(p, widths, {}, options, s, h)) {
+                    check(false, name + ": parameters");
+                    return values;
+                }
+                values.insert(values.end(), h[0].begin(), h[0].end());
+                values.insert(values.end(), s[0].begin(), s[0].end());
+            }
+            return values;
+        };
+        const auto apart = [](const std::vector<double>& x, const std::vector<double>& y) {
+            double d = x.size() == y.size() && !x.empty() ? 0.0 : 1e300;
+            for (std::size_t i = 0; i < x.size() && i < y.size(); ++i) { d = std::max(d, std::abs(x[i] - y[i])); }
+            return d;
+        };
+        const double fade = 0.4;
+        bool ends = true, middle = true, between = true, off = true;
+        for (int k = 2; k <= 6; ++k) {
+            // No fade: no order. A width of 1, and of 1 - fade or below: every order the same.
+            off = off && apart(all(k, 0.0, 0.8), all(1, 0.0, 0.8)) == 0.0;
+            ends = ends && apart(all(k, fade, 1.0), all(1, fade, 1.0)) == 0.0 && apart(all(k, fade, 0.6), all(1, fade, 0.6)) == 0.0 &&
+                   apart(all(k, fade, 0.3), all(1, fade, 0.3)) == 0.0;
+            // Half way every step is 1/2 ...
+            middle = middle && apart(all(k, fade, 0.8), all(1, fade, 0.8)) <= 1e-12;
+            // ... and elsewhere in between they differ.
+            between = between && apart(all(k, fade, 0.9), all(1, fade, 0.9)) > 1e-4 && apart(all(k, fade, 0.7), all(1, fade, 0.7)) > 1e-4;
+        }
+        check(off, name + ": without a fade the order has no effect");
+        check(ends, name + ": at a width of 1 and from 1 - fade down every order gives the same");
+        check(middle, name + ": half way through the fade too (every step is 1/2 there)");
+        check(between, name + ": elsewhere in the fade the orders differ");
+        // Order k: the parameters leave their values at width 1 like (1 - width)^(k+1).
+        bool rate = true;
+        for (int k = 1; k <= 4; ++k) {
+            const std::vector<double> at = all(k, fade, 1.0);
+            const double near = apart(all(k, fade, 1.0 - 0.02), at), nearer = apart(all(k, fade, 1.0 - 0.01), at);
+            const double exponent = std::log(near / nearer) / std::log(2.0);
+            rate = rate && near > 0 && std::abs(exponent - (k + 1)) < 0.25;
+        }
+        check(rate, name + ": the parameters leave their values at a width of 1 with the power order + 1 of the change");
+    }
+}
+
 int main() {
     testSides();
     testHoles();
@@ -1608,6 +1868,7 @@ int main() {
     testConfocalParameter();
     testCutFade();
     testLineDistance();
+    testBlendOrders();
     testImplicitExamples();
     if (failures > 0) {
         std::cerr << failures << " check(s) failed" << std::endl;

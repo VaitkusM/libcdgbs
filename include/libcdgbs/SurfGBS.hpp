@@ -189,6 +189,17 @@ namespace libcdgbs {
         /// 1 - implicit_cut_fade, so that h does not jump when a width
         /// drops below 1. 0: off.
         double implicit_cut_fade = 0.0;
+        /// With implicit_parameters: the smoothness orders of the three
+        /// blends (SimpleDomain::ParameterOptions::line_blend_order,
+        /// parabola_blend_order, cut_fade_order), 1 to 6: of the end of a
+        /// straight side with LineDistance::Smooth, of the end of a
+        /// parabola with the algebraic or the radial distance, and of the
+        /// take-up of the h-widths with implicit_cut_fade. A blend of
+        /// order k is k times continuously differentiable where it starts
+        /// and ends.
+        int implicit_line_blend_order = 2;
+        int implicit_parabola_blend_order = 2;
+        int implicit_cut_fade_order = 1;
         // ---- The domain (compute_domain_boundary, compute_domain_mesh) ----
         // Its other parameters are above: target_length (the edge length
         // of the boundary samples and of the mesh), arclength_sampling
@@ -365,6 +376,9 @@ namespace libcdgbs {
     bool implicit_arc_length = false;
     double implicit_blend_power = 1.0;
     double implicit_cut_fade = 0.0;
+    int implicit_line_blend_order = 2;
+    int implicit_parabola_blend_order = 2;
+    int implicit_cut_fade_order = 1;
     /// See InputParams, of the same names.
     SimpleDomain::Options::Fit simple_domain_fit = SimpleDomain::Options::Fit::Parameter;
     size_t simple_domain_fit_iterations = 200;
