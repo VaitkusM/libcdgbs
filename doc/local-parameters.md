@@ -180,9 +180,14 @@ written for a line. Properties:
   perpendicular it agrees with the distance from the line to the fourth
   order; across the line beyond the end its third derivative jumps (by
   `120 (2 / pi)^3 / r^2`). With a step of order `k` in place of this one,
-  of order 2: `k` times continuously differentiable, agreeing to the order
-  `k + 2` at the perpendicular, with a jump of the derivative of order
-  `k + 1` across the line beyond the end.
+  of order 2: it agrees with the distance from the line to the order
+  `k + 2` at the perpendicular, and beyond the end it is `r` minus terms in
+  the powers `k + 1`, `k + 2`, ... of the distance from the line of the
+  side, taken on both sides of that line. An even power is smooth there
+  and an odd one is not, so the first derivative to jump across the line
+  beyond the end is the one of order `k + 1` for an even `k` and `k + 2`
+  for an odd `k`: the distance is at least `k` times continuously
+  differentiable, and once more for an odd `k`.
 - It lies between the distance from the line and the distance from the
   segment, and is 0 only on the side.
 - Along a ray from the end it is proportional to `r`, as the distance from

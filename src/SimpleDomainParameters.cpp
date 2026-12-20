@@ -170,8 +170,10 @@ double eucLineDistance(const Vec3 &p, const Segment &edge, bool infinite) {
 // perpendicular, and with r to the second order at the line beyond the
 // end, where the two sides of the line mirror each other: the second
 // derivatives are continuous everywhere but on the side itself. With the
-// order k: to the order k + 2 at the perpendicular, to the order k at the
-// line beyond the end. (The distance from the
+// order k: to the order k + 2 at the perpendicular, and to the order k at
+// the line beyond the end (k + 1 for an odd k: the first term there is in
+// the power k + 1 of the distance from that line, which is smooth across
+// it if the power is even). (The distance from the
 // segment, eucLineDistance, is r beyond the perpendicular: its second
 // derivative across the perpendicular jumps from 0 to 1 / r.) The value is
 // between the distance from the line and that from the segment, and 0 only
