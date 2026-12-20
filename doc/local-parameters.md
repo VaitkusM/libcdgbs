@@ -270,9 +270,18 @@ the point as before, and it is continuous in the widths. For widths of
   parameter of the boundary samples, as it is for the harmonic parameters.
   A boundary vertex of the surface mesh lies on the boundary curve, but not
   at the sample of its index. With Foot or Confocal it is the parameter of
-  the side's line or parabola at the sample (or its arc length). On a hole,
-  the angle is mapped so that `s` is the parameter of the loop at its
-  samples.
+  the side's line or parabola at the sample (or its arc length).
+- On a hole, the samples of the loop are at equal angles on its circle, and
+  the angle is mapped to the parameter of the loop so that `s` is that
+  parameter at every sample: piecewise linearly between the samples. Where
+  the samples are not at equal steps of the parameter (they are placed by
+  arc length by default) the pieces have different slopes, so the
+  derivative of `s` jumps on the ray from the centre of the circle through
+  every sample, and the patch has a crease there that fades away from the
+  hole. With `uniform_hole_sampling` (`--uniform-holes`,
+  [domain.md](domain.md#sampling)) sample `k` of `K` is at the loop
+  parameter `k / K`: `s` is then the angle itself, in turns from the start
+  of the loop, with no map and no crease.
 - A hole is taken as one closed loop: all its sides share one pair, as for
   the loops without corners of the harmonic parameters.
 - The deformation is applied afterwards, as for the harmonic parameters.

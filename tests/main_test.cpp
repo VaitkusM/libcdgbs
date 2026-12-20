@@ -67,6 +67,11 @@ void printUsage(const char* prog) {
         << "                          use h-widths [usehwidths]\n"
         << "  --arclength | --noarclength\n"
         << "                          arc-length boundary sampling [arclength]\n"
+        << "  --uniform-holes | --no-uniform-holes\n"
+        << "                          the holes sampled at uniform parameters, with\n"
+        << "                          equal numbers of samples on their sides; with\n"
+        << "                          --implicit the s of a hole is then the angle\n"
+        << "                          around it [no-uniform-holes]\n"
         << "  --simple-domain | --no-simple-domain\n"
         << "                          simplified domain: straight lines and parabolas\n"
         << "                          on the perimeter, circles for the holes\n"
@@ -246,6 +251,7 @@ int main(int argc, char* argv[]) {
         {"--c1merge", "--c0merge", &params.c1_merge},
         {"--usehwidths", "--nohwidths", &params.use_h_widths},
         {"--arclength", "--noarclength", &params.arclength_sampling},
+        {"--uniform-holes", "--no-uniform-holes", &params.uniform_hole_sampling},
         {"--simple-domain", "--no-simple-domain", &params.simple_domain},
         {"--mergeinnerc1", "--nomergeinnerc1", &params.merge_inner_c1},
         {"--legacycut", "--nolegacycut", &params.legacy_periodic_cut},
@@ -569,6 +575,7 @@ int main(int argc, char* argv[]) {
               << "  c1 merge       " << params.c1_merge << "\n"
               << "  use h-widths   " << params.use_h_widths << "\n"
               << "  arclength      " << params.arclength_sampling << "\n"
+              << "  uniform holes  " << params.uniform_hole_sampling << "\n"
               << "  merge inner c1 " << params.merge_inner_c1 << "\n"
               << "  legacy cut     " << params.legacy_periodic_cut << "\n"
               << "  base mu        " << params.base_refined_mu << "\n"

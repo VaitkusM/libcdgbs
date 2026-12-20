@@ -1,3 +1,4 @@
+#include <numeric>
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -219,6 +220,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::simple_domain_fit = params.simple_domain_fit;
   SurfGBS::simple_domain_fit_iterations = params.simple_domain_fit_iterations;
   SurfGBS::simple_domain_arc_samples = params.simple_domain_arc_samples;
+  SurfGBS::uniform_hole_sampling = params.uniform_hole_sampling;
   SurfGBS::merge_inner_c1 = params.merge_inner_c1;
   SurfGBS::merge_angle_tolerance = params.merge_angle_tolerance;
   SurfGBS::mesh_min_angle = params.mesh_min_angle;
@@ -612,6 +614,35 @@ void SurfGBS::init_data()
     }
   }
 
+  // uniform_hole_sampling: every side of an inner loop gets the same number
+  // of sample intervals, and every ribbon merged into a side an equal share
+  // of them, so that -- the samples being at uniform parameters, see
+  // compute_domain_boundary -- sample k of the K of the loop is at the loop
+  // parameter k / K. The number is the largest that any side asks for,
+  // rounded up to a multiple of the numbers of ribbons merged into the sides.
+  if (uniform_hole_sampling) {
+    for (size_t loop = 1; loop < num_loops; ++loop) {
+      size_t intervals = 1, common = 1;
+      for (size_t side = 0; side < num_sides[loop]; ++side) {
+        const size_t segments = std::max<size_t>(num_segments[loop][side], 1);
+        size_t most = 1;
+        for (size_t seg = 0; seg < side_segment_res[loop][side].size(); ++seg) {
+          most = std::max(most, side_segment_res[loop][side][seg] - 1);
+        }
+        intervals = std::max(intervals, segments * most);
+        common = std::lcm(common, segments);
+      }
+      intervals = ((intervals + common - 1) / common) * common;
+      for (size_t side = 0; side < num_sides[loop]; ++side) {
+        const size_t segments = std::max<size_t>(num_segments[loop][side], 1);
+        for (size_t seg = 0; seg < side_segment_res[loop][side].size(); ++seg) {
+          side_segment_res[loop][side][seg] = intervals / segments + 1;
+        }
+        side_res[loop][side] = intervals + 1;
+      }
+    }
+  }
+
   // Initialize deformation splines (bi-quadratic B-splines with 3x3 control points)
   for (size_t loop = 0; loop < num_loops; ++loop) {
     for (size_t side = 0; side < num_sides[loop]; ++side) {
@@ -696,6 +727,10 @@ bool SurfGBS::compute_domain_boundary()
       //(rib.eval(0.0, 0.0).normSqr() > rib.eval(1.0, 0.0).normSqr());
 
       const size_t res = side_res[loop][side];
+      // Evenly by arc length, or at uniform parameters: the perimeter as
+      // arclength_sampling says, the holes too unless uniform_hole_sampling
+      // asks for uniform parameters there.
+      const bool by_arc_length = arclength_sampling && !(uniform_hole_sampling && loop > 0);
       boundary_points[loop][side].reserve(res);
       boundary_normals[loop][side].reserve(res);
       boundary_tangents[loop][side].reserve(res);
@@ -725,7 +760,7 @@ bool SurfGBS::compute_domain_boundary()
               continue; //skip duplicate point at segment boundary
             }
             double uj = (double(j) / double(seg_res - 1));
-            if(arclength_sampling && j > 0 && j < seg_res - 1) { // Find point with arclength u * len by bisection
+            if(by_arc_length && j > 0 && j < seg_res - 1) { // Find point with arclength u * len by bisection
               double target_len = uj * seg_len;
               double low_u = 0.0;
               double high_u = 1.0;
@@ -772,7 +807,7 @@ bool SurfGBS::compute_domain_boundary()
         for (size_t i = 0; i < res; ++i) {
           double u = double(i) / double(res - 1);
 
-          if(arclength_sampling && i > 0 && i < res - 1) { // Find point with arclength u * len by bisection
+          if(by_arc_length && i > 0 && i < res - 1) { // Find point with arclength u * len by bisection
             double target_len = u * len;
             double low_u = 0.0;
             double high_u = 1.0;
@@ -1211,13 +1246,17 @@ bool SurfGBS::implicit_parameters_at_vertices(std::vector<std::vector<std::vecto
     }
     // The s of a hole runs uniformly with the angle around its circle,
     // sample k of K at k / K; mapped piecewise linearly it is the loop's
-    // own parameter at every sample.
+    // own parameter at every sample. With uniform_hole_sampling that
+    // parameter is k / K itself: the angle is the parameter everywhere, and
+    // nothing is mapped.
     for (size_t loop = 1; loop < num_loops; ++loop) {
       const auto& pars = hole_pars[loop];
       const size_t K = pars.size() - 1;
       double value;
       if (on && on->loop == loop) {
         value = pars[size_t(hole_sample[idx])];
+      } else if (uniform_hole_sampling) {
+        value = s_new[idx][loop][0];
       } else {
         const double a = s_new[idx][loop][0] * double(K);
         const size_t k = std::min(size_t(a), K - 1);

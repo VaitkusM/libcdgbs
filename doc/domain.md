@@ -38,12 +38,27 @@ vertices of these points.
 |---|---|---|---|
 | `target_length` | `--target-length <x>` | 3 | Approximate distance between neighbouring samples, in model units: a side of length L gets max(5, floor(L / `target_length`)) samples. It is also the edge length the mesh aims at |
 | `arclength_sampling` | `--arclength` \| `--noarclength` | on | Samples evenly spaced by arc length; off: evenly spaced in the curve parameter |
+| `uniform_hole_sampling` | `--uniform-holes` \| `--no-uniform-holes` | off | The holes are sampled at uniform parameters whatever `arclength_sampling` is, and all sides of a hole get the same number of samples, see below |
 
 A side gets at least five samples. A side merged from several ribbons is
 sampled ribbon by ribbon (at least five samples each), so that every joint
 is a sample. A closed ribbon that was given as one side gets at least four
 samples for every knot span it has (4 × spans + 1 in all, the last
 repeating the first), spread over the whole loop.
+
+**Uniform sampling of the holes** (`uniform_hole_sampling`). With it, a hole
+is sampled evenly in its curve parameter, and every side of the hole gets
+the same number of sample intervals: the largest that any of its sides
+asks for by the rule above, rounded up so that the ribbons merged into a
+side share them equally. Sample `k` of the `K` of a hole is then at the
+loop parameter `k / K` (the loop parameter of a hole with `N` sides is
+`(side + t) / N`). The perimeter is sampled as before. The samples of such
+a hole are not evenly spaced in arc length where its parameter is not; the
+mesh has shorter and longer edges along it accordingly. The option is
+meant for the implicit local parameters, where it makes the `s` of a hole a
+smooth function of the point
+([local-parameters.md](local-parameters.md#properties)); it applies to the
+harmonic parameters as well.
 
 ## Placement of the holes
 

@@ -146,6 +146,19 @@ namespace libcdgbs {
         SimpleDomain::Options::Fit simple_domain_fit = SimpleDomain::Options::Fit::Parameter;
         size_t simple_domain_fit_iterations = 200;
         bool simple_domain_arc_samples = false;
+        /// The inner loops (holes) are sampled at uniform parameters, whatever
+        /// arclength_sampling says for the perimeter, and with the same
+        /// number of samples on every side of a hole (and on every ribbon
+        /// merged into a side): sample k of the K of a hole is then at the
+        /// loop parameter k / K. With the implicit parameters the s of a
+        /// hole is then the angle around its circle itself, in turns from
+        /// the start of the loop, at every point of the domain; without
+        /// this option that angle is mapped to the loop parameter
+        /// piecewise linearly between the samples, which leaves the
+        /// derivative of s with a jump on the ray through every sample.
+        /// The samples of such a hole are not evenly spaced in arc length
+        /// where its parameter is not.
+        bool uniform_hole_sampling = false;
         /// The implicit (side-based) local parameters of the simplified
         /// domain in place of the harmonic ones; implies simple_domain. See
         /// SurfGBS::implicit_parameters.
@@ -349,6 +362,8 @@ namespace libcdgbs {
     SimpleDomain::Options::Fit simple_domain_fit = SimpleDomain::Options::Fit::Parameter;
     size_t simple_domain_fit_iterations = 200;
     bool simple_domain_arc_samples = false;
+    /// InputParams::uniform_hole_sampling.
+    bool uniform_hole_sampling = false;
     /// The parameters in s_coords and h_coords are the implicit ones.
     bool implicit_parameters_applied = false;
     std::string implicit_parameters_problem;
