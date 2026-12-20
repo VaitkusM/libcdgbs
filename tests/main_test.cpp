@@ -62,7 +62,10 @@ void printUsage(const char* prog) {
         << "                          along a neighbour within its knot span at the\n"
         << "                          shared corner, replacing the automatic\n"
         << "                          h-widths (or none) [norestrict]\n"
-        << "  --c1merge | --c0merge   C1 or C0 merge of ribbons [c1merge]\n"
+        << "  --c0merge | --c1merge | --c2merge\n"
+        << "                          merged ribbons joined C0, C1 or C2 (C2: by one\n"
+        << "                          more knot removal at every joint; C1 for\n"
+        << "                          ribbons of degree 2) [c1merge]\n"
         << "  --usehwidths | --nohwidths\n"
         << "                          use h-widths [usehwidths]\n"
         << "  --arclength | --noarclength\n"
@@ -261,7 +264,6 @@ int main(int argc, char* argv[]) {
     const Flag flags[] = {
         {"--merge", "--nomerge", &params.merge_smooth_corners},
         {"--restrict", "--norestrict", &params.restrict_params},
-        {"--c1merge", "--c0merge", &params.c1_merge},
         {"--usehwidths", "--nohwidths", &params.use_h_widths},
         {"--arclength", "--noarclength", &params.arclength_sampling},
         {"--uniform-holes", "--no-uniform-holes", &params.uniform_hole_sampling},
@@ -325,6 +327,10 @@ int main(int argc, char* argv[]) {
             return 0;
         }
         bool matched = false;
+        if (arg == "--c0merge" || arg == "--c1merge" || arg == "--c2merge") {
+            params.merge_continuity = arg[3] - '0';
+            continue;
+        }
         for (const Flag& f : flags) {
             if (arg == f.on || arg == f.off) {
                 *f.target = (arg == f.on);
@@ -613,7 +619,7 @@ int main(int argc, char* argv[]) {
               << "  blend orders   line " << params.implicit_line_blend_order << ", parabola "
               << params.implicit_parabola_blend_order << ", cut fade " << params.implicit_cut_fade_order << "\n"
               << "  restrict       " << params.restrict_params << "\n"
-              << "  c1 merge       " << params.c1_merge << "\n"
+              << "  merge          C" << params.merge_continuity << "\n"
               << "  use h-widths   " << params.use_h_widths << "\n"
               << "  arclength      " << params.arclength_sampling << "\n"
               << "  uniform holes  " << params.uniform_hole_sampling << "\n"

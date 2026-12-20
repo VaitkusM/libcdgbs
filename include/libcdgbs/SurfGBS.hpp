@@ -45,7 +45,23 @@ namespace libcdgbs {
         /// several ribbons the span is the ribbon at the corner. Off by
         /// default. See SurfGBS::set_knot_span_h_widths.
         bool restrict_params;
-        bool c1_merge;
+        /// How merged ribbons are joined (merge_smooth_corners), along the
+        /// side: 0, 1 or 2 for C0, C1 (the default) or C2. Other values
+        /// count as the nearer of these.
+        ///   0: every control column is kept; the joint is a knot of
+        ///      multiplicity degree, and a kink within the tolerance stays.
+        ///   1: the control column at the joint is dropped; the joint is a
+        ///      knot of multiplicity degree - 1.
+        ///   2: as 1, and then the joint knot is removed once more
+        ///      (multiplicity degree - 2): the two columns next to the joint
+        ///      become one, the mean of what the removal gives from the
+        ///      left and from the right. The merged side is the given
+        ///      ribbons where they were C2 with equal parameter speeds, and
+        ///      near them otherwise. For ribbons of degree 2 along the side
+        ///      (and 1) this is the C1 form: a C2 joint would not be a joint.
+        /// The seam of a hole that becomes one closed ribbon is joined the
+        /// same way.
+        int merge_continuity;
         double global_inner_loop_scale;
         bool use_h_widths;
         bool arclength_sampling;
@@ -227,16 +243,16 @@ namespace libcdgbs {
         /// degrees (the default 5: the ribbons of a loop meant to be smooth
         /// are often written with tangents a degree or two apart; 0 or
         /// below: nothing is merged). What becomes of the kink depends on
-        /// c1_merge: with it the control column at the joint is dropped and
-        /// the merged side is smooth there; without it the control points
-        /// are kept and the merged side has the kink in it.
+        /// merge_continuity: from 1 on the control column at the joint is
+        /// dropped and the merged side is smooth there; with 0 the control
+        /// points are kept and the merged side has the kink in it.
         double merge_angle_tolerance = 5.0;
 
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
             deform_value(0.0),
             restrict_params(false),
-            c1_merge(true),
+            merge_continuity(1),
           global_inner_loop_scale(1.0),
           use_h_widths(true),
           arclength_sampling(true),
@@ -254,7 +270,7 @@ namespace libcdgbs {
             bool merge_smooth_corners_,
             double deform_value_,
             bool restrict_params_,
-            bool c1_merge_,
+            int merge_continuity_,
             double global_inner_loop_scale_,
             bool use_h_widths_,
             bool arclength_sampling_,
@@ -266,7 +282,7 @@ namespace libcdgbs {
             merge_smooth_corners(merge_smooth_corners_),
             deform_value(deform_value_),
             restrict_params(restrict_params_),
-            c1_merge(c1_merge_),
+            merge_continuity(merge_continuity_),
           global_inner_loop_scale(global_inner_loop_scale_),
           use_h_widths(use_h_widths_),
           arclength_sampling(arclength_sampling_),
@@ -868,7 +884,8 @@ namespace libcdgbs {
     LoopFlattener::PlacementOptions hole_fit;
 
     void merge_smooth_corners();
-    bool c1_merge = true;
+    /// InputParams::merge_continuity.
+    int merge_continuity = 1;
     /// See InputParams::merge_angle_tolerance (degrees).
     double merge_angle_tolerance = 5.0;
 

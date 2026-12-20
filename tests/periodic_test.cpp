@@ -197,7 +197,7 @@ double g_target_length = 0.4; // domain mesh edge length used by build()
 double g_deform_value = 0.0;  // InputParams::deform_value used by build() (0: the library's default)
 bool g_merge_smooth_corners = true; // InputParams::merge_smooth_corners used by build() (the default)
 double g_merge_angle = 5.0;   // InputParams::merge_angle_tolerance used by build() (the default)
-bool g_c1_merge = false;      // InputParams::c1_merge used by build(): the merged ribbons are compared with
+bool g_c1_merge = false;      // InputParams::merge_continuity (1 or 0) used by build(): the merged ribbons are compared with
                               // the given ones piece by piece, so NOT the default; see testC1Merge()
 double g_kink_degrees = 40.0; // the turn at the kinks of arcLoop()
 
@@ -221,7 +221,7 @@ void build(Built& b, const std::vector<std::vector<SurfGBS::Ribbon>>& holes,
     params.deform_value = g_deform_value;
     params.merge_smooth_corners = g_merge_smooth_corners;
     params.merge_angle_tolerance = g_merge_angle;
-    params.c1_merge = g_c1_merge;
+    params.merge_continuity = g_c1_merge ? 1 : 0;
     params.merge_inner_c1 = merge_inner_c1;
     b.ok = b.gbs.load_ribbons(ribbons, params, {}, nullptr, periodic_loops) &&
            b.gbs.compute_domain_boundary() && b.gbs.compute_domain_mesh() &&
@@ -798,11 +798,11 @@ std::vector<SurfGBS::Ribbon> ovalLoop(bool swapped, size_t degree = 3, double lo
     return arcs;
 }
 
-// c1_merge (the default): the joint column is dropped and the joint is a
+// merge_continuity = 1 (the default): the joint column is dropped and the joint is a
 // knot of multiplicity degree - 1, so that the merged ribbon is C1 in u --
 // also at the seam of a hole that becomes one closed ribbon.
 void testC1Merge() {
-    check(SurfGBS::InputParams().c1_merge, "C1 merge: the default");
+    check(SurfGBS::InputParams().merge_continuity == 1, "C1 merge: the default");
     g_c1_merge = true;
     for (const bool clockwise : {false, true}) {
         const std::string way = clockwise ? "clockwise" : "counter-clockwise";
@@ -1122,7 +1122,7 @@ void testDomainOptions() {
         Built b;
         buildWith(b, {arcLoop(false, {0, 2, 3})}, {false}, [](SurfGBS::InputParams& p) {
             p.restrict_params = true;
-            p.c1_merge = false;
+            p.merge_continuity = 0;
         });
         check(b.ok && b.gbs.num_sides[1] == 3, "restrict on a hole: build");
         if (b.ok && b.gbs.num_sides[1] == 3) {

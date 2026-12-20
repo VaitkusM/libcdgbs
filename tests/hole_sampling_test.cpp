@@ -123,7 +123,7 @@ int main() {
         {"threeloops.mlp", "threeloops, merged C0 (sides of several ribbons)",
          [](P& p) {
              p.target_length = 6.0;
-             p.c1_merge = false;
+             p.merge_continuity = 0;
          },
          2},
     };

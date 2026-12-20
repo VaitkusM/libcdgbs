@@ -197,7 +197,7 @@ default is marked.
 |---|---|---|---|
 | `merge_smooth_corners` | `--merge` \| `--nomerge` | on | Merge consecutive ribbons that join smoothly into one side |
 | `merge_angle_tolerance` | `--merge-angle <deg>` | 5 | Two ribbons join smoothly if the boundary turns by less than this angle |
-| `c1_merge` | `--c1merge` \| `--c0merge` | C1 | Join merged ribbons C1 (the control column at the joint dropped) or C0 (every column kept) |
+| `merge_continuity` | `--c0merge` \| `--c1merge` \| `--c2merge` | 1 | Join merged ribbons C0 (every column kept), C1 (the control column at the joint dropped) or C2 (the joint knot removed once more) |
 | `merge_inner_c1` | `--mergeinnerc1` \| `--nomergeinnerc1` | off | Treat the cubic Bézier ribbons of a hole as one C1 loop (earlier form of a hole without corners) |
 | `legacy_periodic_cut` | `--legacycut` \| `--nolegacycut` | off | Former solve for the side parameter of such loops; for comparison only |
 
@@ -360,6 +360,7 @@ Examples:
 | `constrained_ribbon` | `tests/constrained_ribbon_test.cpp` | Constrained ribbons, control vectors, initial placement |
 | `simple_domain` | `tests/simple_domain_test.cpp` | Simplified domain, implicit local parameters |
 | `hole_sampling` | `tests/hole_sampling_test.cpp` | `uniform_hole_sampling`: the samples of the holes, and the `s` of a hole as the angle around it |
+| `c2_merge` | `tests/c2_merge_test.cpp` | `merge_continuity` = 2: merged sides and closed holes joined C2 |
 | `readers` | `tests/reader_test.cpp` | The readers on truncated and damaged files |
 
 The `readers` test gives the readers damaged files, so it limits itself: its
@@ -431,7 +432,9 @@ For users of earlier versions:
   perpendiculars through the ends of straight sides. It changes the
   implicit parameters of every patch that has a straight side;
   `--line-distance segment` gives the earlier result.
-- Merged ribbons are joined C1 by default (`c1_merge`); `--c0merge` gives
+- `c1_merge` (true or false) is now `merge_continuity` (0, 1 or 2), with
+  the C2 form new; the default is the same, C1.
+- Merged ribbons are joined C1 by default (`merge_continuity`); `--c0merge` gives
   the earlier result.
 - Smooth corners are merged on holes as well, and a hole without a corner
   left becomes one closed ribbon.

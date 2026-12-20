@@ -1213,7 +1213,7 @@ SurfGBS::InputParams quietParams(double target_length) {
     params.merge_smooth_corners = false;
     // Where a test merges, it compares with the ribbons as given: the
     // merge that keeps their joints.
-    params.c1_merge = false;
+    params.merge_continuity = 0;
     return params;
 }
 

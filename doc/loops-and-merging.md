@@ -48,7 +48,8 @@ in its side parameter (see below). The four ribbons of each hole of
 
 ### How two ribbons are joined
 
-`c1_merge` selects the form (`--c1merge`, the default, or `--c0merge`):
+`merge_continuity` selects the form: 1 (`--c1merge`, the default), 0
+(`--c0merge`) or 2 (`--c2merge`).
 
 - **C1.** The control column at the joint is dropped and the joint becomes
   a knot of multiplicity degree − 1. (For ribbons of degree 1 along the
@@ -66,7 +67,34 @@ in its side parameter (see below). The four ribbons of each hole of
   layer (this is not checked; the column of the earlier ribbon is used). It is only C0 in its side parameter at the joint, and so is
   everything blended along it, across the isoline of the joint.
 
-In both forms the pieces of a merged side cover equal parts of its
+- **C2.** The C1 form, and then every joint knot is removed once more, so
+  that it has the multiplicity degree − 2 and the merged ribbon is C2
+  along the side; the seam of a hole that becomes one closed ribbon
+  likewise. Removing the knot replaces the two control columns next to the
+  joint by one. Knot removal gives that column once from the columns on
+  the left of the joint and once from those on the right,
+
+      L = (P_f − (1 − a) P_f−1) / a          a = (u − U_f) / (U_f+p+1 − U_f)
+      R = (P_f+1 − b P_f+2) / (1 − b)        b = (u − U_f+1) / (U_f+p+2 − U_f+1)
+
+  (`u` the joint, `p` the degree, `U` the knots and `P` the columns of the
+  C1 form, `P_f` and `P_f+1` the two columns that go; The NURBS Book,
+  algorithm A5.8), and the two agree exactly when the ribbon is C2 at the
+  joint already. The new column is their mean, in every layer. For two
+  cubic ribbons `a0 a1 a2 a3 = b0 b1 b2 b3` joined at equal parameter
+  speeds, `L = 2 a2 − a1` and `R = 2 b1 − b2`.
+
+  So the merged ribbon equals the given ribbons where they were C2 with
+  equal parameter speeds, and is near them otherwise. It moves away from
+  them further than the C1 form does, on the two pieces at a joint, since
+  the second derivatives are evened out as well as the first. Every joint
+  takes `L` and `R` from the columns of the C1 form, not from the result
+  at the joint before, so the outcome does not depend on the order of the
+  joints. Ribbons of degree 2 along the side (and 1) get the C1 form: a
+  C2 joint of a quadratic is no joint at all. A merged cubic side of `n`
+  pieces has `n + 3` control columns (C1: `2n + 2`, C0: `3n + 1`).
+
+In all forms the pieces of a merged side cover equal parts of its
 parameter range: piece `k` of `n` covers `[k / n, (k + 1) / n]`.
 
 ### Cross-degree of a merged side

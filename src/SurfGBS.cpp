@@ -203,7 +203,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::deform_value = params.deform_value;
   SurfGBS::deform_centers = params.deform_centers;
   SurfGBS::restrict_params = params.restrict_params;
-  SurfGBS::c1_merge = params.c1_merge;
+  SurfGBS::merge_continuity = std::clamp(params.merge_continuity, 0, 2);
   SurfGBS::global_inner_loop_scale = params.global_inner_loop_scale;
   SurfGBS::use_h_widths = params.use_h_widths;
   SurfGBS::arclength_sampling = params.arclength_sampling;
@@ -2184,6 +2184,170 @@ bool closeRibbon(const SurfGBS::Ribbon& rib, SurfGBS::Ribbon& closed, bool c1 = 
   return false;
 }
 
+// InputParams::merge_continuity = 2, for a side merged of Bezier ribbons in
+// the C1 form (clamped; every joint a knot of multiplicity degree - 1):
+// every joint knot is removed once more, so that the side is C2 there.
+//
+// Removing one copy of a knot u of multiplicity p - 1 replaces two control
+// columns, P_f and P_f+1 (f = r - p, r the index of the last copy of u), by
+// one. The removal is exact if the same column comes out from the left and
+// from the right,
+//
+//     L = (P_f - (1 - a) P_f-1) / a,          a = (u - U_f) / (U_f+p+1 - U_f)
+//     R = (P_f+1 - b P_f+2) / (1 - b),        b = (u - U_f+1) / (U_f+p+2 - U_f+1)
+//
+// (The NURBS Book, A5.8), and that is when the side is C2 at u already. The
+// new column is their mean: the side as it is in that case, and otherwise
+// the nearest thing by this measure. For two cubic ribbons a0 a1 a2 a3 = b0
+// b1 b2 b3 joined at equal parameter speeds: L = 2 a2 - a1, R = 2 b1 - b2.
+//
+// Every joint takes its L and R from the columns of the C1 form, not from
+// the result at the joint before it, so that the outcome does not depend
+// on the order of the joints (a side read backwards gives the same side
+// backwards); the two ways agree where the removal is exact.
+//
+// False, and the ribbon untouched, if there is nothing to do: a degree
+// below 3 (a C2 joint of a quadratic is no joint: the C1 form stays), or no
+// joint of that multiplicity.
+bool raiseJointsToC2(SurfGBS::Ribbon& rib) {
+  const size_t p = rib.basisU().degree();
+  const size_t K = rib.numControlPoints()[0], rows = rib.numControlPoints()[1];
+  const auto& U = rib.basisU().knots();
+  if (p < 3 || U.size() != K + p + 1) { return false; }
+  // The joints: f of each, in order.
+  std::vector<size_t> first, knot;
+  for (size_t i = p + 1; i < K;) {
+    size_t r = i;
+    while (r + 1 < K && U[r + 1] == U[i]) { ++r; }
+    // (f >= 1 and f + 2 <= K - 1: an interior knot of this multiplicity has both neighbours.)
+    if (r - i + 1 == p - 1 && r >= p + 1 && r + 2 <= K + p - 1 && r - p + 2 < K) {
+      first.push_back(r - p);
+      knot.push_back(r);
+    }
+    i = r + 1;
+  }
+  if (first.empty()) { return false; }
+  Geometry::PointVector cpts;
+  Geometry::DoubleVector knots;
+  size_t next = 0;
+  for (size_t c = 0; c < K; ++c) {
+    if (next < first.size() && c == first[next]) {
+      const size_t f = first[next];
+      const double u = U[knot[next]];
+      const double a = (u - U[f]) / (U[f + p + 1] - U[f]), b = (u - U[f + 1]) / (U[f + p + 2] - U[f + 1]);
+      if (!(a > 0) || !(b < 1)) { return false; }
+      for (size_t r = 0; r < rows; ++r) {
+        const auto left = (rib.controlPoint(f, r) - rib.controlPoint(f - 1, r) * (1 - a)) / a;
+        const auto right = (rib.controlPoint(f + 1, r) - rib.controlPoint(f + 2, r) * b) / (1 - b);
+        cpts.push_back((left + right) / 2);
+      }
+      ++c;      // the column after it is the one that goes
+      ++next;
+      continue;
+    }
+    for (size_t r = 0; r < rows; ++r) { cpts.push_back(rib.controlPoint(c, r)); }
+  }
+  next = 0;
+  for (size_t i = 0; i < U.size(); ++i) {
+    if (next < knot.size() && i == knot[next]) {
+      ++next;
+      continue;
+    }
+    knots.push_back(U[i]);
+  }
+  rib = SurfGBS::Ribbon(p, rib.basisV().degree(), knots, rib.basisV().knots(), cpts);
+  return true;
+}
+
+// The same for a closed ribbon (the wrapped form of
+// SurfGBS::makePeriodicRibbon) whose joints, the seam among them, are knots
+// of multiplicity degree - 1: the outcome of closeRibbonC1.
+//
+// In terms of the period -- knots t_0 .. t_m, continued by the period, and
+// one column for every knot interval, the column A_a being the one whose
+// basis function has the knots t_a .. t_a+p+1 (makePeriodicRibbon's column
+// a + ceil(p / 2)) -- a joint with the last copy of its knot at t_r is the
+// formula above with f = r - p, indices around the loop. Each joint takes
+// one knot (t_r) and one column (A_f+1) out of the period. Counted from
+// t_0 and A_0 in what is left, the column that was A_a then starts at the
+// knot of its own number less S, the number of joints whose column to go
+// lies before A_0 while their knot does not lie before t_0 (r <= p - 2:
+// the seam).
+bool raisePeriodicJointsToC2(SurfGBS::Ribbon& rib) {
+  const size_t p = rib.basisU().degree();
+  const size_t rows = rib.numControlPoints()[1];
+  if (p < 3 || rib.numControlPoints()[0] <= p) { return false; }
+  Geometry::DoubleVector t;
+  Geometry::PointVector P;
+  SurfGBS::periodicRibbonData(rib, t, P);
+  const long long m = static_cast<long long>(t.size()) - 1, pp = static_cast<long long>(p);
+  if (m < 4 || P.size() != size_t(m) * rows) { return false; }
+  const double period = t[m] - t[0];
+  const auto wrap = [m](long long i) { return ((i % m) + m) % m; };
+  const auto knotAt = [&](long long i) { return t[wrap(i)] + period * double((i - wrap(i)) / m); };
+  const long long turn = (pp + 1) / 2;  // ceil(p / 2)
+  const auto column = [&](long long a, size_t r) { return P[size_t(wrap(a + turn)) * rows + r]; };
+  // The joints: r of each.
+  std::vector<long long> joints;
+  for (long long i = 0; i < m;) {
+    long long r = i;
+    while (r + 1 < m && t[r + 1] == t[i]) { ++r; }
+    if (r - i + 1 == pp - 1) { joints.push_back(r); }
+    i = r + 1;
+  }
+  if (joints.empty() || m - static_cast<long long>(joints.size()) < pp) { return false; }
+  // What becomes of column a (0 <= a < m): 0 kept, 1 + j the new column of joint j, -1 gone.
+  std::vector<long long> fate(m, 0);
+  std::vector<bool> gone(m, false);
+  long long shift = 0;
+  for (size_t j = 0; j < joints.size(); ++j) {
+    const long long f = joints[j] - pp;
+    if (fate[wrap(f)] != 0 || fate[wrap(f + 1)] != 0) { return false; }  // (joints too close: not of Bezier ribbons)
+    fate[wrap(f)] = 1 + static_cast<long long>(j);
+    fate[wrap(f + 1)] = -1;
+    gone[joints[j]] = true;
+    if (joints[j] <= pp - 2) { ++shift; }
+  }
+  std::vector<Geometry::Point3D> columns;  // in order, `rows` each
+  for (long long a = 0; a < m; ++a) {
+    if (fate[a] < 0) { continue; }
+    if (fate[a] == 0) {
+      for (size_t r = 0; r < rows; ++r) { columns.push_back(column(a, r)); }
+      continue;
+    }
+    const long long rj = joints[size_t(fate[a] - 1)], f = rj - pp;
+    const double u = knotAt(rj);
+    const double alpha = (u - knotAt(f)) / (knotAt(f + pp + 1) - knotAt(f));
+    const double beta = (u - knotAt(f + 1)) / (knotAt(f + pp + 2) - knotAt(f + 1));
+    if (!(alpha > 0) || !(beta < 1)) { return false; }
+    for (size_t r = 0; r < rows; ++r) {
+      const auto left = (column(f, r) - column(f - 1, r) * (1 - alpha)) / alpha;
+      const auto right = (column(f + 1, r) - column(f + 2, r) * beta) / (1 - beta);
+      columns.push_back((left + right) / 2);
+    }
+  }
+  Geometry::DoubleVector knots;
+  for (long long i = 0; i < m; ++i) {
+    if (!gone[i]) { knots.push_back(t[i]); }
+  }
+  knots.push_back(t[m]);
+  const long long left_m = static_cast<long long>(knots.size()) - 1;
+  if (static_cast<long long>(columns.size()) != left_m * static_cast<long long>(rows)) { return false; }
+  // Column number n of what is left starts at the knot n - shift: it is
+  // makePeriodicRibbon's column n - shift + ceil(p / 2).
+  Geometry::PointVector cpts(columns.size());
+  for (long long n = 0; n < left_m; ++n) {
+    const long long j = (((n - shift + turn) % left_m) + left_m) % left_m;
+    for (size_t r = 0; r < rows; ++r) { cpts[size_t(j) * rows + r] = columns[size_t(n) * rows + r]; }
+  }
+  try {
+    rib = SurfGBS::makePeriodicRibbon(p, knots, cpts, rows);
+  } catch (const std::exception&) {
+    return false;
+  }
+  return true;
+}
+
 bool closeRibbonC1(const SurfGBS::Ribbon& rib, SurfGBS::Ribbon& closed) {
   const size_t d = rib.basisU().degree();
   const size_t K = rib.numControlPoints()[0], rows = rib.numControlPoints()[1];
@@ -2247,6 +2411,8 @@ bool closeRibbonC1(const SurfGBS::Ribbon& rib, SurfGBS::Ribbon& closed) {
 } // namespace
 
 void SurfGBS::merge_smooth_corners() {
+  // (The C2 form is the C1 form with its joints raised at the end, below.)
+  const bool c1_merge = merge_continuity >= 1;
   auto new_ribbons = ribbons;
   // Inner loops that become one closed ribbon here (see below).
   std::vector<size_t> closed_loops;
@@ -2444,6 +2610,21 @@ void SurfGBS::merge_smooth_corners() {
     const bool too_few = !closed_now && left < num_sides[loop] && (left == 1 || ((loop > 0 || hold > 0) && left == 2));
     if (!too_few) { break; }
     } // hold
+  }
+  if (merge_continuity >= 2) {
+    // The joints of the merged sides, C1 so far, become C2: of the clamped
+    // sides that were merged of several ribbons, and of the holes that
+    // became one closed ribbon here (seam and all).
+    for (size_t loop = 0; loop < new_ribbons.size(); ++loop) {
+      const bool closed = std::find(closed_loops.begin(), closed_loops.end(), loop) != closed_loops.end();
+      for (size_t side = 0; side < new_ribbons[loop].size(); ++side) {
+        if (closed) {
+          raisePeriodicJointsToC2(new_ribbons[loop][side]);
+        } else if (loop < num_segments.size() && side < num_segments[loop].size() && num_segments[loop][side] > 1) {
+          raiseJointsToC2(new_ribbons[loop][side]);
+        }
+      }
+    }
   }
   ribbons = new_ribbons;
   if (periodic_ribbon.size() < ribbons.size()) { periodic_ribbon.resize(ribbons.size(), false); }

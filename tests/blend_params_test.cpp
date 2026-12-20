@@ -87,7 +87,7 @@ SurfGBS::InputParams params(size_t cross_degree, const Drawbacks& drawback = {})
     p.base_refined_mu = false;
     // Merged sides are compared with the ribbons they were made of, piece
     // by piece: the merge that keeps every column.
-    p.c1_merge = false;
+    p.merge_continuity = 0;
     p.target_length = 0.26;
     p.cross_degree = cross_degree;
     p.drawback = drawback;

@@ -109,7 +109,7 @@ bool build(SurfGBS& g, double a, double b, bool restrict, bool use_h_widths,
     params.implicit_parameters = g_implicit;
     // The widths expected below are those of the ribbons as given: merged
     // with their joints kept (the C1 merge moves a joint of unequal sides).
-    params.c1_merge = false;
+    params.merge_continuity = 0;
     g.load_ribbons(ribbons, params);
     return g.compute_domain_boundary() && g.compute_domain_mesh() &&
            g.compute_local_parameters();
