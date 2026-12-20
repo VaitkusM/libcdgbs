@@ -154,8 +154,8 @@ struct SimpleDomain {
   // shared corner), so that only the near piece counts as the neighbour.
 
   /// How the distance of a point from a side of the perimeter is measured.
-  /// A straight side always has the Euclidean distance from the segment,
-  /// and a hole the distance from its circle; the choice is for parabolas.
+  /// The choice is for parabolas: a straight side has the distance of
+  /// LineDistance, and a hole the distance from its circle.
   enum class Distance {
     /// The distance from the nearest point of the arc.
     Euclidean,
@@ -220,8 +220,29 @@ struct SimpleDomain {
     Confocal
   };
 
+  /// How the distance of a point from a straight side is measured.
+  enum class LineDistance {
+    /// The Euclidean distance from the segment: from its line beside the
+    /// side, from the nearer end beyond the perpendicular through that
+    /// end. Its second derivative jumps across those perpendiculars, and
+    /// with it the curvature of a patch, along the two lines, wherever
+    /// the domain reaches beyond them (at a corner of more than a quarter
+    /// turn). This is the distance of P. Salvi's implementation.
+    Segment,
+    /// The distance from the line beside the side, blended into the
+    /// distance from the end over the quarter turn from the perpendicular
+    /// to the line beyond the end: with r the distance from the end and
+    /// phi the angle from the perpendicular, r (cos(phi) (1 - w) + w),
+    /// w = W(phi / (pi / 2)), W(t) = 6 t^5 - 15 t^4 + 10 t^3 -- the end of
+    /// a parabola of Distance::Algebraic and Radial, for a line. Twice
+    /// continuously differentiable away from the side; between the
+    /// distance from the line and that from the segment.
+    Smooth
+  };
+
   struct ParameterOptions {
     Distance distance = Distance::Radial;
+    LineDistance line_distance = LineDistance::Smooth;
     SideParameter side_parameter = SideParameter::Blended;
     /// See SideParameter::Foot; 0 or more (0: t is clamped, which leaves a
     /// bend in s along the end normals of the sides).

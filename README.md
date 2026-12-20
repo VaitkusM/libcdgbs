@@ -234,6 +234,7 @@ default is marked.
 | `deform_centers` | – | empty | Deformation centre per side, replacing the rule of `deform_value` |
 | `implicit_parameters` | `--implicit <d>` | off | Implicit parameters on the simplified domain instead of the harmonic ones |
 | `implicit_distance` | `--implicit euc` \| `alg` \| `rad` | radial | Implicit: how the distance from a parabolic side is measured |
+| `implicit_line_distance` | `--line-distance smooth` \| `segment` | smooth | Implicit: how the distance from a straight side is measured: twice continuously differentiable, or the Euclidean distance from the segment |
 | `implicit_pullback` | `--pullback <x>` | 2 | Implicit: strength of the pullback on sides with an h-width below 1 (0: off) |
 | `implicit_cut_fade` | `--cut-fade <x>` | 0 | Implicit: take the h-widths up gradually between 1 and 1 − x (0: off) |
 | `implicit_side_parameter` | `--blended-s` \| `--foot-s` \| `--confocal-s` | blended | Implicit: what `s` of a side of the perimeter is |
@@ -420,6 +421,13 @@ The main headers:
 
 For users of earlier versions:
 
+- With the implicit parameters, the distance from a straight side is a
+  twice continuously differentiable one (`implicit_line_distance`, see
+  [doc/local-parameters.md](doc/local-parameters.md#distances)), which
+  removes the jumps of curvature that the patch had along the
+  perpendiculars through the ends of straight sides. It changes the
+  implicit parameters of every patch that has a straight side;
+  `--line-distance segment` gives the earlier result.
 - Merged ribbons are joined C1 by default (`c1_merge`); `--c0merge` gives
   the earlier result.
 - Smooth corners are merged on holes as well, and a hole without a corner

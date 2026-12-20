@@ -211,6 +211,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::simple_domain_min_bulge = params.simple_domain_min_bulge;
   SurfGBS::implicit_parameters = params.implicit_parameters;
   SurfGBS::implicit_distance = params.implicit_distance;
+  SurfGBS::implicit_line_distance = params.implicit_line_distance;
   SurfGBS::implicit_pullback = params.implicit_pullback;
   SurfGBS::implicit_side_parameter = params.implicit_side_parameter;
   SurfGBS::implicit_foot_softness = params.implicit_foot_softness;
@@ -1174,6 +1175,7 @@ bool SurfGBS::implicit_parameters_at_vertices(std::vector<std::vector<std::vecto
 
   SimpleDomain::ParameterOptions options;
   options.distance = implicit_distance;
+  options.line_distance = implicit_line_distance;
   options.pullback = implicit_pullback;
   options.side_parameter = implicit_side_parameter;
   options.foot_softness = implicit_foot_softness;

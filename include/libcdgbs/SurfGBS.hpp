@@ -166,6 +166,12 @@ namespace libcdgbs {
         /// How the distance from a parabolic side is measured: see
         /// SimpleDomain::Distance.
         SimpleDomain::Distance implicit_distance = SimpleDomain::Distance::Radial;
+        /// With implicit_parameters: the distance from a straight side
+        /// (SimpleDomain::LineDistance). Smooth, the default, is twice
+        /// continuously differentiable; Segment is the Euclidean distance
+        /// from the segment, which leaves the curvature of the patch with a
+        /// jump along the perpendiculars through the ends of the side.
+        SimpleDomain::LineDistance implicit_line_distance = SimpleDomain::LineDistance::Smooth;
         /// See SimpleDomain::ParameterOptions::pullback (not the drawback
         /// of the blends).
         double implicit_pullback = 2.0;
@@ -352,6 +358,7 @@ namespace libcdgbs {
     /// implicit_parameters_problem tells why (with a warning on std::cerr).
     bool implicit_parameters = false;
     SimpleDomain::Distance implicit_distance = SimpleDomain::Distance::Radial;
+    SimpleDomain::LineDistance implicit_line_distance = SimpleDomain::LineDistance::Smooth;
     double implicit_pullback = 2.0;
     SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;
     double implicit_foot_softness = 0.5;

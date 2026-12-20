@@ -148,6 +148,60 @@ double eucLineDistance(const Vec3 &p, const Segment &edge, bool infinite) {
   return d;
 }
 
+// SimpleDomain::LineDistance::Smooth: the distance of p from a straight
+// side, twice continuously differentiable away from the side.
+//
+// Beside the side (between the perpendiculars through its ends) it is the
+// distance from its line. Beyond an end v it is, with r the distance from v
+// and phi the angle of p - v from the perpendicular there (0 on the
+// perpendicular, a quarter turn on the line beyond the end),
+//
+//     r (cos(phi) (1 - w) + w),    w = W(phi / (pi / 2)),
+//     W(t) = 6 t^5 - 15 t^4 + 10 t^3
+//
+// that is the distance from the line (r cos(phi)) blended into the distance
+// from the end (r). This is computeCapDistance, the end of a parabola,
+// with the line in place of the parabola: there d_alg = r cos(phi) and
+// d_r = r, and d_alg (1 - w) + d_r w (1 - w) + r w^2 is the expression above.
+//
+// W has two vanishing derivatives at 0 and at 1, so the value agrees with
+// the distance from the line to the fourth order at the perpendicular, and
+// with r to the third order at the line beyond the end, where the two
+// sides of the line mirror each other: the second derivatives are
+// continuous everywhere but on the side itself. (The distance from the
+// segment, eucLineDistance, is r beyond the perpendicular: its second
+// derivative across the perpendicular jumps from 0 to 1 / r.) The value is
+// between the distance from the line and that from the segment, and 0 only
+// on the side.
+//
+// The angle is taken with atan2, not as the acos of the cosine, which has
+// no derivative at the perpendicular. The third derivative across the line
+// beyond an end jumps: with y the distance from that line the value is
+// r - 10 (2 / pi)^3 |y|^3 / r^2 + ..., so by 120 (2 / pi)^3 / r^2, about 31 / r^2.
+double smoothLineDistance(const Vec3 &p, const Segment &edge) {
+  using std::abs;
+  using std::atan2;
+  using std::pow;
+  const Vec3 t = (edge[1] - edge[0]).normalized();
+  const Vec3 from_start = p - edge[0], from_end = p - edge[1];
+  const double along_start = t.dot(from_start), along_end = t.dot(from_end);
+  // The distance from the line, as the size of a signed distance: the norm
+  // of the part of p - a across the line has the same value, but as a
+  // square root at 0 its derivatives are lost to rounding near the line
+  // beyond an end, where this one is needed. (The domain is in the plane z = 0.)
+  const Vec3 n(-t[1], t[0], 0.0);
+  const double across = abs(n.dot(from_start));
+  const bool before = along_start < 0, after = along_end > 0;
+  if (!before && !after) { return across; }
+  const double beyond = before ? double(-along_start) : along_end; // how far past the end, along the line
+  const double r = (before ? from_start : from_end).norm();
+  if (!(r > 0)) { return 0.0; }
+  const double phi = atan2(beyond, across);
+  const double u = phi / (kPi / 2);
+  const double w = 6 * pow(u, 5) - 15 * pow(u, 4) + 10 * pow(u, 3);
+  return across * (1 - w) + r * w;
+}
+
 double eucParabolaDistance(const Vec3 &p, const Parabola &edge, bool infinite) {
   auto A = edge[0] - 2 * edge[1] + edge[2];
   auto B = 2 * (edge[1] - edge[0]);
@@ -420,8 +474,12 @@ std::pair<EdgeCurve, EdgeCurve> divideEdge(const EdgeCurve &e, double t) {
 
 // ---- The parameters -------------------------------------------------------
 
-double sideDistance(const Vec3& p, const EdgeCurve& curve, SimpleDomain::Distance distance) {
-  if (std::holds_alternative<Segment>(curve)) { return eucLineDistance(p, std::get<Segment>(curve), false); }
+double sideDistance(const Vec3& p, const EdgeCurve& curve, SimpleDomain::Distance distance,
+                    SimpleDomain::LineDistance line_distance) {
+  if (std::holds_alternative<Segment>(curve)) {
+    return line_distance == SimpleDomain::LineDistance::Smooth ? smoothLineDistance(p, std::get<Segment>(curve))
+                                                               : eucLineDistance(p, std::get<Segment>(curve), false);
+  }
   const Parabola& parabola = std::get<Parabola>(curve);
   if (distance == SimpleDomain::Distance::Euclidean) { return eucParabolaDistance(p, parabola, false); }
   return tomiParabolaDistance(p, parabola, distance == SimpleDomain::Distance::Radial);
@@ -806,7 +864,7 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   }
   std::vector<double> d;
   for (std::size_t i = 0; i < n; ++i) {
-    d.push_back(onPiece(i, 0.0, 1.0) ? 0.0 : sideDistance(p, boundaries[i], options.distance));
+    d.push_back(onPiece(i, 0.0, 1.0) ? 0.0 : sideDistance(p, boundaries[i], options.distance, options.line_distance));
   }
   d.insert(d.end(), hole_distance.begin(), hole_distance.end());
 
@@ -842,7 +900,7 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
     const std::vector<Piece> b = dividedPerimeter(boundaries, i, hl, hr);
     std::vector<double> d1;
     for (const Piece& piece : b) {
-      d1.push_back(onPiece(piece.side, piece.from, piece.to) ? 0.0 : sideDistance(p, piece.curve, options.distance));
+      d1.push_back(onPiece(piece.side, piece.from, piece.to) ? 0.0 : sideDistance(p, piece.curve, options.distance, options.line_distance));
     }
     // How far the two neighbours count as cut (1: as they are cut).
     const double mu_l = cutShare(hl, options.cut_fade), mu_r = cutShare(hr, options.cut_fade);

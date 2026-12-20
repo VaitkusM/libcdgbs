@@ -1497,6 +1497,106 @@ void testImplicitExamples() {
 
 } // namespace
 
+// ParameterOptions::line_distance: the distance from a straight side, from
+// the segment or the smooth one (the distance from the line blended into
+// the distance from the end beyond the end).
+void testLineDistance() {
+    using Line = SimpleDomain::LineDistance;
+    const double pi = 3.14159265358979323846;
+    check(SimpleDomain::ParameterOptions().line_distance == Line::Smooth &&
+              SurfGBS::InputParams().implicit_line_distance == Line::Smooth,
+          "line distance: the smooth one by default");
+    // The quadrilateral of testFootParameter: obtuse corners at c and d.
+    const Vec3 corners[4] = {Vec3(0, 0, 0), Vec3(10, 0, 0), Vec3(8, 6, 0), Vec3(1, 6, 0)};
+    const std::vector<Loop> loops = {{line(corners[0], corners[1], 16), line(corners[1], corners[2], 16),
+                                      line(corners[2], corners[3], 16), line(corners[3], corners[0], 16)}};
+    SimpleDomain shape;
+    check(shape.fit(loops), "line distance: fitted");
+    if (shape.sides.size() != 4) { return; }
+    const std::vector<SimpleDomain::HWidth> none;
+    SimpleDomain::ParameterOptions smooth, segment;
+    segment.line_distance = Line::Segment;
+    const auto distances = [&](const Vec3& p, const SimpleDomain::ParameterOptions& options) {
+        Params s, h;
+        SimpleDomain::ParameterDetails details;
+        if (!shape.computeParameters(p, none, {}, options, s, h, nullptr, &details) || details.distance.size() != 4) {
+            check(false, "line distance: parameters inside");
+            return std::vector<double>(4, 0.0);
+        }
+        return details.distance;
+    };
+    // The two distances by their definitions.
+    const auto expected = [&](const Vec3& p, std::size_t i, bool smooth_one) {
+        const Vec3 a = corners[i], b = corners[(i + 1) % 4];
+        const Vec3 t = (b - a).normalized();
+        const double along = t.dot(p - a), length = (b - a).norm();
+        const double across = ((p - a) - t * along).norm();
+        if (along >= 0 && along <= length) { return across; }
+        const double r = along < 0 ? (p - a).norm() : (p - b).norm();
+        if (!smooth_one) { return r; }
+        const double phi = std::acos(std::min(1.0, across / r)), u = phi / (pi / 2);
+        const double w = ((6 * u - 15) * u + 10) * u * u * u;
+        return r * (across / r * (1 - w) + w);
+    };
+    double worst_smooth = 0.0, worst_segment = 0.0, largest = 0.0;
+    bool between = true, changes = false;
+    std::size_t beyond = 0;
+    for (int ix = 1; ix < 40; ++ix) {
+        for (int iy = 1; iy < 24; ++iy) {
+            const Vec3 p(0.25 * ix, 0.25 * iy, 0);
+            if (p[0] <= p[1] / 6 + 0.02 || p[0] >= 10 - p[1] / 3 - 0.02) { continue; } // inside
+            const std::vector<double> ds = distances(p, smooth), de = distances(p, segment);
+            Params s1, h1, s2, h2;
+            shape.computeParameters(p, none, {}, smooth, s1, h1);
+            shape.computeParameters(p, none, {}, segment, s2, h2);
+            bool differs = false, same = true;
+            for (std::size_t i = 0; i < 4; ++i) {
+                worst_smooth = std::max(worst_smooth, std::abs(ds[i] - expected(p, i, true)));
+                worst_segment = std::max(worst_segment, std::abs(de[i] - expected(p, i, false)));
+                between = between && ds[i] <= de[i] + 1e-14 && ds[i] > 0;
+                largest = std::max(largest, de[i] - ds[i]);
+                differs = differs || de[i] - ds[i] > 1e-9;
+                same = same && de[i] == ds[i];
+            }
+            beyond += differs ? 1 : 0;
+            // The parameters are others where a distance is, and only there.
+            const bool others = s1 != s2 || h1 != h2;
+            changes = changes || (differs && !others) || (same && others);
+        }
+    }
+    check(worst_segment <= 1e-13, "line distance: Segment is the Euclidean distance from the segment");
+    check(worst_smooth <= 1e-12, "line distance: Smooth is the distance from the line blended into that from the end (off by " +
+                                     std::to_string(worst_smooth) + ")");
+    check(between, "line distance: the smooth one is positive and no larger than that from the segment");
+    check(beyond > 20 && largest > 0.1, "line distance: (the case) points beyond an end of a side, where the two differ");
+    check(!changes, "line distance: s and h differ where a distance does, and only there");
+
+    // Across the perpendicular through the end c of side 2 (the line x = 8),
+    // at 3 from the end: the second derivative of the distance from side 2
+    // along x, by one-sided differences. Beside the side it is 0; beyond it
+    // 1 / 3 for the distance from the segment, and still 0 for the smooth one.
+    const double step = 1e-3;
+    const auto second = [&](const SimpleDomain::ParameterOptions& options, double direction) {
+        const double f0 = distances(Vec3(8 + direction * step, 3, 0), options)[2];
+        const double f1 = distances(Vec3(8 + direction * 2 * step, 3, 0), options)[2];
+        const double f2 = distances(Vec3(8 + direction * 3 * step, 3, 0), options)[2];
+        return (f0 - 2 * f1 + f2) / (step * step);
+    };
+    const double smooth_jump = std::abs(second(smooth, 1.0) - second(smooth, -1.0));
+    const double segment_jump = std::abs(second(segment, 1.0) - second(segment, -1.0));
+    check(std::abs(segment_jump - 1.0 / 3.0) < 1e-3,
+          "line distance: the second derivative of the distance from the segment jumps by 1 / r across the perpendicular (" +
+              std::to_string(segment_jump) + ")");
+    check(smooth_jump < 1e-5, "line distance: that of the smooth one does not (" + std::to_string(smooth_jump) + ")");
+    // The first derivative, of both: continuous.
+    const auto first = [&](const SimpleDomain::ParameterOptions& options, double direction) {
+        return (distances(Vec3(8 + direction * 2 * step, 3, 0), options)[2] - distances(Vec3(8 + direction * step, 3, 0), options)[2]) /
+               (direction * step);
+    };
+    check(std::abs(first(smooth, 1.0) - first(smooth, -1.0)) < 1e-6 && std::abs(first(segment, 1.0) - first(segment, -1.0)) < 2e-3,
+          "line distance: the first derivative of both is continuous there");
+}
+
 int main() {
     testSides();
     testHoles();
@@ -1507,6 +1607,7 @@ int main() {
     testFitAndArcLength();
     testConfocalParameter();
     testCutFade();
+    testLineDistance();
     testImplicitExamples();
     if (failures > 0) {
         std::cerr << failures << " check(s) failed" << std::endl;

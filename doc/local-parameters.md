@@ -153,9 +153,51 @@ Let `d[j]` be the distance of the point from side `j` of the perimeter and
 
 ### Distances
 
-The distance from a straight side is the Euclidean distance from the
-segment; the distance from a hole is the distance from its circle. For a
-parabolic side, `implicit_distance` selects one of three
+The distance from a hole is the distance from its circle.
+
+**Straight sides.** `implicit_line_distance` selects one of two
+(`SimpleDomain::LineDistance`):
+
+| Value | Option | Distance |
+|---|---|---|
+| `Smooth` (default) | `--line-distance smooth` | Beside the side (between the perpendiculars through its ends): the distance from its line. Beyond an end: that distance blended into the distance from the end, see below |
+| `Segment` | `--line-distance segment` | The Euclidean distance from the segment: from the line beside the side, from the nearer end beyond it |
+
+Beyond an end `v` of the side, let `r` be the distance of the point from
+`v` and `phi` the angle of the point, seen from `v`, from the perpendicular
+to the side (0 on the perpendicular, a quarter turn on the line of the
+side beyond the end). The smooth distance is
+
+    d = r (cos(phi) (1 - w) + w),    w = W(phi / (pi / 2)),
+    W(t) = 6 t^5 - 15 t^4 + 10 t^3
+
+that is, the distance from the line, `r cos(phi)`, at the perpendicular,
+going over into the distance from the end, `r`, on the line beyond the end.
+It is the end of a parabola of the algebraic and radial distances below,
+written for a line. Properties:
+
+- It is twice continuously differentiable everywhere off the side. At the
+  perpendicular it agrees with the distance from the line to the fourth
+  order; across the line beyond the end its third derivative jumps (by
+  `120 (2 / pi)^3 / r^2`).
+- It lies between the distance from the line and the distance from the
+  segment, and is 0 only on the side.
+- Along a ray from the end it is proportional to `r`, as the distance from
+  the segment is; so the behaviour of `s` and `h` towards a corner is of the
+  same kind.
+
+The distance from the segment has only one continuous derivative: beyond
+the perpendicular it is `r`, whose second derivative across the
+perpendicular is `1 / r`, against 0 beside the side. With it, a patch has
+a jump of curvature along the perpendiculars through the two ends of every
+straight side, wherever the domain reaches beyond them, which it does at
+every corner of more than a quarter turn. The same holds at the ends of
+the piece of a side cut off at an h-width, which is a straight side of its
+own. In the examples these jumps are of the order of the curvature itself
+(measured on a patch scaled to unit size: typically 1 to 3, at most about
+70); with the smooth distance none is found.
+
+**Parabolic sides.** `implicit_distance` selects one of three
 (`SimpleDomain::Distance`):
 
 | Value | Option | Distance |
@@ -334,7 +376,8 @@ P. Salvi's (`SimpleDomain::computeParameters` and the functions it calls,
 in the `side-params` branch of
 [his fork](https://github.com/salvipeter/libcdgbs)). At the interior
 vertices of the domain meshes of the examples the values are identical to
-his for all three distances, with these exceptions:
+his for all three distances if the distance from a straight side is set
+to his (`implicit_line_distance = Segment`), with these exceptions:
 
 - the `s` of a hole increases in the direction of the loop;
 - the pullback there scales the distances numbered 3 to (count − 3) of a
@@ -344,8 +387,24 @@ his for all three distances, with these exceptions:
 - points on the boundary, where the formulas divide by zero, get their
   limits.
 
-The Foot and Confocal side parameters, the arc length, the blend power and
-the gradual take-up of the h-widths are additions.
+With the defaults there is one more difference:
+
+- the distance from a straight side is the smooth one described under
+  [Distances](#distances). His is the Euclidean distance from the segment
+  (`eucLineDistance`), for the sides and for the pieces cut off at
+  h-widths alike; it is kept as `LineDistance::Segment`. The two agree
+  beside a side, between the perpendiculars through its ends, and differ
+  beyond them, where the smooth one is smaller (down to the distance from
+  the line at the perpendicular, and equal again on the line beyond the
+  end). Every distance enters every `s` and `h` through the weights, so
+  with straight sides in the perimeter all parameters differ wherever some
+  straight side, or cut piece of one, is seen from beyond one of its ends.
+  The distances from parabolas and from holes are his without change.
+
+The Foot and Confocal side parameters, the arc length, the blend power,
+the gradual take-up of the h-widths, and the s of a hole taken as the angle
+itself under `uniform_hole_sampling` (his maps it piecewise linearly to
+the loop's parameter, as the default here does) are additions.
 
 ## Tests
 

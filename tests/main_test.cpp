@@ -80,6 +80,12 @@ void printUsage(const char* prog) {
         << "                          simplified domain instead of the harmonic\n"
         << "                          ones, with the distance from a parabola\n"
         << "                          measured as euc, alg or rad\n"
+        << "  --line-distance smooth | segment\n"
+        << "                          with --implicit: the distance from a straight\n"
+        << "                          side: from its line, blended into the distance\n"
+        << "                          from its end beyond the end (twice continuously\n"
+        << "                          differentiable), or the Euclidean distance from\n"
+        << "                          the segment [smooth]\n"
         << "  --pullback <x>          with --implicit and h-widths: bring the far\n"
         << "                          sides nearer with the distance from a side\n"
         << "                          (not the drawback of the blends) [2]\n"
@@ -452,6 +458,18 @@ int main(int argc, char* argv[]) {
         if (arg == "--fit-by-distance" || arg == "--fit-by-parameter") {
             params.simple_domain_fit = arg == "--fit-by-distance" ? libcdgbs::SimpleDomain::Options::Fit::Distance
                                                                   : libcdgbs::SimpleDomain::Options::Fit::Parameter;
+            continue;
+        }
+        if (arg == "--line-distance") {
+            const std::string value = i + 1 < argc ? argv[i + 1] : "";
+            using LineDistance = libcdgbs::SimpleDomain::LineDistance;
+            if (value == "smooth") { params.implicit_line_distance = LineDistance::Smooth; }
+            else if (value == "segment") { params.implicit_line_distance = LineDistance::Segment; }
+            else {
+                std::cerr << "Error: --line-distance needs smooth or segment" << std::endl;
+                return 1;
+            }
+            ++i;
             continue;
         }
         if (arg == "--implicit") {
