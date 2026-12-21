@@ -178,25 +178,25 @@ namespace libcdgbs {
         bool uniform_hole_sampling = false;
         /// The ribbons that meet at a corner are made to agree there
         /// when they are loaded (after the merging of smooth corners), by
-        /// changing control points of their second rows; see
+        /// changing control points of their second rows, so that the two
+        /// ribbons have the control points of one net at the corner; see
         /// CornerCompatibility.hpp. Off by default: the ribbons are taken
         /// as they are given.
-        ///  - compatible_corner_twists: the mixed derivatives along the one
-        ///    side and across the other, each at the rate of its ribbon,
-        ///    become the same vector, each ribbon giving way by half of the
-        ///    difference (its control point next to the end of the second
-        ///    row moves).
-        ///  - compatible_corner_directions: the cross derivative of each of
-        ///    the two sides is turned onto the direction of the other's
-        ///    boundary curve there, at the length it has (the end points of
-        ///    the second rows move).
-        /// The twists only mean one surface where the directions agree; a
-        /// scalar function beta (ConstrainedRibbon.hpp) can turn a cross
-        /// derivative without leaving the tangent planes, but nothing of
-        /// that kind makes twists agree. SurfGBS::corner_compatibility
-        /// tells what was found and done.
+        ///  - compatible_corner_derivatives: the end point of the second
+        ///    row of each of the two ribbons is put on the control point
+        ///    next to the corner of the other's boundary curve (for equal
+        ///    degrees; in proportion otherwise): the cross derivative of
+        ///    each side is the derivative of the other's curve over its end
+        ///    knot span.
+        ///  - compatible_corner_twists: the twist points of the two ribbons
+        ///    (next to those end points in the second rows) become one
+        ///    point, each ribbon giving way by half of the difference: the
+        ///    mixed derivatives along the one side and across the other are
+        ///    the same vector.
+        /// The twists only mean one surface where the derivatives agree.
+        /// SurfGBS::corner_compatibility tells what was found and done.
         bool compatible_corner_twists = false;
-        bool compatible_corner_directions = false;
+        bool compatible_corner_derivatives = false;
         /// The implicit (side-based) local parameters of the simplified
         /// domain in place of the harmonic ones; implies simple_domain. See
         /// SurfGBS::implicit_parameters.
@@ -424,7 +424,7 @@ namespace libcdgbs {
     /// InputParams::uniform_hole_sampling.
     bool uniform_hole_sampling = false;
     /// What InputParams::compatible_corner_twists and
-    /// compatible_corner_directions found and did when the ribbons were
+    /// compatible_corner_derivatives found and did when the ribbons were
     /// loaded, per loop (a loop without corners has no entries). Without
     /// either option: the gaps as they are, nothing changed.
     std::vector<CornerCompatibilityReport> corner_compatibility;

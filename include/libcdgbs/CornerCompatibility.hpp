@@ -3,61 +3,73 @@
 /// @file CornerCompatibility.hpp
 /// Making the ribbons that meet at a corner agree there.
 ///
-/// THE CONDITIONS. At a corner side A ends (at its parameter s = 1) and side
-/// B starts (s = 0). With C the boundary curve of a ribbon, its first
-/// control row, and T(s) = d (Q1(s) - Q0(s)) its cross derivative (d the
-/// cross-degree of the side, Q0 and Q1 its first two control rows), the
-/// patch near the corner is made of both ribbons, and they describe one
-/// surface there only if
+/// THE CONDITIONS. At a corner side A ends and side B starts. Each ribbon
+/// has its boundary curve (its first control row, Q0) and its second row
+/// (Q1), and near the corner the patch is made of both ribbons. They
+/// describe one surface there if their control points at the corner are
+/// those of ONE control net, as the two outer rows of a tensor-product
+/// patch are on its two sides:
 ///
-///     T_B(0) = -lB C_A'(1)     the cross derivative of B points along the
-///     T_A(1) =  lA C_B'(0)     curve of A, and that of A along the curve of
-///                              B, with some lB, lA > 0          (DIRECTIONS)
+///        Q0_A[last - 1]  =  Q1_B[0]          the point next to the corner
+///        Q0_B[1]         =  Q1_A[last]       on each curve is the end of
+///                                            the other's second row
+///                                                             (DERIVATIVES)
+///        Q1_A[last - 1]  =  Q1_B[1]          the two twist points are one
+///                                            point                 (TWISTS)
 ///
-///     T_B'(0) / lB = -T_A'(1) / lA                                 (TWISTS)
+/// That is the case of equal degrees: p along both sides, and cross-degree
+/// d = p. In general, with T(s) = d (Q1(s) - Q0(s)) the cross derivative of
+/// a ribbon and C its boundary curve, taken in the parameter of the END
+/// KNOT SPAN of each side (u along B from the corner, v back along A),
 ///
-/// The LENGTH of a cross derivative is not prescribed: it is the rate at
-/// which the ribbon reaches into the patch -- how far along its neighbour
-/// its h runs --, and that is a matter of the ribbon (a multiplier, a
-/// scalar function alpha of ConstrainedRibbon.hpp, and the h-widths of the
-/// local parameters all change it). lB and lA are these rates as the two
-/// ribbons have them: the ratios of the lengths |T_B(0)| / |C_A'(1)| and
-/// |T_A(1)| / |C_B'(0)|. Moving along A at the corner is moving across B at
-/// the rate 1 / lB, so the mixed derivative of the surface -- along the one
-/// side and across the other -- is T_B'(0) / lB as B has it and
-/// -T_A'(1) / lA as A has it: the twists that are compared are these. For
-/// ribbons that are the outer rows of a tensor-product Bezier patch
-/// lA = lB = 1, and the conditions are the familiar ones. Scaling a ribbon
-/// by one number changes none of them.
+///        T_B = dC_A/dv         T_A = dC_B/du                  (derivatives)
+///        dT_B/du = dT_A/dv                                        (twists)
 ///
-/// Where the directions fail, the first derivatives of the patch at the
+/// so a second-row end point is at p_A / d_B (or p_B / d_A) of the way to
+/// the other curve's control point, measured from the corner, and the twist
+/// points correspond in the same proportions.
+///
+/// Why the end knot span: a side of several spans (a B-spline curve, or
+/// ribbons merged at smooth corners) is near its end the Bezier piece over
+/// its last span, and it is that piece which the other ribbon has to
+/// continue -- not the side as a whole, whose parameter runs faster by one
+/// over the length of the span. (The cross derivative of B is then the
+/// derivative of A's curve in the parameter of the whole side, times that
+/// length: the ribbon reaches as far along its neighbour as the neighbour's
+/// last span is long -- the h-widths of SurfGBS::set_knot_span_h_widths.)
+/// Inserting a knot into a side does not keep the conditions: a shorter
+/// end span asks for a shorter ribbon on the neighbour.
+///
+/// Where the derivatives fail, the first derivatives of the patch at the
 /// corner depend on the direction from which it is approached; where only
 /// the twists fail, its curvature does.
 ///
 /// WHAT IS CHANGED. Control points of the second rows only; the boundary
 /// curves stay.
-///  - Directions: the end points of the second rows, Q1_B[first] and
-///    Q1_A[last], are turned about their boundary points onto the lines of
-///    the other curves, at the distance they have: the cross derivatives
-///    keep their lengths. (The boundary curves being kept, there is
-///    nothing to share out: each ribbon takes the direction of the other's
-///    curve.) The tangent plane at the corner is that of the two curves.
-///  - Twists: the control points next to those, Q1_B[second] and
-///    Q1_A[last but one] -- the twist points --, are moved so that both
-///    twists, each at its own rate, become the mean of the two: each
-///    ribbon gives way by half of the difference.
+///  - Derivatives: the end points of the second rows, Q1_B[0] and
+///    Q1_A[last], are put where the first pair of conditions has them.
+///    (The boundary curves being kept, there is nothing to share out: each
+///    ribbon takes what the other's curve says.) The tangent plane at the
+///    corner is that of the two curves.
+///  - Twists: the control points next to those, Q1_B[1] and
+///    Q1_A[last - 1] -- the twist points --, are moved so that both twists
+///    become the mean of the two: each ribbon gives way by half of the
+///    difference. For equal degrees the two points become one point, the
+///    middle of the two if the derivatives agree. (Where the derivatives
+///    do not agree and are left -- a cross derivative shorter or longer
+///    than the first pair asks -- each twist is taken at the rate of its
+///    ribbon: divided by the ratio of the two lengths.)
 /// Both change the tangent planes along the sides near the corner: these are
 /// changes of the input, not of what is blended from it (the scalar
-/// functions of ConstrainedRibbon.hpp keep the tangent planes; they can
-/// turn a cross derivative in its plane, but cannot make twists agree).
+/// functions of ConstrainedRibbon.hpp keep the tangent planes and cannot
+/// make twists agree).
 ///
 /// WHICH CORNERS. Those of loops with corners (not a closed ribbon), where
 /// the two boundary curves meet at an angle: a joint that is smooth (the
 /// curves turn by less than `smooth_angle` there) is not a corner, and its
-/// conditions would be others. A ribbon needs two control rows and a cross
-/// derivative at the corner; for the twists both ribbons need four control
-/// columns, so that the twist point of one end is not that of the other or
-/// an end point.
+/// conditions would be others. A ribbon needs two control rows; for the
+/// twists both ribbons need four control columns, so that the twist point
+/// of one end is not that of the other or an end point.
 
 #include <geometry.hh>
 
@@ -68,8 +80,8 @@
 namespace libcdgbs {
 
 struct CornerCompatibilityOptions {
-    bool directions = false;  ///< turn the cross derivatives onto the other curves
-    bool twists = true;       ///< make the twists agree
+    bool derivatives = false;  ///< make the first pair of conditions hold
+    bool twists = true;        ///< make the twists agree
     /// A joint where the boundary curves turn by less than this, in degrees,
     /// is not treated.
     double smooth_angle = 5.0;
@@ -84,19 +96,26 @@ struct CornerCompatibilityReport {
         std::string why;
         /// The angle by which the boundary turns at the corner, in degrees.
         double angle = 0.0;
-        /// Before the change: the larger of the angles, in degrees, between
-        /// T_B(0) and -C_A'(1) and between T_A(1) and C_B'(0) (0: the cross
-        /// derivatives point along the other curves); and the difference of
-        /// the two twists, each at its own rate, relative to their lengths
-        /// (0: they agree; 1: opposite, or one of them missing).
-        double direction_gap = 0.0, twist_gap = 0.0;
-        /// The rates lB and lA: the lengths of the cross derivatives of B
-        /// and of A at the corner over those of the tangents of the other
-        /// curves.
-        double rate_b = 0.0, rate_a = 0.0;
+        /// Before the change: how far the end points of the second rows are
+        /// from where the first pair of conditions has them, and how far
+        /// the two twists are from each other, each relative to the sizes
+        /// of the two vectors compared (0: they agree; 1: opposite, or one
+        /// of them missing).
+        double derivative_gap = 0.0, twist_gap = 0.0;
+        /// How long the cross derivatives of B and of A are at the corner
+        /// against what the first pair of conditions asks for: 1 where the
+        /// end of the second row is as far from the corner as the other
+        /// curve's control point is (in proportion to the degrees). The
+        /// twists are compared each divided by its rate, so that ribbons
+        /// that are only shorter or longer than the conditions ask -- scaled
+        /// by a number -- are not taken to disagree in their twists as well.
+        double rate_b = 1.0, rate_a = 1.0;
+        /// (The rates the twists were taken at: those above, or 1 where
+        /// the derivatives were made to agree first.)
+        double twist_rate_b = 1.0, twist_rate_a = 1.0;
         /// How far control points were moved: the end points of the second
         /// rows (the larger of the two), and the twist points (the larger).
-        double direction_move = 0.0, twist_move = 0.0;
+        double derivative_move = 0.0, twist_move = 0.0;
         bool changed = false;
     };
     std::vector<Corner> corners;

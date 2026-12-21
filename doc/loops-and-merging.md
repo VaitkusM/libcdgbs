@@ -108,33 +108,46 @@ defines on the boundary stay the same (see
 
 Where two sides meet at a corner the patch is made of both their ribbons,
 and it has well-defined derivatives there only as far as the two ribbons
-agree. Let side A end at the corner (parameter 1) and side B start there
-(parameter 0), `C` be the boundary curve of a ribbon and
-`T(s) = d (Q1(s) − Q0(s))` its cross derivative (`d` the cross-degree of
-the side, `Q0` and `Q1` its first two control rows). The conditions are
+agree. They agree if their control points at the corner are those of *one
+control net*, as the two outer rows of a tensor-product patch are on its
+two sides. Let side A end at the corner and side B start there, and `Q0`,
+`Q1` be the first two control rows of a ribbon. For cubic sides with
+cross-degree 3:
 
-    T_B(0) = −λ_B C_A'(1)      T_A(1) = λ_A C_B'(0)      (directions)
-    T_B'(0) / λ_B = −T_A'(1) / λ_A                        (twists)
+    Q1_B[0] = Q0_A[last − 1]      Q1_A[last] = Q0_B[1]      (derivatives)
+    Q1_B[1] = Q1_A[last − 1]                                 (twists)
 
-with some positive `λ_A`, `λ_B`.
+- **Derivatives.** The point next to the corner on each boundary curve is
+  the end of the other ribbon's second row.
+- **Twists.** The two twist points — next to those ends in the second rows —
+  are one point.
 
-- **Directions.** The cross derivative of each side points along the
-  other's boundary curve. Its *length* is not prescribed: it is the rate at
-  which the ribbon reaches into the patch — how far along its neighbour
-  its `h` runs — and a multiplier, a scalar function `alpha`
-  ([constrained-ribbons.md](constrained-ribbons.md)) or the h-widths of the
-  local parameters all change it. `λ_B` and `λ_A` are these rates as the
-  ribbons have them: `|T_B(0)| / |C_A'(1)|` and `|T_A(1)| / |C_B'(0)|`.
-- **Twists.** Moving along A at the corner is moving across B at the rate
-  `1 / λ_B`, so the mixed derivative of the surface — along the one side
-  and across the other — is `T_B'(0) / λ_B` as B has it and
-  `−T_A'(1) / λ_A` as A has it. These must be the same vector.
+In general, with `C` the boundary curve of a ribbon, `T = d (Q1 − Q0)` its
+cross derivative (`d` the cross-degree of the side), `u` the parameter of
+the *end knot span* of B from the corner and `v` that of A back from it:
 
-Ribbons that are the outer rows of a tensor-product Bézier patch satisfy
-both with `λ = 1`, the familiar form of the conditions. Scaling a ribbon by
-one number changes neither. Where the directions fail, the first
-derivatives of the patch at the corner depend on the direction from which
-the corner is approached; where only the twists fail, its curvature does.
+    T_B = dC_A/dv       T_A = dC_B/du         (derivatives)
+    dT_B/du = dT_A/dv                         (twists)
+
+For other degrees the points do not coincide but correspond in proportion:
+the end of B's second row is at `p_A / d_B` of the way from the corner to
+the next control point of A's curve (`p_A` the degree of A).
+
+**Sides of several spans.** Near its end a side is the Bézier piece over its
+last knot span, and that piece is what the other ribbon continues: the
+conditions use the control points and the parameter of the end span, not of
+the side as a whole. The cross derivative of B is then the derivative of
+A's curve in the parameter of the whole side times the length of A's last
+span: B reaches as far along A as that span is long. These are the widths
+that `restrict_params` gives the local parameters (the h-widths equal to
+the end knot spans, see [local-parameters.md](local-parameters.md)); for a
+Bézier ribbon it is the whole side. The conditions are *not* kept by
+inserting a knot into a side: a shorter end span asks for a shorter ribbon
+on the neighbour.
+
+Where the derivatives fail, the first derivatives of the patch at the
+corner depend on the direction from which the corner is approached; where
+only the twists fail, its curvature does.
 
 Two options of `InputParams` change the ribbons as they are loaded, after
 the merging, so that the conditions hold. Both are off by default, and both
@@ -142,43 +155,57 @@ change control points of the second rows only; the boundary curves stay.
 
 | Field | Option | What is changed |
 |---|---|---|
-| `compatible_corner_twists` | `--compatible-twists` | The control point next to the end of the second row of each of the two ribbons (the twist point) moves so that both twists, each at the rate of its ribbon, become the mean of the two: each ribbon gives way by half of the difference |
-| `compatible_corner_directions` | `--compatible-directions` | The end points of the second rows are turned about their boundary points onto the lines of the other curves, at the distance they have: the cross derivatives keep their lengths |
+| `compatible_corner_derivatives` | `--compatible-derivatives` | The end point of the second row of each of the two ribbons is put where the other's boundary curve has it: on that curve's control point next to the corner for equal degrees |
+| `compatible_corner_twists` | `--compatible-twists` | The twist points of the two ribbons move so that both twists become the mean of the two: each ribbon gives way by half of the difference. For equal degrees and compatible derivatives they become one point, the middle of the two |
 
-- The twists only describe one surface where the directions agree. A
-  direction can also be turned without changing the input, by a scalar
-  function `beta` of the side: the other curve's direction lies in the
-  tangent plane. Twists cannot be made to agree that way, which is why this
-  is a change of the input: it changes the tangent planes along the sides
-  near the corner.
-- With both options the directions are turned first, then the twists made
-  to agree, which are derivatives of the cross derivatives.
+- The derivatives change how far a ribbon reaches: a ribbon whose second
+  row is nearer to its boundary than the neighbour's control point (or
+  farther) is lengthened (shortened) at its end. A ribbon that is to stay
+  short there cannot share its control points with its neighbour.
+- The twists alone, where the derivatives are left as they are: a cross
+  derivative `r` times as long as the conditions ask (`r` the *rate* of
+  the ribbon at the corner, reported) has its twist divided by `r` before
+  the two are compared and averaged. Ribbons that are compatible apart from
+  their lengths — scaled by a multiplier, say — are then not changed.
+- With both options the derivatives are set first, then the twists, which
+  are derivatives of the cross derivatives.
+- The tangent plane at a corner is that of the two boundary curves. The
+  options change the tangent planes along the sides near the corner: they
+  change the input, not what is blended from it (the scalar functions of
+  [constrained-ribbons.md](constrained-ribbons.md) keep the tangent planes
+  and cannot make twists agree).
 - A joint where the boundary turns by less than 5 degrees is not a corner
   and is left (two sides in line that were not merged). A loop without
   corners — a closed ribbon — has none.
 - For the twists both ribbons need four control columns, so that the twist
   point of one end is not that of the other, or an end point; with fewer
   the twists are reported and left.
-- `SurfGBS::corner_compatibility` has, per loop and corner, the angle
-  between the cross derivatives and the other curves, the difference of the
-  twists relative to their sizes, the two rates, and how far control points
-  were moved; without the options it only reports.
-  `makeCornersCompatible` (`CornerCompatibility.hpp`) does the same for a
-  loop of ribbons that is not in a `SurfGBS`.
 - The conditions are those of the ribbons. Whether the *patch* is smooth
-  at a corner also depends on its local parameters running at the ribbons'
-  rates there, which the h-widths decide.
+  at a corner also depends on its local parameters running at the same
+  rates there as the ribbons were made for, which the h-widths and the
+  kind of side parameter decide; compatible ribbons are necessary for
+  that, not sufficient.
+- `SurfGBS::corner_compatibility` has, per loop and corner, how far the
+  derivatives and the twists are from agreeing, relative to their sizes,
+  the two rates, and how far control points were moved; without the
+  options it only reports. `makeCornersCompatible`
+  (`CornerCompatibility.hpp`) does the same for a loop of ribbons that is
+  not in a `SurfGBS`.
 
 As given, the examples differ:
 
-| Example | Directions off by | Twists off by | Rates |
+| Example | Derivatives off by | Twists off by | Rates |
 |---|---|---|---|
 | `Pocket.cgb`, `Pocket6.gbp` | 0 | 0 | 1 |
-| `DoubleVB.gbs` | 0.0001° | 0.0002 % | 0.38 to 0.62 |
-| `threeloops.mlp` (perimeter) | 0 | 0 | 0.36 to 0.75 |
+| `DoubleVB.gbs` (sides of two and three spans) | 0.0001 % | 0.0002 % | 1 |
 | `patch-1.mgbs` | 0 | 17 % | 1 |
-| `VShape.ngbs`, `VShape_hole.mgbs` | 0.002° | 90 to 96 % | 1 |
-| `pd-pocket.mgbs` | 49° | 63 % | 0.35 to 1.04 |
+| `threeloops.mlp` (perimeter; quartic sides, cross-degree 3) | 47 % | 0 | 0.36 to 0.75 |
+| `pd-pocket.mgbs` | 43 % | 63 % | 0.79 to 1.04 |
+| `VShape.ngbs`, `VShape_hole.mgbs` | 67 to 81 % | 90 to 96 % | 1.9 to 9.6 |
+
+(`threeloops.mlp`: at two corners the ends of the second rows are on the
+neighbours' control points, which for quartic curves and cross-degree 3 is
+the rate 3/4.)
 
 ## Hole loops
 
