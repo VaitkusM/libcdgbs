@@ -77,12 +77,13 @@ void printUsage(const char* prog) {
         << "                          around it [no-uniform-holes]\n"
         << "  --compatible-twists | --no-compatible-twists\n"
         << "                          the ribbons that meet at a corner changed so\n"
-        << "                          that their twists there are the same vector\n"
-        << "                          (each gives way by half) [no-compatible-twists]\n"
-        << "  --compatible-derivatives | --no-compatible-derivatives\n"
-        << "                          ... and so that the cross derivative of each is\n"
-        << "                          the direction of the other's boundary curve\n"
-        << "                          [no-compatible-derivatives]\n"
+        << "                          that their twists there, each at the rate of\n"
+        << "                          its ribbon, are the same vector (each gives\n"
+        << "                          way by half) [no-compatible-twists]\n"
+        << "  --compatible-directions | --no-compatible-directions\n"
+        << "                          ... and so that the cross derivative of each\n"
+        << "                          points along the other's boundary curve, at\n"
+        << "                          the length it has [no-compatible-directions]\n"
         << "  --simple-domain | --no-simple-domain\n"
         << "                          simplified domain: straight lines and parabolas\n"
         << "                          on the perimeter, circles for the holes\n"
@@ -276,7 +277,7 @@ int main(int argc, char* argv[]) {
         {"--arclength", "--noarclength", &params.arclength_sampling},
         {"--uniform-holes", "--no-uniform-holes", &params.uniform_hole_sampling},
         {"--compatible-twists", "--no-compatible-twists", &params.compatible_corner_twists},
-        {"--compatible-derivatives", "--no-compatible-derivatives", &params.compatible_corner_derivatives},
+        {"--compatible-directions", "--no-compatible-directions", &params.compatible_corner_directions},
         {"--simple-domain", "--no-simple-domain", &params.simple_domain},
         {"--mergeinnerc1", "--nomergeinnerc1", &params.merge_inner_c1},
         {"--legacycut", "--nolegacycut", &params.legacy_periodic_cut},

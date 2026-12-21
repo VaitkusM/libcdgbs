@@ -113,16 +113,28 @@ agree. Let side A end at the corner (parameter 1) and side B start there
 `T(s) = d (Q1(s) − Q0(s))` its cross derivative (`d` the cross-degree of
 the side, `Q0` and `Q1` its first two control rows). The conditions are
 
-    T_B(0) = −C_A'(1)      T_A(1) = C_B'(0)        (derivatives)
-    T_B'(0) = −T_A'(1)                             (twists)
+    T_B(0) = −λ_B C_A'(1)      T_A(1) = λ_A C_B'(0)      (directions)
+    T_B'(0) / λ_B = −T_A'(1) / λ_A                        (twists)
 
-The first pair says that the cross derivative of each side is the direction
-of the other's boundary curve; the second, that the mixed derivative —
-along the one side and across the other — is the same vector from both
-ribbons. Where the first pair fails, the first derivatives of the patch at
-the corner depend on the direction from which the corner is approached;
-where only the twists fail, its curvature does. Ribbons that are the outer
-rows of a tensor-product Bézier patch satisfy both.
+with some positive `λ_A`, `λ_B`.
+
+- **Directions.** The cross derivative of each side points along the
+  other's boundary curve. Its *length* is not prescribed: it is the rate at
+  which the ribbon reaches into the patch — how far along its neighbour
+  its `h` runs — and a multiplier, a scalar function `alpha`
+  ([constrained-ribbons.md](constrained-ribbons.md)) or the h-widths of the
+  local parameters all change it. `λ_B` and `λ_A` are these rates as the
+  ribbons have them: `|T_B(0)| / |C_A'(1)|` and `|T_A(1)| / |C_B'(0)|`.
+- **Twists.** Moving along A at the corner is moving across B at the rate
+  `1 / λ_B`, so the mixed derivative of the surface — along the one side
+  and across the other — is `T_B'(0) / λ_B` as B has it and
+  `−T_A'(1) / λ_A` as A has it. These must be the same vector.
+
+Ribbons that are the outer rows of a tensor-product Bézier patch satisfy
+both with `λ = 1`, the familiar form of the conditions. Scaling a ribbon by
+one number changes neither. Where the directions fail, the first
+derivatives of the patch at the corner depend on the direction from which
+the corner is approached; where only the twists fail, its curvature does.
 
 Two options of `InputParams` change the ribbons as they are loaded, after
 the merging, so that the conditions hold. Both are off by default, and both
@@ -130,35 +142,43 @@ change control points of the second rows only; the boundary curves stay.
 
 | Field | Option | What is changed |
 |---|---|---|
-| `compatible_corner_twists` | `--compatible-twists` | The control point next to the end of the second row of each of the two ribbons (the twist point) moves so that both twists become the mean of the two: each ribbon gives way by half of the difference |
-| `compatible_corner_derivatives` | `--compatible-derivatives` | The end points of the second rows are set so that the first pair holds: each ribbon takes the direction of the other's boundary curve, in the length that its cross-degree gives it |
+| `compatible_corner_twists` | `--compatible-twists` | The control point next to the end of the second row of each of the two ribbons (the twist point) moves so that both twists, each at the rate of its ribbon, become the mean of the two: each ribbon gives way by half of the difference |
+| `compatible_corner_directions` | `--compatible-directions` | The end points of the second rows are turned about their boundary points onto the lines of the other curves, at the distance they have: the cross derivatives keep their lengths |
 
-- The twists only describe one surface where the derivatives agree. The
-  derivatives can also be made to agree without changing the input, by
-  scalar functions `alpha` and `beta` of the sides
-  ([constrained-ribbons.md](constrained-ribbons.md)): the direction of the
-  other curve lies in the tangent plane. The twists cannot, which is why
-  this is a change of the input: it changes the tangent planes along the
-  sides near the corner.
-- With both options the derivatives are set first, then the twists, which
-  are derivatives of the cross derivatives.
+- The twists only describe one surface where the directions agree. A
+  direction can also be turned without changing the input, by a scalar
+  function `beta` of the side: the other curve's direction lies in the
+  tangent plane. Twists cannot be made to agree that way, which is why this
+  is a change of the input: it changes the tangent planes along the sides
+  near the corner.
+- With both options the directions are turned first, then the twists made
+  to agree, which are derivatives of the cross derivatives.
 - A joint where the boundary turns by less than 5 degrees is not a corner
   and is left (two sides in line that were not merged). A loop without
   corners — a closed ribbon — has none.
 - For the twists both ribbons need four control columns, so that the twist
   point of one end is not that of the other, or an end point; with fewer
   the twists are reported and left.
-- `SurfGBS::corner_compatibility` has, per loop and corner, how far the
-  conditions were from holding (relative to the sizes of the vectors
-  compared) and how far control points were moved; without the options it
-  only reports. `makeCornersCompatible` (`CornerCompatibility.hpp`) does
-  the same for a loop of ribbons that is not in a `SurfGBS`.
+- `SurfGBS::corner_compatibility` has, per loop and corner, the angle
+  between the cross derivatives and the other curves, the difference of the
+  twists relative to their sizes, the two rates, and how far control points
+  were moved; without the options it only reports.
+  `makeCornersCompatible` (`CornerCompatibility.hpp`) does the same for a
+  loop of ribbons that is not in a `SurfGBS`.
+- The conditions are those of the ribbons. Whether the *patch* is smooth
+  at a corner also depends on its local parameters running at the ribbons'
+  rates there, which the h-widths decide.
 
-As given, the examples differ: `Pocket.cgb` and `Pocket6.gbp` satisfy both
-pairs; `patch-1.mgbs` the derivatives, with twists 17 % apart;
-`VShape.ngbs` the derivatives, with twists 96 % apart; `DoubleVB.gbs` and
-`pd-pocket.mgbs` neither (their cross derivatives have other lengths, or
-other directions in the tangent plane, than the neighbouring curves).
+As given, the examples differ:
+
+| Example | Directions off by | Twists off by | Rates |
+|---|---|---|---|
+| `Pocket.cgb`, `Pocket6.gbp` | 0 | 0 | 1 |
+| `DoubleVB.gbs` | 0.0001° | 0.0002 % | 0.38 to 0.62 |
+| `threeloops.mlp` (perimeter) | 0 | 0 | 0.36 to 0.75 |
+| `patch-1.mgbs` | 0 | 17 % | 1 |
+| `VShape.ngbs`, `VShape_hole.mgbs` | 0.002° | 90 to 96 % | 1 |
+| `pd-pocket.mgbs` | 49° | 63 % | 0.35 to 1.04 |
 
 ## Hole loops
 

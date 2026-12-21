@@ -208,8 +208,8 @@ default is marked.
 | `target_length` | `--target-length <x>` | 3 | Edge length of the boundary samples and the domain mesh, in model units |
 | `arclength_sampling` | `--arclength` \| `--noarclength` | on | Sample a side evenly by arc length, or by its curve parameter |
 | `uniform_hole_sampling` | `--uniform-holes` \| `--no-uniform-holes` | off | Sample the holes at uniform parameters, with equal numbers of samples on their sides |
-| `compatible_corner_twists` | `--compatible-twists` \| `--no-compatible-twists` | off | Change the ribbons that meet at a corner so that their twists there are the same vector (each gives way by half) |
-| `compatible_corner_derivatives` | `--compatible-derivatives` \| `--no-compatible-derivatives` | off | ... and so that the cross derivative of each is the direction of the other's boundary curve |
+| `compatible_corner_twists` | `--compatible-twists` \| `--no-compatible-twists` | off | Change the ribbons that meet at a corner so that their twists there, each at the rate of its ribbon, are the same vector (each gives way by half) |
+| `compatible_corner_directions` | `--compatible-directions` \| `--no-compatible-directions` | off | ... and so that the cross derivative of each points along the other's boundary curve, at the length it has |
 | `global_inner_loop_scale` | `--inner-scale <x>` | 1 | Holes as projected (1 or above), shrunk about their centroids (between 0 and 1), or placed by a fit (0 or below) |
 | `hole_fit.max_iterations` | `--fit-iterations <n>` | 100 | Fitted placement: most steps |
 | `hole_fit.damping` | `--fit-damping <x>` | 0.001 | Fitted placement: initial damping |
@@ -362,7 +362,7 @@ Examples:
 | `constrained_ribbon` | `tests/constrained_ribbon_test.cpp` | Constrained ribbons, control vectors, initial placement |
 | `simple_domain` | `tests/simple_domain_test.cpp` | Simplified domain, implicit local parameters |
 | `hole_sampling` | `tests/hole_sampling_test.cpp` | `uniform_hole_sampling`: the samples of the holes, and the `s` of a hole as the angle around it |
-| `corner_compatibility` | `tests/corner_compatibility_test.cpp` | Corners: the ribbons made to agree in their derivatives and twists |
+| `corner_compatibility` | `tests/corner_compatibility_test.cpp` | Corners: the ribbons made to agree in the directions of their cross derivatives and in their twists |
 | `c2_merge` | `tests/c2_merge_test.cpp` | `merge_continuity` = 2: merged sides and closed holes joined C2 |
 | `readers` | `tests/reader_test.cpp` | The readers on truncated and damaged files |
 

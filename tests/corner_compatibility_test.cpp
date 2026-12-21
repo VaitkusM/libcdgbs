@@ -1,14 +1,17 @@
 // Test of CornerCompatibility.hpp and of InputParams::compatible_corner_twists
-// and compatible_corner_derivatives.
+// and compatible_corner_directions.
 //
 //  - The ribbons of a bicubic Bezier patch (its two outer rows of control
-//    points, side by side) satisfy both pairs of conditions: nothing is
-//    found and nothing changed -- which also fixes the signs and factors.
+//    points, side by side) satisfy the conditions: nothing is found and
+//    nothing changed -- which also fixes the signs and factors. So do the
+//    same ribbons scaled, each by a number of its own: the length of a
+//    cross derivative is a rate, not a condition.
 //  - Twist points moved: the twists are made the same vector, the mean of
 //    the two, each ribbon giving way by half; boundary curves and the cross
 //    derivatives at the corners stay; doing it again changes nothing.
-//  - End points of the second rows moved as well: with the derivatives
-//    made compatible first, both pairs of conditions hold.
+//  - End points of the second rows moved as well: the cross derivatives are
+//    turned onto the other curves, at the lengths they have, and then the
+//    twists agree at the rates of the ribbons.
 //  - Joints that are smooth, ribbons with too few columns, other
 //    cross-degrees, sides of several spans.
 //  - The examples: off by default, the gaps reported; with the options the
@@ -108,7 +111,7 @@ CornerCompatibilityReport measure(const std::vector<Ribbon>& ribbons, const std:
 double largest(const CornerCompatibilityReport& report, bool twist) {
     double worst = 0.0;
     for (const auto& c : report.corners) {
-        if (!c.skipped) { worst = std::max(worst, twist ? c.twist_gap : c.derivative_gap); }
+        if (!c.skipped) { worst = std::max(worst, twist ? c.twist_gap : c.direction_gap); }
     }
     return worst;
 }
@@ -128,8 +131,8 @@ void testFunction() {
     Random random;
     {
         const CornerCompatibilityOptions defaults;
-        check(defaults.twists && !defaults.derivatives && defaults.smooth_angle == 5.0, "the options: twists by default");
-        check(!SurfGBS::InputParams().compatible_corner_twists && !SurfGBS::InputParams().compatible_corner_derivatives,
+        check(defaults.twists && !defaults.directions && defaults.smooth_angle == 5.0, "the options: twists by default");
+        check(!SurfGBS::InputParams().compatible_corner_twists && !SurfGBS::InputParams().compatible_corner_directions,
               "InputParams: both off by default");
     }
     for (const double d : {3.0, 5.0}) {
@@ -142,16 +145,41 @@ void testFunction() {
         {
             const CornerCompatibilityReport found = measure(exact, degrees);
             check(found.corners.size() == 4, name + ": four corners");
-            check(largest(found, false) <= 1e-13 && largest(found, true) <= 1e-13,
-                  name + ": the ribbons of a patch agree at its corners (derivatives " + std::to_string(largest(found, false)) +
-                      ", twists " + std::to_string(largest(found, true)) + ")");
+            check(largest(found, false) <= 1e-6 && largest(found, true) <= 1e-13,
+                  name + ": the ribbons of a patch agree at its corners (directions " + std::to_string(largest(found, false)) +
+                      " degrees, twists " + std::to_string(largest(found, true)) + ")");
+            bool unit = true;
+            for (const auto& c : found.corners) { unit = unit && std::abs(c.rate_a - 1.0) <= 1e-12 && std::abs(c.rate_b - 1.0) <= 1e-12; }
+            check(unit, name + ": at the rate 1");
+            // Each ribbon scaled by a number of its own (its second row nearer to or farther from
+            // its first): other rates, the same agreement, and nothing to change.
+            std::vector<Ribbon> scaled = exact;
+            const double factors[4] = {0.4, 1.7, 0.6, 2.2};
+            for (std::size_t side = 0; side < 4; ++side) {
+                for (std::size_t c = 0; c < 4; ++c) {
+                    scaled[side].controlPoint(c, 1) =
+                        scaled[side].controlPoint(c, 0) + (scaled[side].controlPoint(c, 1) - scaled[side].controlPoint(c, 0)) * factors[side];
+                }
+            }
+            const CornerCompatibilityReport of_scaled = measure(scaled, degrees);
+            bool rates = true;
+            for (const auto& c : of_scaled.corners) {
+                rates = rates && std::abs(c.rate_b - factors[c.side]) <= 1e-12 && std::abs(c.rate_a - factors[(c.side + 3) % 4]) <= 1e-12;
+            }
+            check(largest(of_scaled, false) <= 1e-6 && largest(of_scaled, true) <= 1e-12 && rates,
+                  name + ": scaled ribbons agree as well, at their rates (twists " + std::to_string(largest(of_scaled, true)) + ")");
+            std::vector<Ribbon> untouched = scaled;
+            CornerCompatibilityOptions all;
+            all.directions = true;
+            const CornerCompatibilityReport none = makeCornersCompatible(untouched, degrees, all);
+            check(none.changed() == 0 && rowApart(untouched, scaled, 1) == 0.0, name + ": and are left as they are");
             std::vector<Ribbon> same = exact;
             CornerCompatibilityOptions both;
-            both.derivatives = true;
+            both.directions = true;
             const CornerCompatibilityReport done = makeCornersCompatible(same, degrees, both);
             double moved = 0.0;
-            for (const auto& c : done.corners) { moved = std::max({moved, c.derivative_move, c.twist_move}); }
-            check(moved <= 1e-13 && rowApart(same, exact, 1) <= 1e-13, name + ": and are left as they are");
+            for (const auto& c : done.corners) { moved = std::max({moved, c.direction_move, c.twist_move}); }
+            check(moved == 0.0 && rowApart(same, exact, 1) == 0.0, name + ": and are left as they are");
         }
         // The twist points moved: the twists no longer agree; made to, each ribbon gives way by half.
         {
@@ -161,12 +189,12 @@ void testFunction() {
                 r.controlPoint(2, 1) = r.controlPoint(2, 1) + Point3D(random(), random(), random());
             }
             const CornerCompatibilityReport before = measure(rough, degrees);
-            check(largest(before, true) > 0.05 && largest(before, false) <= 1e-13, name + ": (the case) twists that differ, derivatives that agree");
+            check(largest(before, true) > 0.05 && largest(before, false) <= 1e-6, name + ": (the case) twists that differ, directions that agree");
             std::vector<Ribbon> fixed = rough;
             const CornerCompatibilityReport done = makeCornersCompatible(fixed, degrees);
             const CornerCompatibilityReport after = measure(fixed, degrees);
             check(done.changed() == 4, name + ": four corners changed");
-            check(largest(after, true) <= 1e-13 && largest(after, false) <= 1e-13, name + ": the twists agree afterwards (" +
+            check(largest(after, true) <= 1e-13 && largest(after, false) <= 1e-6, name + ": the twists agree afterwards (" +
                                                                                     std::to_string(largest(after, true)) + ")");
             check(rowApart(fixed, rough, 0) == 0.0, name + ": the boundary curves are untouched");
             bool ends = true, halves = true, means = true;
@@ -206,39 +234,44 @@ void testFunction() {
                 for (std::size_t c = 0; c < 4; ++c) { r.controlPoint(c, 1) = r.controlPoint(c, 1) + Point3D(random(), random(), random()) * 0.6; }
             }
             const CornerCompatibilityReport before = measure(rough, degrees);
-            check(largest(before, false) > 0.02 && largest(before, true) > 0.02, name + ": (the case) derivatives and twists that differ");
+            check(largest(before, false) > 1.0 && largest(before, true) > 0.02, name + ": (the case) directions and twists that differ");
             // The twists alone: they agree, the derivatives are as they were.
             std::vector<Ribbon> twisted = rough;
             makeCornersCompatible(twisted, degrees);
             const CornerCompatibilityReport half = measure(twisted, degrees);
-            check(largest(half, true) <= 1e-12 && std::abs(largest(half, false) - largest(before, false)) <= 1e-12,
-                  name + ": the twists alone: they agree, the derivatives are left");
+            check(largest(half, true) <= 1e-12 && std::abs(largest(half, false) - largest(before, false)) <= 1e-9,
+                  name + ": the twists alone: they agree, the directions are left");
             std::vector<Ribbon> fixed = rough;
             CornerCompatibilityOptions both;
-            both.derivatives = true;
+            both.directions = true;
             const CornerCompatibilityReport done = makeCornersCompatible(fixed, degrees, both);
             const CornerCompatibilityReport after = measure(fixed, degrees);
-            check(largest(after, false) <= 1e-13 && largest(after, true) <= 1e-12, name + ": with both, both pairs of conditions hold");
+            check(largest(after, false) <= 1e-6 && largest(after, true) <= 1e-12, name + ": with both, directions and twists agree");
             check(rowApart(fixed, rough, 0) == 0.0, name + ": the boundary curves are untouched");
-            // The cross derivative of each side is now the direction of the other's curve.
-            bool directions = true;
+            // The cross derivative of each side now points along the other's curve, as long as it was.
+            bool directions = true, lengths = true;
             for (std::size_t b = 0; b < 4; ++b) {
                 const std::size_t a = (b + 3) % 4;
                 const Point3D crossB = (fixed[b].controlPoint(0, 1) - fixed[b].controlPoint(0, 0)) * d;
                 const Point3D arriving = (fixed[a].controlPoint(3, 0) - fixed[a].controlPoint(2, 0)) * 3.0;
                 const Point3D crossA = (fixed[a].controlPoint(3, 1) - fixed[a].controlPoint(3, 0)) * d;
                 const Point3D leaving = (fixed[b].controlPoint(1, 0) - fixed[b].controlPoint(0, 0)) * 3.0;
-                directions = directions && (crossB + arriving).norm() <= 1e-12 && (crossA - leaving).norm() <= 1e-12;
+                directions = directions && (crossB / crossB.norm() + arriving / arriving.norm()).norm() <= 1e-12 &&
+                             (crossA / crossA.norm() - leaving / leaving.norm()).norm() <= 1e-12;
+                const double wasB = ((rough[b].controlPoint(0, 1) - rough[b].controlPoint(0, 0)) * d).norm();
+                const double wasA = ((rough[a].controlPoint(3, 1) - rough[a].controlPoint(3, 0)) * d).norm();
+                lengths = lengths && std::abs(crossB.norm() - wasB) <= 1e-12 && std::abs(crossA.norm() - wasA) <= 1e-12;
             }
-            check(directions, name + ": the cross derivative of a side is the direction of the other's curve");
-            // Derivatives alone: the first pair holds; the twists are measured, not made to agree.
+            check(directions, name + ": the cross derivative of a side points along the other's curve");
+            check(lengths, name + ": and is as long as it was");
+            // Directions alone: they agree; the twists are measured, not made to agree.
             std::vector<Ribbon> first = rough;
             CornerCompatibilityOptions only;
-            only.derivatives = true;
+            only.directions = true;
             only.twists = false;
             makeCornersCompatible(first, degrees, only);
             const CornerCompatibilityReport measured = measure(first, degrees);
-            check(largest(measured, false) <= 1e-13 && largest(measured, true) > 1e-3, name + ": the derivatives alone: they agree, the twists are left");
+            check(largest(measured, false) <= 1e-6 && largest(measured, true) > 1e-3, name + ": the directions alone: they agree, the twists are left");
             (void)done;
         }
     }
@@ -269,7 +302,7 @@ void testFunction() {
                                  straight(c, e, Point3D(0, -1, 0.2)), straight(e, a, Point3D(1, 0, -0.1))};
         const std::vector<Ribbon> given = five;
         CornerCompatibilityOptions both;
-        both.derivatives = true;
+        both.directions = true;
         const CornerCompatibilityReport report = makeCornersCompatible(five, std::vector<std::size_t>(5, 3), both);
         check(report.corners.size() == 5, "five sides: five joints looked at");
         std::size_t skipped = 0;
@@ -286,7 +319,7 @@ void testFunction() {
         check((five[0].controlPoint(3, 1) - given[0].controlPoint(3, 1)).norm() == 0.0 &&
                   (five[1].controlPoint(0, 1) - given[1].controlPoint(0, 1)).norm() == 0.0,
               "and its ribbons are left alone there");
-        check(largest(measure(five, std::vector<std::size_t>(5, 3)), false) <= 1e-13 &&
+        check(largest(measure(five, std::vector<std::size_t>(5, 3)), false) <= 1e-6 &&
                   largest(measure(five, std::vector<std::size_t>(5, 3)), true) <= 1e-12,
               "the other four corners are made compatible");
         // Quadratic ribbons: three columns, no twist point of their own. Derivatives are set, twists reported.
@@ -305,7 +338,7 @@ void testFunction() {
         bool left = true;
         for (const auto& corner : quad.corners) { left = left && !corner.skipped && corner.twist_move == 0.0 && !corner.why.empty(); }
         check(quad.corners.size() == 4 && left, "ribbons of three columns: the twists are left, with the reason");
-        check(largest(measure(few, std::vector<std::size_t>(4, 3)), false) <= 1e-13, "their derivatives are made compatible");
+        check(largest(measure(few, std::vector<std::size_t>(4, 3)), false) <= 1e-6, "their directions are made compatible");
         bool middle = true;
         for (std::size_t s = 0; s < 4; ++s) { middle = middle && (few[s].controlPoint(1, 1) - fewGiven[s].controlPoint(1, 1)).norm() == 0.0; }
         check(middle, "and their middle control points stay");
@@ -370,23 +403,25 @@ void testExamples() {
         if (plain.ribbons.empty()) { continue; }
         // Off: the gaps are reported and nothing is changed.
         check(plain.corner_compatibility.size() == plain.ribbons.size(), name + ": a report per loop");
-        double derivative_gap = 0.0, twist_gap = 0.0;
+        double direction_gap = 0.0, twist_gap = 0.0, least_rate = 1e300, largest_rate = 0.0;
         std::size_t corners = 0;
         bool untouched = true;
         for (const auto& report : plain.corner_compatibility) {
             for (const auto& c : report.corners) {
-                untouched = untouched && !c.changed && c.derivative_move == 0.0 && c.twist_move == 0.0;
+                untouched = untouched && !c.changed && c.direction_move == 0.0 && c.twist_move == 0.0;
                 if (c.skipped) { continue; }
                 ++corners;
-                derivative_gap = std::max(derivative_gap, c.derivative_gap);
+                direction_gap = std::max(direction_gap, c.direction_gap);
                 twist_gap = std::max(twist_gap, c.twist_gap);
+                least_rate = std::min({least_rate, c.rate_a, c.rate_b});
+                largest_rate = std::max({largest_rate, c.rate_a, c.rate_b});
             }
         }
         check(untouched, name + ": off, nothing is changed");
         params.compatible_corner_twists = true;
         check(evaluate(twists, m1, name, params), name + ": evaluated with compatible twists");
-        params.compatible_corner_derivatives = true;
-        check(evaluate(both, m2, name, params), name + ": evaluated with compatible derivatives and twists");
+        params.compatible_corner_directions = true;
+        check(evaluate(both, m2, name, params), name + ": evaluated with compatible directions and twists");
         if (twists.ribbons.size() != plain.ribbons.size() || both.ribbons.size() != plain.ribbons.size()) {
             check(false, name + ": the same loops");
             continue;
@@ -412,15 +447,15 @@ void testExamples() {
                 ++treated;
                 after_twist = std::max(after_twist, t.corners[i].twist_gap);
                 after_both_twist = std::max(after_both_twist, b.corners[i].twist_gap);
-                after_both_derivative = std::max(after_both_derivative, b.corners[i].derivative_gap);
+                after_both_derivative = std::max(after_both_derivative, b.corners[i].direction_gap);
             }
         }
-        std::cout << name << ": " << corners << " corners; as given: derivatives off by " << derivative_gap << ", twists by " << twist_gap
-                  << " (relative); twist points moved by up to " << moved << std::endl;
+        std::cout << name << ": " << corners << " corners; as given: directions off by " << direction_gap << " degrees, twists by " << twist_gap
+                  << " (relative); twist points moved by up to " << moved << "; rates " << least_rate << " to " << largest_rate << std::endl;
         check(boundary == 0.0, name + ": the boundary curves are untouched");
         check(corners == 0 || treated > 0, name + ": corners to treat");
         check(after_twist <= 1e-11, name + ": with the option the twists agree (" + std::to_string(after_twist) + ")");
-        check(after_both_derivative <= 1e-12 && after_both_twist <= 1e-11, name + ": with both options both pairs of conditions hold");
+        check(after_both_derivative <= 1e-6 && after_both_twist <= 1e-11, name + ": with both options directions and twists agree");
         bool finite = true;
         for (const Mesh* mesh : {&m1, &m2}) {
             for (const auto v : mesh->vertices()) {

@@ -51,8 +51,8 @@ CornerCompatibilityReport makeCornersCompatible(std::vector<Ribbon>& ribbons, co
         corner.why = why;
         report.corners.push_back(corner);
     };
-    // First the derivatives at every corner, then the twists: a twist is the
-    // derivative of a cross derivative whose end the first step may have set.
+    // First the directions at every corner, then the twists: a twist is the
+    // derivative of a cross derivative whose end the first step may have turned.
     struct Frame {
         bool ok = false;
         size_t a = 0, b = 0;  // the side that ends and the side that starts
@@ -90,16 +90,30 @@ CornerCompatibilityReport makeCornersCompatible(std::vector<Ribbon>& ribbons, co
         }
         const Point3D crossB = (B.controlPoint(0, 1) - B.controlPoint(0, 0)) * dB;            // T_B(0)
         const Point3D crossA = (A.controlPoint(KA - 1, 1) - A.controlPoint(KA - 1, 0)) * dA;  // T_A(1)
-        corner.derivative_gap = std::max(relative((crossB + arriving).norm(), crossB.norm(), arriving.norm()),
-                                         relative((crossA - leaving).norm(), crossA.norm(), leaving.norm()));
-        if (options.derivatives) {
-            const Point3D newB = B.controlPoint(0, 0) - arriving / dB;
-            const Point3D newA = A.controlPoint(KA - 1, 0) + leaving / dA;
-            corner.derivative_move = std::max((newB - B.controlPoint(0, 1)).norm(), (newA - A.controlPoint(KA - 1, 1)).norm());
-            if (corner.derivative_move > 0) {
+        if (!(crossA.norm() > 0) || !(crossB.norm() > 0)) {
+            corner.skipped = true;
+            corner.why = "a ribbon without a cross derivative at the corner";
+            report.corners.push_back(corner);
+            continue;
+        }
+        // (By the tangent, not the cosine: an angle near 0 is then as exact as the vectors are.)
+        const auto angle = [pi](const Point3D& x, const Point3D& y) { return std::atan2((x ^ y).norm(), x * y) * 180.0 / pi; };
+        corner.direction_gap = std::max(angle(crossB, arriving * -1.0), angle(crossA, leaving));
+        // The rates: how long the cross derivatives are against the tangents of the other curves.
+        corner.rate_b = crossB.norm() / arriving.norm();
+        corner.rate_a = crossA.norm() / leaving.norm();
+        if (options.directions) {
+            // Turned onto the other curve, at the length it has.
+            const Point3D newB = B.controlPoint(0, 0) - arriving * (corner.rate_b / dB);
+            const Point3D newA = A.controlPoint(KA - 1, 0) + leaving * (corner.rate_a / dA);
+            corner.direction_move = std::max((newB - B.controlPoint(0, 1)).norm(), (newA - A.controlPoint(KA - 1, 1)).norm());
+            // (Not for a difference that is rounding: ribbons that agree stay as they are.)
+            if (corner.direction_gap > 1e-9) {
                 B.controlPoint(0, 1) = newB;
                 A.controlPoint(KA - 1, 1) = newA;
                 corner.changed = true;
+            } else {
+                corner.direction_move = 0.0;
             }
         }
         frames[b].ok = true;
@@ -116,12 +130,14 @@ CornerCompatibilityReport makeCornersCompatible(std::vector<Ribbon>& ribbons, co
         const double dA = double(cross_degrees[frames[b].a]), dB = double(cross_degrees[b]);
         const double fA = endFactor(A), fB = startFactor(B);
         if (KA < 2 || KB < 2) { continue; }
-        // The twists in the coordinates of the corner: T_B'(0) and -T_A'(1).
+        // The twists in the coordinates of the corner, each at the rate of its ribbon:
+        // T_B'(0) / lB and -T_A'(1) / lA.
+        const double lB = corner.rate_b, lA = corner.rate_a;
         const Point3D twistB =
-            ((B.controlPoint(1, 1) - B.controlPoint(1, 0)) - (B.controlPoint(0, 1) - B.controlPoint(0, 0))) * (dB * fB);
+            ((B.controlPoint(1, 1) - B.controlPoint(1, 0)) - (B.controlPoint(0, 1) - B.controlPoint(0, 0))) * (dB * fB / lB);
         const Point3D twistA =
             ((A.controlPoint(KA - 1, 1) - A.controlPoint(KA - 1, 0)) - (A.controlPoint(KA - 2, 1) - A.controlPoint(KA - 2, 0))) *
-            (-dA * fA);
+            (-dA * fA / lA);
         corner.twist_gap = relative((twistB - twistA).norm(), twistB.norm(), twistA.norm());
         if (!options.twists) { continue; }
         if (KA < 4 || KB < 4) {
@@ -131,13 +147,16 @@ CornerCompatibilityReport makeCornersCompatible(std::vector<Ribbon>& ribbons, co
             continue;
         }
         const Point3D mean = (twistA + twistB) / 2;
-        // Q1_B[1] moves by (mean - twistB) / (dB fB); Q1_A[KA - 2] by (mean - twistA) / (dA fA).
-        const Point3D moveB = (mean - twistB) / (dB * fB), moveA = (mean - twistA) / (dA * fA);
+        // Q1_B[1] moves by lB (mean - twistB) / (dB fB); Q1_A[KA - 2] by lA (mean - twistA) / (dA fA).
+        const Point3D moveB = (mean - twistB) * (lB / (dB * fB)), moveA = (mean - twistA) * (lA / (dA * fA));
         corner.twist_move = std::max(moveA.norm(), moveB.norm());
-        if (corner.twist_move > 0) {
+        // (Not for a difference that is rounding.)
+        if (corner.twist_gap > 1e-12 && corner.twist_move > 0) {
             B.controlPoint(1, 1) = B.controlPoint(1, 1) + moveB;
             A.controlPoint(KA - 2, 1) = A.controlPoint(KA - 2, 1) + moveA;
             corner.changed = true;
+        } else {
+            corner.twist_move = 0.0;
         }
     }
     return report;

@@ -273,7 +273,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   corner_compatibility.assign(ribbons.size(), CornerCompatibilityReport());
   {
     CornerCompatibilityOptions corners;
-    corners.derivatives = params.compatible_corner_derivatives;
+    corners.directions = params.compatible_corner_directions;
     corners.twists = params.compatible_corner_twists;
     for (size_t loop = 0; loop < ribbons.size(); ++loop) {
       const bool closed = (loop < periodic_ribbon.size() && periodic_ribbon[loop]) || (loop < periodic.size() && periodic[loop]);
