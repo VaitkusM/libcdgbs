@@ -1,5 +1,6 @@
 #include "libcdgbs/Mesh.hpp"
 #include "libcdgbs/GeomUtil.hpp"
+#include <algorithm>
 
 using namespace libcdgbs;
 
@@ -112,11 +113,22 @@ Mesh::ClosestResult Mesh::findClosestFace(Point pt) const
   ClosestResult closest;
 
   for (auto ff : faces()) {
-    std::vector<Point> vtx; vtx.reserve(3);
+    Point vtx[3];
+    size_t corner = 0;
     for(auto v : ff.vertices()) {
-      vtx.push_back(point(v));
+      if (corner < 3) { vtx[corner++] = point(v); }
     }
-    
+    // A face whose bounding box is farther than the closest point so far cannot have a
+    // closer one. (With a margin for rounding: which face is found is as without this.)
+    double box2 = 0.0;
+    for (int k = 0; k < 3; ++k) {
+      const double lo = std::min(vtx[0][k], std::min(vtx[1][k], vtx[2][k]));
+      const double hi = std::max(vtx[0][k], std::max(vtx[1][k], vtx[2][k]));
+      const double off = pt[k] < lo ? lo - pt[k] : pt[k] > hi ? pt[k] - hi : 0.0;
+      box2 += off * off;
+    }
+    if (box2 > closest.dist2 * (1.0 + 1e-9)) { continue; }
+
     Point closest_xyz, closest_bary;
     closestPointTriangle(vtx[0], vtx[1], vtx[2], pt, closest_xyz, closest_bary);
     auto dist2 = (closest_xyz - pt).sqrnorm();

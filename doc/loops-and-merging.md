@@ -52,8 +52,9 @@ in its side parameter (see below). The four ribbons of each hole of
 (`--c0merge`) or 2 (`--c2merge`).
 
 - **C1.** The control column at the joint is dropped and the joint becomes
-  a knot of multiplicity degree − 1. (For ribbons of degree 1 along the
-  side this removes the joint altogether; use the C0 form for them.) The merged ribbon is C1 along the
+  a knot of multiplicity degree − 1. (Ribbons of degree 1 along the side
+  have no such joint: they are merged in the C0 form whatever is asked
+  for.) The merged ribbon is C1 along the
   side, and so is the seam of a hole that becomes one closed ribbon. The
   side passes midway between the two columns next to the joint, in every
   layer. It therefore equals the given ribbons only where they were C1 with
@@ -70,7 +71,9 @@ in its side parameter (see below). The four ribbons of each hole of
 - **C2.** The C1 form, and then every joint knot is removed once more, so
   that it has the multiplicity degree − 2 and the merged ribbon is C2
   along the side; the seam of a hole that becomes one closed ribbon
-  likewise. Removing the knot replaces the two control columns next to the
+  likewise (a closed ribbon that would be left with fewer control columns
+  than its degree — one of two cubic pieces — keeps the C1 form).
+  Removing the knot replaces the two control columns next to the
   joint by one. Knot removal gives that column once from the columns on
   the left of the joint and once from those on the right,
 
@@ -90,8 +93,9 @@ in its side parameter (see below). The four ribbons of each hole of
   the second derivatives are evened out as well as the first. Every joint
   takes `L` and `R` from the columns of the C1 form, not from the result
   at the joint before, so the outcome does not depend on the order of the
-  joints. Ribbons of degree 2 along the side (and 1) get the C1 form: a
-  C2 joint of a quadratic is no joint at all. A merged cubic side of `n`
+  joints. Ribbons of degree 2 along the side get the C1 form: a
+  C2 joint of a quadratic is no joint at all (and those of degree 1 the C0
+  form, as above). A merged cubic side of `n`
   pieces has `n + 3` control columns (C1: `2n + 2`, C0: `3n + 1`).
 
 In all forms the pieces of a merged side cover equal parts of its
@@ -176,7 +180,8 @@ change control points of the second rows only; the boundary curves stay.
   and cannot make twists agree).
 - A joint where the boundary turns by less than 5 degrees is not a corner
   and is left (two sides in line that were not merged). A loop without
-  corners — a closed ribbon — has none.
+  corners — a closed ribbon, or a C1 loop of Bézier ribbons — has none,
+  and a corner at which the boundary turns back on itself is left as well.
 - For the twists both ribbons need four control columns, so that the twist
   point of one end is not that of the other, or an end point; with fewer
   the twists are reported and left.
@@ -230,7 +235,8 @@ kinds, and `periodic_ribbon[loop]` for a loop that is one closed ribbon.
 `merge_inner_c1` treats every hole that is not a closed ribbon as such a C1
 loop without checking it: only the two inner control columns of each ribbon
 are used, so the ribbons must be cubic and join C1 for the patch to
-interpolate the given loop.
+interpolate the given loop. (A hole with a ribbon of fewer than three
+control columns has no such columns: it keeps its corners, with a warning.)
 
 ### Closed ribbons in code
 
@@ -267,5 +273,6 @@ directions in which a loop can run.
 
 `tests/corner_compatibility_test.cpp` covers the corners.
 
-`tests/periodic_test.cpp` covers closed ribbons, merging on holes in both
-forms, and the angle tolerance.
+`tests/periodic_test.cpp` covers closed ribbons, merging on holes in the
+C0 and C1 forms, and the angle tolerance; `tests/c2_merge_test.cpp` the C2
+form.

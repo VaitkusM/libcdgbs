@@ -20,7 +20,8 @@ layouts are in [format_specs/](format_specs/).
 
 Every reader takes the file name and a `SurfGBS::InputParams`, loads the
 ribbons (merging smooth corners unless that is switched off) and returns
-`true`. The cross-degree of the input is used
+`true` — or `false`, with a message, if the file cannot be read or
+`SurfGBS::load_ribbons` refuses its ribbons. The cross-degree of the input is used
 unless `InputParams::cross_degree` sets another
 ([blending.md](blending.md#cross-degree)).
 

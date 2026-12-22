@@ -8,6 +8,8 @@
 #include <iomanip>
 #include <map>
 #include <sstream>
+#include <stdexcept>
+#include <vector>
 
 namespace {
   // Whether p is inside the closed polygon (by the number of crossings of a ray to the right).
@@ -64,6 +66,7 @@ namespace libcdgbs {
     std::vector<std::array<double, 2>> pts2D;
     std::vector<std::pair<int, int>> segs;
     std::vector<Eigen::Vector3d> holes;
+    size_t samples = 0; // of all loops so far
 
     for (size_t loop_idx = 0; loop_idx < loops.size(); ++loop_idx) {
       auto const& loop = loops[loop_idx];
@@ -102,6 +105,13 @@ namespace libcdgbs {
         }
       }
       cog /= num_pts;
+      // The points are numbered as they come, and the callers count on point k being sample
+      // k of the boundary: two samples at one place would be one point, and every later
+      // number would be another sample's.
+      samples += num_pts;
+      if (pts2D.size() != samples) {
+        throw std::runtime_error("two samples of the domain boundary are at the same place");
+      }
       if (loop_idx > 0) { // skip first loop
         // Triangle removes what it reaches from this point: it must be IN the hole. The mean
         // of the samples is, for a convex hole; for one that is not (a C, an L) it can lie
@@ -128,8 +138,10 @@ namespace libcdgbs {
     }
 
     // fill in.pointlist
+    // (Held by vectors: Triangle reports a failure by throwing.)
     in.numberofpoints = int(pts2D.size());
-    in.pointlist = (double*)std::malloc(in.numberofpoints * 2 * sizeof(double));
+    std::vector<double> point_list(pts2D.size() * 2);
+    in.pointlist = point_list.data();
     for (int i = 0; i < in.numberofpoints; ++i) {
       in.pointlist[2 * i] = pts2D[i][0];
       in.pointlist[2 * i + 1] = pts2D[i][1];
@@ -137,16 +149,19 @@ namespace libcdgbs {
 
     // fill in.segmentlist
     in.numberofsegments = int(segs.size());
-    in.segmentlist = (int*)std::malloc(in.numberofsegments * 2 * sizeof(int));
+    std::vector<int> segment_list(segs.size() * 2);
+    in.segmentlist = segment_list.data();
     for (int i = 0; i < in.numberofsegments; ++i) {
       in.segmentlist[2 * i] = segs[i].first;
       in.segmentlist[2 * i + 1] = segs[i].second;
     }
     in.segmentmarkerlist = nullptr;
 
+    std::vector<double> hole_list;
     if (holes.size() > 0) {
       in.numberofholes = int(holes.size());
-      in.holelist = (double*)std::malloc(in.numberofholes * 2 * sizeof(double));
+      hole_list.resize(holes.size() * 2);
+      in.holelist = hole_list.data();
       for (int i = 0; i < in.numberofholes; ++i) {
         in.holelist[2 * i] = holes[i].x();
         in.holelist[2 * i + 1] = holes[i].y();
@@ -258,9 +273,6 @@ namespace libcdgbs {
     }
 
     // 4) Clean up
-    free(in.pointlist);
-    free(in.segmentlist);
-    free(in.holelist);
     trifree(reinterpret_cast<int*>(out.pointlist));
     trifree(reinterpret_cast<int*>(out.pointattributelist));
     trifree(out.pointmarkerlist);

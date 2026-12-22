@@ -40,7 +40,9 @@ vertices of these points.
 | `arclength_sampling` | `--arclength` \| `--noarclength` | on | Samples evenly spaced by arc length; off: evenly spaced in the curve parameter |
 | `uniform_hole_sampling` | `--uniform-holes` \| `--no-uniform-holes` | off | The holes are sampled at uniform parameters whatever `arclength_sampling` is, and all sides of a hole get the same number of samples, see below |
 
-A side gets at least five samples. A side merged from several ribbons is
+A side gets at least five samples; ribbons that would get more than
+100000 are refused when they are loaded (the samples are the boundary of
+the mesh). A side merged from several ribbons is
 sampled ribbon by ribbon (at least five samples each), so that every joint
 is a sample. A closed ribbon that was given as one side gets at least four
 samples for every knot span it has (4 × spans + 1 in all, the last

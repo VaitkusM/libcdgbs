@@ -88,6 +88,19 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
     std::cerr << "Error: the target edge length must be a positive number" << std::endl;
     return false;
   }
+  // (The samples of the boundary are the boundary of the domain mesh: a target edge length
+  // far below the size of the patch -- or a patch of an absurd size -- asks for more of them
+  // than there is memory for. Refused before anything is changed.)
+  constexpr double kMaxSideSamples = 100000;
+  for (size_t loop = 0; loop < ribbon_surfs.size(); ++loop) {
+    for (size_t side = 0; side < ribbon_surfs[loop].size(); ++side) {
+      if (getLength(ribbon_surfs[loop][side]) / params.target_length > kMaxSideSamples) {
+        std::cerr << "Error: the target edge length is too small for the boundary: side " << side << " of loop " << loop
+                  << " would have more than " << size_t(kMaxSideSamples) << " samples" << std::endl;
+        return false;
+      }
+    }
+  }
   ribbons = ribbon_surfs;
 
   // What was computed for the ribbons there were before is theirs, not these ones'.
@@ -620,7 +633,8 @@ void SurfGBS::init_data()
       if(num_segments[loop][side] == 1) {
         auto curve_length = getLength(rib);
 
-        auto num_samples = std::max(1.0, curve_length / target_length);
+        // (Bounded before it becomes a count; load_ribbons has refused a boundary with too many samples.)
+        auto num_samples = std::min(std::max(1.0, curve_length / target_length), 1e9);
         side_res[loop][side] = std::max(static_cast<size_t>(num_samples), size_t(5));
         if (loop < periodic_ribbon.size() && periodic_ribbon[loop]) {
           // A closed ribbon is the whole loop: keep at least four samples
@@ -648,7 +662,8 @@ void SurfGBS::init_data()
           double u_end = double(seg + 1) / (num_segments[loop][side]);
           auto curve_length = getLength(rib, u_start, u_end);
 
-          auto num_samples = std::max(1.0, curve_length / target_length);
+          // (Bounded before it becomes a count; load_ribbons has refused a boundary with too many samples.)
+          auto num_samples = std::min(std::max(1.0, curve_length / target_length), 1e9);
           const size_t seg_res = std::max(static_cast<size_t>(num_samples), size_t(5));
           side_res[loop][side] += seg_res;
           side_segment_res[loop][side][seg]= seg_res;
@@ -2628,7 +2643,7 @@ void SurfGBS::merge_smooth_corners() {
         // ONE closed ribbon, periodic in s, with no corner at all (the
         // perimeter cannot be one: it keeps its corner).
         Ribbon closed;
-        if (loop > 0 && angle < merge_angle_tolerance && closeRibbon(rib1, closed, c1_merge)) {
+        if (loop > 0 && angle < merge_angle_tolerance && closeRibbon(rib1, closed, c1_merge && rib1.basisU().degree() >= 2)) {
           if (debug_outputs) std::cout << "Closing the ribbon of loop " << loop << std::endl;
           new_ribbons[loop].front() = closed;
           closed_loops.push_back(loop);
@@ -2804,7 +2819,7 @@ void SurfGBS::compute_auto_h_widths(double turning_angle, double length_ratio)
           auto t_0 = (s_m1[1] - s_m1[0]).normalized();
           for(size_t jj = 1; jj < s_m1.size(); ++jj) {
             auto t_i = (s_m1[jj] - s_m1[0]).normalized();
-            double angle = abs(GeomUtil::getAngle(t_0, t_i));
+            double angle = std::abs(GeomUtil::getAngle(t_0, t_i));
             max_angle = std::max(angle, max_angle);
             if (angle >= turning_angle_rad) {
               h_widths[loop][side][ii] = std::min(h_widths[loop][side][ii], stop_width(side_m1, true, jj, cum_lengths_m1[jj] / len_m1));
@@ -2829,7 +2844,7 @@ void SurfGBS::compute_auto_h_widths(double turning_angle, double length_ratio)
           auto t_0 = (s_p1[1] - s_p1[0]).normalized();
           for(size_t jj = 1; jj < s_p1.size(); ++jj) {
             auto t_i = (s_p1[jj] - s_p1[0]).normalized();
-            double angle = abs(GeomUtil::getAngle(t_0, t_i));
+            double angle = std::abs(GeomUtil::getAngle(t_0, t_i));
             max_angle = std::max(angle, max_angle);
             if (angle >= turning_angle_rad) {
               h_widths[loop][side][ii] = std::min(h_widths[loop][side][ii], stop_width(side_p1, false, jj, cum_lengths_p1[jj] / len_p1));

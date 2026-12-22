@@ -24,7 +24,7 @@ namespace libcdgbs {
       CURVED,
       POLYGONAL,
       REGULAR
-    } domain_type;
+    } domain_type = CURVED;
 
     typedef enum {
       GBS,
@@ -232,7 +232,7 @@ namespace libcdgbs {
         /// parameter of the boundary curve at the samples of the side.
         SimpleDomain::Reparameterization implicit_reparameterization = SimpleDomain::Reparameterization::None;
         /// See SimpleDomain::ParameterOptions::deviation_threshold (with
-        /// implicit_side_parameter ConfocalBezier).
+        /// implicit_side_parameter ConfocalBezier or ConfocalShepard).
         double implicit_deviation_threshold = 0.2;
         /// See SimpleDomain::ParameterOptions::cut_fade: the h-widths of
         /// the implicit parameters taken up gradually between 1 and
@@ -457,10 +457,13 @@ namespace libcdgbs {
     /// be computed. compute_local_parameters calls this.
     bool compute_implicit_parameters(std::string* why = nullptr);
     /// The options the implicit parameters are computed with, as the
-    /// settings above say; with SideParameter::ConfocalBezier the
-    /// deviations of the sides of simple_domain_shape are part of them
-    /// (SimpleDomain::ParameterOptions::side_deviation: they say which
-    /// sides take the confocal form).
+    /// settings above say; with SideParameter::ConfocalBezier or
+    /// ConfocalShepard the deviations of the sides of simple_domain_shape
+    /// are part of them (SimpleDomain::ParameterOptions::side_deviation:
+    /// they say which sides take the confocal form), and with a
+    /// re-parameterization the functions fitted for the sides
+    /// (side_spline, and with Ribbon the table ribbon_parameter). Both are
+    /// worked out anew at every call.
     SimpleDomain::ParameterOptions implicit_parameter_options() const;
     /// What the implicit parameters are formed from at every vertex of the
     /// domain mesh (details[vertex]: the distances from the curves of the
@@ -474,7 +477,7 @@ namespace libcdgbs {
                                     std::string* why = nullptr) const;
 
 
-    size_t num_loops;
+    size_t num_loops = 0;
     std::vector<size_t> num_sides;
     std::vector<std::vector<size_t>> num_rows;
     std::vector<std::vector<size_t>> num_cols;
@@ -772,7 +775,9 @@ namespace libcdgbs {
     // flag per loop marking the inner loops given as ONE closed ribbon
     // built by makePeriodicRibbon. Returns false if a marked loop is the
     // perimeter, has more than one side, or is not in that form (such a
-    // loop is then treated as an ordinary one, which is not meaningful).
+    // loop is then treated as an ordinary one, which is not meaningful);
+    // and, with nothing changed, if target_length is not a positive number
+    // or a ribbon is more than 100000 times as long as it.
     bool load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs, const InputParams& params,
       const std::vector<std::vector<size_t> >& cross_degrees = {},
       const Eigen::Vector3d* central_cp = nullptr,
