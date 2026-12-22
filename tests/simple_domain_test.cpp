@@ -1170,8 +1170,6 @@ void testConfocalParameter() {
     }
 }
 
-// ParameterOptions::cut_fade: the h-widths taken up gradually, so that h
-// does not jump when a width drops below 1.
 // SideParameter::ConfocalBezier (after the note "Konfokalis s koordinata", v2.8): the blended s
 // with the confocal parameter mixed in, by the weight 2 sA (1 - sA), on the sides whose blended
 // s is far from the parameter of the side.
@@ -1803,15 +1801,18 @@ void testReparameterization() {
                 // on the spot are those given.
                 double composed = 0;
                 bool same_h = true, same = true, in_range = true;
+                std::size_t index = 0;
                 for (const Vec3& p : points) {
+                    // (A fit on the spot is 65 evaluations a side: at every sixteenth point.)
+                    const bool on_the_spot = index++ % 16 == 0;
                     Params s0, h0, s1, h1, s2, h2;
                     if (!shape.computeParameters(p, none, {}, plain, s0, h0) || !shape.computeParameters(p, none, {}, given, s1, h1) ||
-                        !shape.computeParameters(p, none, {}, options, s2, h2)) {
+                        (on_the_spot && !shape.computeParameters(p, none, {}, options, s2, h2))) {
                         exact = false;
                         continue;
                     }
                     same_h = same_h && h1 == h0;
-                    same = same && s2 == s1;
+                    if (on_the_spot) { same = same && s2 == s1; }
                     for (std::size_t i = 0; i < n; ++i) {
                         in_range = in_range && s1[0][i] >= 0 && s1[0][i] <= 1;
                         if (splines[i].applied) { composed = std::max(composed, std::abs(s1[0][i] - std::clamp(splines[i].eval(s0[0][i]), 0.0, 1.0))); }
@@ -1885,6 +1886,8 @@ void testReparameterization() {
     }
 }
 
+// ParameterOptions::cut_fade: the h-widths taken up gradually, so that h
+// does not jump when a width drops below 1.
 void testCutFade() {
     check(SimpleDomain::ParameterOptions().cut_fade == 0.0 && SurfGBS::InputParams().implicit_cut_fade == 0.0,
           "cut fade: off by default");
@@ -2120,6 +2123,17 @@ void testAngleWeightedCorners() {
                    shape.computeParameters(p, none, {}, optionsOf(Distance::Radial, Line::Smooth, true), s1, h1) && h0 == h1 && s0 == s1;
         }
         check(same, "angle-weighted corners, triangle: nothing changes");
+        // With an h-width below 1 the neighbours are cut, and the pieces are sides to count.
+        const std::vector<SimpleDomain::HWidth> half(3, SimpleDomain::HWidth{0.5, 0.5});
+        double moved = 0;
+        bool computed = true;
+        for (const Vec3& p : {Vec3(4, 2, 0), Vec3(2, 1, 0), Vec3(7, 2.5, 0), Vec3(4.5, 5, 0)}) {
+            Params s0, h0, s1, h1;
+            computed = computed && shape.computeParameters(p, half, {}, optionsOf(Distance::Radial, Line::Smooth, false), s0, h0) &&
+                       shape.computeParameters(p, half, {}, optionsOf(Distance::Radial, Line::Smooth, true), s1, h1) && s0 == s1;
+            for (std::size_t i = 0; computed && i < 3; ++i) { moved = std::max(moved, std::abs(h1[0][i] - h0[0][i])); }
+        }
+        check(computed && moved > 1e-3, "angle-weighted corners, triangle with h-widths: h changes (by " + std::to_string(moved) + ")");
     }
 
     // A square with a parabolic side and a hole, with and without h-widths,
@@ -2384,6 +2398,8 @@ void testImplicitExamples() {
                                          ", pullback " + std::to_string(int(pullback)) +
                                          (pass == 2 ? ", foot s)" : pass == 3 ? ", confocal s)" : pass == 4 ? ", confocal s by arc length, fitted by distance)" : ")");
                 SurfGBS::InputParams params;
+                // (Half as fine as the default: a quarter of the vertices, with the same things to check.)
+                params.target_length = 6.0;
                 params.implicit_parameters = true;
                 params.implicit_distance = distance;
                 params.implicit_pullback = pullback;

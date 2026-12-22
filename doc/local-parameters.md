@@ -326,7 +326,9 @@ the deviation of the blended `s` is reduced, to between a half and all of
 what it was, not removed. Foot softness, arc length and blend power are not
 used by this form. Of the examples none has a side above 0.2 (the largest
 are 0.17 and 0.19, the U-shaped sides of `DoubleVB.gbs` and `Pocket.cgb`);
-`SurfGBS::implicit_parameter_options()` gives the deviations of a patch.
+`SurfGBS::implicit_parameter_options()` gives the deviations of a patch
+while one of the two confocal forms that use them is chosen
+(`simple_domain_shape.sideDeviations(options)` at any time).
 
 **Confocal Shepard** (`--confocal-shepard-s`; the first form of the confocal
 `s`, section 4.2 of the same note). The confocal parameter on the side, 0 on
@@ -368,7 +370,8 @@ around the bend and the patch is strongly stretched there. The combination
 `--confocal-s`) is meant for such sides; the fit and the arc length are
 both needed, and the fit by distance with the blended `s` is worse than the
 blended `s` alone. In one measurement, on a panel with a U-shaped side that is not among the
-examples, with the radial distance, the ratio of the largest to the smallest stretch of the triangles
+examples, with the radial distance (the figures depend on the resolution
+and on the h-widths), the ratio of the largest to the smallest stretch of the triangles
 of the patch was 13.4 at the 99th percentile and 76 at most with the
 blended `s`, 4.8 and 8.1 with `--fit-by-distance --arc-samples --confocal-s
 --arc-s`, and 2.3 and 2.6 with the harmonic parameters.
@@ -462,7 +465,8 @@ a side that faces the point.
   The neighbours of a side are left out of its `S` so that `t` goes to 0
   towards the ends of the side too: `h` then keeps its gradient at the
   corners of the perimeter. (A perimeter of three sides without holes has
-  no other sides to count: the option changes nothing there.)
+  no other sides to count: the option changes nothing there, unless an
+  h-width below 1 cuts a side into pieces, which count.)
 - `C` is 1 where an h-width has cut a side in two (that is not a corner of
   the perimeter; the two pieces count as sides in `S`), and where a
   gradient cannot be had.
@@ -490,8 +494,10 @@ can raise the distortion of the parameter lines on other shapes.
 - With the blended `s`, the side parameter on the perimeter is not the curve
   parameter of the boundary samples, as it is for the harmonic parameters.
   A boundary vertex of the surface mesh lies on the boundary curve, but not
-  at the sample of its index. With Foot or Confocal it is the parameter of
-  the side's line or parabola at the sample (or its arc length).
+  at the sample of its index. With Foot or Confocal, and on the sides that
+  take the ConfocalShepard form, it is the parameter of
+  the side's line or parabola at the sample (or its arc length); with a
+  re-parameterization it is the parameter asked for, to within the fit.
 - On a hole, the samples of the loop are at equal angles on its circle, and
   the angle is mapped to the parameter of the loop so that `s` is that
   parameter at every sample: piecewise linearly between the samples. Where
@@ -518,9 +524,10 @@ The harmonic parameters are used instead if
 - a parameter is not finite at a vertex (possible with the radial
   distance), or
 - an option is out of range: `implicit_pullback` below 0,
-  `implicit_cut_fade` outside [0, 1], or, with the Foot or Confocal
-  parameter, `implicit_foot_softness` below 0 or `implicit_blend_power` not
-  above 0. The reason reported then names the distance, not the option.
+  `implicit_cut_fade` outside [0, 1], with the Foot or Confocal
+  parameter `implicit_foot_softness` below 0 or `implicit_blend_power` not
+  above 0, or with ConfocalShepard `implicit_shepard_power` not above 0.
+  The reason reported then names the distance, not the option.
 
 `SurfGBS::implicit_parameters_applied` tells whether the implicit
 parameters are in use, and `implicit_parameters_problem` why not.
@@ -529,9 +536,12 @@ parameters are in use, and `implicit_parameters_problem` why not.
 
 - `SimpleDomain::computeParameters` evaluates the parameters at any point
   of the domain, with a `SimpleDomain::ParameterOptions` that holds the
-  settings above (`distance`, `side_parameter`, `foot_softness`,
-  `arc_length`, `blend_power`, `pullback`, `cut_fade`,
-  `angle_weighted_corners`).
+  settings above (`distance`, `line_distance`, `side_parameter`,
+  `foot_softness`, `arc_length`, `blend_power`, `shepard_power`,
+  `deviation_threshold`, `reparameterization`, `pullback`, `cut_fade`,
+  `angle_weighted_corners`, the three smoothness orders; and what a patch
+  works out once for all its points: `side_deviation`, `side_spline`,
+  `ribbon_parameter`).
 - `SurfGBS::compute_implicit_parameters` computes them at the vertices of
   the domain mesh; `compute_local_parameters` calls it when
   `implicit_parameters` is set.
@@ -548,7 +558,8 @@ parameters are in use, and `implicit_parameters_problem` why not.
     of entry 1)`, and for a hole `h = sqrt(1 - weight of the hole)`. On the
     boundary, where weights are infinite, the shares are their limits;
   - with Foot or Confocal, the parameter along each side and its weight
-    `lambda`.
+    `lambda`; with ConfocalBezier and ConfocalShepard, on the sides that
+    take the form, the confocal parameter and the weight it has in `s`.
 
 ### Origin
 
@@ -583,6 +594,8 @@ With the defaults there is one more difference:
   The distances from parabolas and from holes are his without change.
 
 The Foot and Confocal side parameters, the arc length, the blend power,
+the ConfocalBezier and ConfocalShepard forms, the re-parameterization of
+`s`, the corners weighted by angle,
 the gradual take-up of the h-widths, the choice of the smoothness orders
 (his step at the end of a parabola is the quintic, order 2, the default
 here), and the s of a hole taken as the angle

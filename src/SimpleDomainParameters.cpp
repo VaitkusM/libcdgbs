@@ -184,9 +184,6 @@ double eucLineDistance(const Vec3 &p, const Segment &edge, bool infinite) {
 // beyond an end jumps: with y the distance from that line the value is
 // r - 10 (2 / pi)^3 |y|^3 / r^2 + ..., so by 120 (2 / pi)^3 / r^2, about 31 / r^2.
 double smoothLineDistance(const Vec3 &p, const Segment &edge, int order) {
-  using std::abs;
-  using std::atan2;
-  using std::pow;
   const Vec3 t = (edge[1] - edge[0]).normalized();
   const Vec3 from_start = p - edge[0], from_end = p - edge[1];
   const double along_start = t.dot(from_start), along_end = t.dot(from_end);
@@ -195,13 +192,13 @@ double smoothLineDistance(const Vec3 &p, const Segment &edge, int order) {
   // square root at 0 its derivatives are lost to rounding near the line
   // beyond an end, where this one is needed. (The domain is in the plane z = 0.)
   const Vec3 n(-t[1], t[0], 0.0);
-  const double across = abs(n.dot(from_start));
+  const double across = std::abs(n.dot(from_start));
   const bool before = along_start < 0, after = along_end > 0;
   if (!before && !after) { return across; }
-  const double beyond = before ? double(-along_start) : along_end; // how far past the end, along the line
+  const double beyond = before ? -along_start : along_end; // how far past the end, along the line
   const double r = (before ? from_start : from_end).norm();
   if (!(r > 0)) { return 0.0; }
-  const double phi = atan2(beyond, across);
+  const double phi = std::atan2(beyond, across);
   const double u = phi / (kPi / 2);
   const double w = smoothStep<double>(u, order);
   return across * (1 - w) + r * w;
@@ -895,6 +892,11 @@ double fadedShare(const std::vector<double>& d, std::size_t n, std::initializer_
     share.push_back(part);
     all.push_back(std::move(spread));
   }
+  // (A distance that is not defined: no share, as without the fade.)
+  if (std::any_of(share.begin(), share.end(), [](double x) { return std::isnan(x); })) {
+    if (shares) { shares->assign(m, std::numeric_limits<double>::quiet_NaN()); }
+    return std::numeric_limits<double>::quiet_NaN();
+  }
   // The sums are as 1 / share to one another. A share of zero (the point
   // is on another piece, where a weight is infinite) is all there is.
   const bool zero = std::any_of(share.begin(), share.end(), [](double x) { return !(x > 0); });
@@ -1000,6 +1002,12 @@ std::vector<SimpleDomain::SideSpline> splinesOf(const SimpleDomain& domain, cons
   SimpleDomain::ParameterOptions plain = options;
   plain.reparameterization = Target::None;
   plain.side_spline.clear();
+  // (The deviations of the sides, if they are needed and not given: once, not at every sample.)
+  if ((plain.side_parameter == SimpleDomain::SideParameter::ConfocalBezier ||
+       plain.side_parameter == SimpleDomain::SideParameter::ConfocalShepard) &&
+      plain.side_deviation.empty()) {
+    plain.side_deviation = deviationsOf(perimeterCurves(domain), plain);
+  }
   const std::vector<std::size_t> hole_sides(domain.holes.size(), 1);
   const std::size_t count = kSplineSpans + 3;
   for (std::size_t i = 0; i < n; ++i) {
@@ -1162,7 +1170,7 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   h.assign(num_holes + 1, {});
   if (details) { *details = ParameterDetails(); }
   if (n < 3 || hole_sides.size() != num_holes || (!h_width.empty() && h_width.size() != n)) { return false; }
-  if (!point.allFinite() || !(options.pullback >= 0)) { return false; }
+  if (!point.allFinite() || !(options.pullback >= 0 && std::isfinite(options.pullback))) { return false; }
   if (!(options.cut_fade >= 0 && options.cut_fade <= 1)) { return false; }
   // (ConfocalBezier: the blended s, with the confocal parameter mixed in on the sides that need it.)
   const bool bezier = options.side_parameter == SideParameter::ConfocalBezier;
@@ -1278,7 +1286,9 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
     const std::vector<Piece> b = dividedPerimeter(boundaries, i, hl, hr);
     std::vector<double> d1;
     for (const Piece& piece : b) {
-      d1.push_back(onPiece(piece.side, piece.from, piece.to) ? 0.0 : sideDistance(p, piece.curve, options));
+      // (A side that is not cut is the side whose distance is there already.)
+      const bool whole_side = piece.from == 0.0 && piece.to == 1.0;
+      d1.push_back(whole_side ? d[piece.side] : onPiece(piece.side, piece.from, piece.to) ? 0.0 : sideDistance(p, piece.curve, options));
     }
     // How far the two neighbours count as cut (1: as they are cut).
     const double mu_l = cutShare(hl, options.cut_fade, options.cut_fade_order), mu_r = cutShare(hr, options.cut_fade, options.cut_fade_order);

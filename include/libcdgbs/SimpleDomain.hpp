@@ -460,8 +460,9 @@ struct SimpleDomain {
     /// side, at a corner and along the neighbours. (The neighbours of a
     /// side are left out of its S so that t goes to 0 towards the ends of
     /// the side too, and h keeps its gradient at the corners of the
-    /// perimeter. A perimeter of three sides without holes has no such
-    /// other sides: the option changes nothing there.) C is 1 as well
+    /// perimeter. A perimeter of three sides without holes, whose
+    /// h-widths are all 1, has no such other sides: the option changes
+    /// nothing there.) C is 1 as well
     /// where an h-width has cut a side in two (not a corner of the
     /// perimeter; the pieces count as sides in S), and where a gradient
     /// cannot be had. The same weights count in h of the holes. s is not
@@ -513,7 +514,8 @@ struct SimpleDomain {
     std::size_t loop = 0;  ///< 0: the perimeter
     std::size_t side = 0;  ///< of the perimeter (unused for a hole)
     /// Parameter of the point on its side of the perimeter, in [0, 1]:
-    /// sample i of n + 1 is at i / n. 0 and 1 are the corners, which lie
+    /// sample i of n + 1 is at sampleParameter(side, i, n) -- i / n, unless
+    /// the samples of a parabola are at equal arc lengths. 0 and 1 are the corners, which lie
     /// on the neighbouring side as well.
     double u = 0.0;
   };
@@ -596,7 +598,7 @@ struct SimpleDomain {
                          const On* on = nullptr,
                          ParameterDetails* details = nullptr) const;
 
-  /// SideParameter::ConfocalBezier: how far the blended s of every side of
+  /// SideParameter::ConfocalBezier and ConfocalShepard: how far the blended s of every side of
   /// the perimeter is, on the side itself, from the parameter of the side:
   /// delta[i] = max over t = k / 16, k = 1 ... 15, of
   /// | d[i-1] / (d[i-1] + d[i+1]) - t | at the point t of side i, with the
