@@ -464,8 +464,8 @@ bool fitHybridInteriorToGuide(const TemplateBlendFunctions &blends,
         return fail("the control points do not belong to the template");
     if (guide.size() != np)
         return fail("the guide surface needs one point per vertex of the domain mesh");
-    if (regularization < 0.0)
-        return fail("the regularization weight is negative");
+    if (!(regularization >= 0.0))
+        return fail("the regularization weight is negative, or not a number");
     if (fixed && fixed->size() != blends.interior.size())
         return fail("the flags of the fixed control points do not belong to the template");
     std::vector<size_t> interior, kept; // those that move, those that are fixed

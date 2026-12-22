@@ -989,7 +989,7 @@ std::optional<MedialTree> extractMedialTree(const TemplateDomain &domain, bool e
 }
 
 namespace {
-// The most parts the automatic simplification divides one edge of the skeleton into.
+// The most parts the automatic simplification divides an edge of the skeleton into at one step.
 constexpr size_t kMaxAutoParts = 64;
 } // namespace
 
@@ -1055,9 +1055,11 @@ void simplifyMedialTree(MedialTree &tree, const MedialTemplateOptions &options) 
             const auto &edge = tree.edges[e];
             if (edge.spur)
                 continue;
-            // (No factor that is not a positive number subdivides anything; and no edge into
-            // more parts than a template can use -- a width of zero, or a factor next to
-            // it, would ask for billions, each a vertex and an edge.)
+            // (No factor that is not a positive number subdivides anything; and no step
+            // divides into more parts than a template can use -- a width of zero, or a
+            // factor next to it, would ask for billions, each a vertex and an edge. An edge
+            // that asks for more than the most is not cut evenly then: the piece cut off is
+            // 1 / kMaxAutoParts of what is left each time, until what is left asks for fewer.)
             if (!(options.subdivide_factor > 0) || !std::isfinite(options.subdivide_factor))
                 continue;
             const double limit = options.subdivide_factor * std::max(edge.width, 1e-12);
@@ -1762,6 +1764,9 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
         return std::nullopt;
     };
     const size_t n = domain.s.size();
+    // (The template is lifted to the surface at the end: a point of it per vertex.)
+    if (domain.world.size() != domain.points.size())
+        return fail("the domain has no surface point for every vertex");
 
     auto tree_opt = extractMedialTree(domain, options.euclidean, error);
     if (!tree_opt)
@@ -2128,6 +2133,11 @@ std::optional<MedialTemplate> buildMedialTemplate(const TemplateDomain &domain,
 std::optional<MedialAxisDisplay> buildMedialAxisDisplay(const TemplateDomain &domain,
                                                         bool euclidean,
                                                         std::string *error) {
+    if (domain.world.size() != domain.points.size()) {
+        if (error)
+            *error = "the domain has no surface point for every vertex";
+        return std::nullopt;
+    }
     auto tree = extractMedialTree(domain, euclidean, error);
     if (!tree)
         return std::nullopt;
