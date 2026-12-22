@@ -488,6 +488,15 @@ bool LoopFlattener::solveHolePlacements(std::vector<Loop2D>& loops,
         auto Jxb = dPoint_dParams(LB, c.idxB);      // 2x4
         for (int j = 0; j < 4; ++j) JrB[j] = -u.dot(Jxb.col(j));
       }
+      // Without rotation the angle is not a variable: its column is left out of the system.
+      // (applyStep does not apply it; with the column in, the other three components were
+      // the step of a problem in four unknowns, not of this one in three -- not a descent
+      // direction in general, and with a part for the angle that never becomes small, so
+      // that the solve ran to its last iteration without converging.)
+      if (!rotate) {
+        JrA[2] = 0.0;
+        JrB[2] = 0.0;
+      }
 
       // r_rel = (dist - di)/di  (same as dist/di - 1)
       if(relative) {
