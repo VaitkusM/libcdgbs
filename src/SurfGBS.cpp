@@ -1195,7 +1195,8 @@ SimpleDomain::ParameterOptions SurfGBS::implicit_parameter_options() const
   options.line_blend_order = implicit_line_blend_order;
   options.parabola_blend_order = implicit_parabola_blend_order;
   options.cut_fade_order = implicit_cut_fade_order;
-  if (options.side_parameter == SimpleDomain::SideParameter::ConfocalBezier) {
+  if (options.side_parameter == SimpleDomain::SideParameter::ConfocalBezier ||
+      options.side_parameter == SimpleDomain::SideParameter::ConfocalShepard) {
     options.side_deviation = simple_domain_shape.sideDeviations(options);
   }
   return options;

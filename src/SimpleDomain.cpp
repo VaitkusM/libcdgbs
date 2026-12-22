@@ -281,6 +281,13 @@ double SimpleDomain::Side::arcFraction(double u) const {
   return std::clamp(parabolaLength(points, u) / whole, 0.0, 1.0);
 }
 
+double SimpleDomain::Side::arcAlong(double u) const {
+  if (!parabola) { return u; }
+  const double whole = parabolaLength(points, 1.0);
+  if (!(whole > 0) || !std::isfinite(whole)) { return u; }
+  return parabolaLength(points, u) / whole;
+}
+
 double SimpleDomain::Side::parameterAtArc(double fraction) const {
   fraction = std::clamp(fraction, 0.0, 1.0);
   if (!parabola || fraction == 0.0 || fraction == 1.0) { return fraction; }

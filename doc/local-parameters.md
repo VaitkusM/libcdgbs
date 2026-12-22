@@ -335,21 +335,26 @@ distances from the three sides (Shepard's interpolation):
 
     s = (f d[i]^-p + d[i+1]^-p) / (d[i-1]^-p + d[i]^-p + d[i+1]^-p)
 
-`f` is the parameter along the side as Confocal has it (softly brought into
-[0, 1], by arc length if that is chosen), and `p` is
-`implicit_shepard_power` (`--shepard-power`, 2 by default; the note has 1
-and 2). On the side itself `s` is that parameter exactly, which the
-Bernstein form above does not reach; on the two neighbours it is 0 and 1;
-in between it is within [0, 1]. Every side takes this form (there is no
-threshold). With `p` above 1 the lines of constant `s` leave the side as
+`f` is the confocal parameter `tau` of the Bernstein form above, taken as it
+is, beyond [0, 1] too, and `p` is `implicit_shepard_power`
+(`--shepard-power`, 2 by default; the note has 1 and 2). On the side itself
+`s` is the parameter of the side exactly, which the Bernstein form does not
+reach; on the two neighbours it is 0 and 1. Where `tau` is beyond [0, 1],
+`s` can be too, and is then clamped (which leaves a bend there). Which
+sides take this form is decided as for the Bernstein form: those whose
+`delta` is above `implicit_deviation_threshold`; the others keep the
+blended `s`. With `--arc-s`, `tau` is replaced
+by the arc length up to it as a fraction of the length of the side (beyond
+the ends along the parabola continued), so that `s` runs evenly along a
+side that turns far. With `p` above 1 the lines of constant `s` leave the side as
 the confocal parabolas do, at right angles; with 1 the neighbours turn
 them. Larger `p`: the value of the nearest of the three sides holds farther
 and gives way more abruptly. Where the lines of `s` leave a neighbour they
 do not take after its lines of `h`, as those of the blended `s` and of the
-Bernstein form do. The blend power is not used.
+Bernstein form do. Foot softness and blend power are not used.
 
-The settings of the parameter along the side apply to Foot, Confocal and,
-but for the blend power, Confocal Shepard:
+Three further settings apply to Foot and Confocal (the arc length to
+Confocal Shepard too):
 
 | Field | Option | Default | Meaning |
 |---|---|---|---|

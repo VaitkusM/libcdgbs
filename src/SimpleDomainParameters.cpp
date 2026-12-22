@@ -742,9 +742,7 @@ std::optional<double> confocalParabolaParameter(const Vec3& p, const Parabola& e
 // The parameter along a side for SideParameter::Foot or Confocal, not yet
 // brought into [0, 1].
 double alongParameter(const Vec3& p, const EdgeCurve& curve, const SimpleDomain::ParameterOptions& options) {
-  const bool confocal = options.side_parameter == SimpleDomain::SideParameter::Confocal ||
-                        options.side_parameter == SimpleDomain::SideParameter::ConfocalShepard;
-  if (confocal && std::holds_alternative<Parabola>(curve)) {
+  if (options.side_parameter == SimpleDomain::SideParameter::Confocal && std::holds_alternative<Parabola>(curve)) {
     if (const auto t = confocalParabolaParameter(p, std::get<Parabola>(curve))) { return *t; }
   }
   return footParameter(p, curve, options.distance);
@@ -810,6 +808,17 @@ double arcFraction(const EdgeCurve& curve, double t) {
   side.parabola = true;
   side.points = {parabola[0], parabola[1], parabola[2]};
   return side.arcFraction(t);
+}
+
+// ConfocalShepard with arc_length: the arc length up to the parameter t as a fraction of the
+// length of the side, t taken as it is -- beyond the ends along the parabola continued.
+double arcAlong(const EdgeCurve& curve, double t) {
+  if (std::holds_alternative<Segment>(curve)) { return t; }
+  const Parabola& parabola = std::get<Parabola>(curve);
+  SimpleDomain::Side side;
+  side.parabola = true;
+  side.points = {parabola[0], parabola[1], parabola[2]};
+  return side.arcAlong(t);
 }
 
 double chordLength(const EdgeCurve& curve) {
@@ -971,14 +980,15 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   if (!(options.cut_fade >= 0 && options.cut_fade <= 1)) { return false; }
   // (ConfocalBezier: the blended s, with the confocal parameter mixed in on the sides that need it.)
   const bool bezier = options.side_parameter == SideParameter::ConfocalBezier;
-  if (bezier && !options.side_deviation.empty() && options.side_deviation.size() != n) { return false; }
-  // (With a parameter along the side itself: the foot point's or the confocal one.)
-  const bool with_foot = options.side_parameter != SideParameter::Blended && !bezier;
-  if (with_foot && !(options.foot_softness >= 0 && std::isfinite(options.foot_softness))) { return false; }
-  if (with_foot && !(options.blend_power > 0 && std::isfinite(options.blend_power))) { return false; }
-  // (ConfocalShepard: the parameter along the side as Confocal has it, interpolated otherwise.)
+  // (ConfocalShepard: the confocal parameter as it is, with 0 and 1 by the distances from the
+  // three sides, on the sides that ConfocalBezier would correct.)
   const bool shepard = options.side_parameter == SideParameter::ConfocalShepard;
   if (shepard && !(options.shepard_power > 0 && std::isfinite(options.shepard_power))) { return false; }
+  if ((bezier || shepard) && !options.side_deviation.empty() && options.side_deviation.size() != n) { return false; }
+  // (With a parameter along the side itself: the foot point's or the confocal one.)
+  const bool with_foot = options.side_parameter != SideParameter::Blended && !bezier && !shepard;
+  if (with_foot && !(options.foot_softness >= 0 && std::isfinite(options.foot_softness))) { return false; }
+  if (with_foot && !(options.blend_power > 0 && std::isfinite(options.blend_power))) { return false; }
   for (const HWidth& width : h_width) {
     if (!(width[0] > 0) || !(width[1] > 0)) { return false; }
   }
@@ -1144,14 +1154,14 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   // side and 0 on the two neighbours, where s is then the blended s as it
   // is, 0 or 1 exactly. At the two corners of the side the weight has no
   // limit, but both parts have the same value there (0 or 1).
-  if (details && (with_foot || bezier)) {
+  if (details && (with_foot || bezier || shepard)) {
     details->foot.assign(n, 0.0);
     details->foot_weight.assign(n, 0.0);
   }
   // ConfocalBezier: which sides take the confocal form is a matter of the domain, given with
   // the options or found here.
   std::vector<double> deviation;
-  if (bezier) { deviation = options.side_deviation.empty() ? deviationsOf(boundaries, options) : options.side_deviation; }
+  if (bezier || shepard) { deviation = options.side_deviation.empty() ? deviationsOf(boundaries, options) : options.side_deviation; }
   for (std::size_t i = 0; i < n; ++i) {
     const std::size_t im = (i + n - 1) % n, ip = (i + 1) % n;
     const double blended = d[im] == 0 && d[ip] == 0 ? 0.5 : d[im] / (d[im] + d[ip]);
@@ -1182,6 +1192,44 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
       s[0].push_back(value);
       continue;
     }
+    if (shepard) {
+      // On the sides whose blended s runs badly (as for ConfocalBezier):
+      // s = (tau d[i]^-p + d[i+1]^-p) / (d[i-1]^-p + d[i]^-p + d[i+1]^-p): 0, tau and 1 by the
+      // weights of the three sides, here divided by that of the nearest (no overflow of a
+      // power). On a neighbour (and at the corners) it is the blended s, 0 or 1; on the side
+      // itself tau, which is known there. The other sides keep the blended s.
+      double value = blended;
+      if (deviation[i] > options.deviation_threshold && d[im] > 0 && d[ip] > 0) {
+        double tau = 0.0;
+        bool known = false;
+        for (const auto& place : places) {
+          if (place.first == i) {
+            tau = place.second;
+            known = true;
+          }
+        }
+        if (!known) { tau = exitParameter(p, boundaries[i]); }
+        if (options.arc_length) { tau = arcAlong(boundaries[i], tau); }
+        double share = 1.0, mixed = tau;
+        if (d[i] > 0) {
+          const double least = std::min({d[im], d[i], d[ip]});
+          const double before = std::pow(least / d[im], options.shepard_power), own = std::pow(least / d[i], options.shepard_power),
+                       after = std::pow(least / d[ip], options.shepard_power);
+          const double sum = before + own + after;
+          share = own / sum;
+          mixed = (tau * own + after) / sum;
+        }
+        if (std::isfinite(mixed)) {
+          value = std::clamp(mixed, 0.0, 1.0);
+          if (details) {
+            details->foot[i] = tau;
+            details->foot_weight[i] = share;
+          }
+        }
+      }
+      s[0].push_back(value);
+      continue;
+    }
     if (!with_foot) {
       s[0].push_back(blended);
       continue;
@@ -1193,7 +1241,7 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
       continue;
     }
     double lambda = product / total;
-    if (options.blend_power != 1.0 && !shepard) {
+    if (options.blend_power != 1.0) {
       // P^k / (P^k + d^(2 k)) = 1 / (1 + (d^2 / P)^k)
       lambda = 1.0 / (1.0 + std::pow(d[i] * d[i] / product, options.blend_power));
       if (!std::isfinite(lambda)) {
@@ -1213,26 +1261,6 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
     if (!known) { t = alongParameter(p, boundaries[i], options); }
     double foot = softClamp(t, options.foot_softness * d[i] / chord);
     if (options.arc_length) { foot = arcFraction(boundaries[i], foot); }
-    if (shepard) {
-      // 0, foot and 1 by the weights d^-p of the three sides, here divided
-      // by that of the nearest (no overflow of a power). On the side itself
-      // (lambda is 1 there) s is the foot; on a neighbour this is not reached.
-      if (d[i] > 0) {
-        const double least = std::min({d[im], d[i], d[ip]});
-        const double before = std::pow(least / d[im], options.shepard_power), own = std::pow(least / d[i], options.shepard_power),
-                     after = std::pow(least / d[ip], options.shepard_power);
-        const double sum = before + own + after;
-        lambda = own / sum;
-        s[0].push_back(std::clamp((foot * own + after) / sum, 0.0, 1.0));
-      } else {
-        s[0].push_back(std::clamp(foot, 0.0, 1.0));
-      }
-      if (details) {
-        details->foot[i] = foot;
-        details->foot_weight[i] = lambda;
-      }
-      continue;
-    }
     s[0].push_back(std::clamp((1 - lambda) * blended + lambda * foot, 0.0, 1.0));
     if (details) {
       details->foot[i] = foot;

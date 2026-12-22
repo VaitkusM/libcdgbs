@@ -1458,9 +1458,16 @@ void testConfocalShepard() {
                     shepard.distance = confocal.distance = blended.distance = distance;
                     shepard.side_parameter = Side::ConfocalShepard;
                     shepard.shepard_power = power;
-                    shepard.arc_length = confocal.arc_length = arc;
-                    confocal.side_parameter = Side::Confocal;
-                    // Inside: the formula, with the parameter along the side that Confocal has and the distances.
+                    shepard.arc_length = arc;
+                    // (Every side in the form: which sides take it is tried below.)
+                    shepard.deviation_threshold = -1.0;
+                    // (The confocal parameter as it is: that of ConfocalBezier, with every side in that form.)
+                    confocal.side_parameter = Side::ConfocalBezier;
+                    confocal.deviation_threshold = -1.0;
+                    // Softness and blend power are not for it.
+                    shepard.foot_softness = 1.7;
+                    shepard.blend_power = 3.0;
+                    // Inside: the formula, with the confocal parameter as it is and the distances.
                     double off = 0, weight_off = 0;
                     bool fine = true, in_range = true, same_h = true, differs = false;
                     for (const Vec3& p : points) {
@@ -1475,8 +1482,8 @@ void testConfocalShepard() {
                         for (std::size_t i = 0; i < n; ++i) {
                             const double before = std::pow(theirs.distance[(i + n - 1) % n], -power), own = std::pow(theirs.distance[i], -power),
                                          after = std::pow(theirs.distance[(i + 1) % n], -power);
-                            const double f = theirs.foot[i];
-                            off = std::max(off, std::abs(s1[0][i] - (f * own + after) / (before + own + after)));
+                            const double f = arc ? shape.sides[i].arcAlong(theirs.foot[i]) : theirs.foot[i];
+                            off = std::max(off, std::abs(s1[0][i] - std::clamp((f * own + after) / (before + own + after), 0.0, 1.0)));
                             weight_off = std::max(weight_off, std::abs(mine.foot_weight[i] - own / (before + own + after)) + std::abs(mine.foot[i] - f));
                             in_range = in_range && s1[0][i] >= 0 && s1[0][i] <= 1;
                             differs = differs || std::abs(s1[0][i] - s2[0][i]) > 1e-3;
@@ -1487,7 +1494,7 @@ void testConfocalShepard() {
                     check(weight_off < 1e-12, with + ": the details have the parameter along the side and the share of its weight");
                     check(in_range, with + ": s is in [0, 1]");
                     check(same_h, with + ": h is not affected");
-                    check(differs, with + ": another s than Confocal");
+                    check(differs, with + ": another s than the Bernstein form");
                     // On the sides: the parameter of the side on it, 0 on the next side and 1 on the one before.
                     bool exact = true;
                     double towards = 0;
@@ -1517,14 +1524,15 @@ void testConfocalShepard() {
             {
                 SimpleDomain::ParameterOptions confocal;
                 confocal.distance = distance;
-                confocal.side_parameter = Side::Confocal;
+                confocal.side_parameter = Side::ConfocalBezier;
+                confocal.deviation_threshold = -1.0;
                 const std::size_t side = which == 0 ? 2 : 0;   // a straight side
                 const Vec3 on_side = shape.sides[side].eval(0.4);
                 const Vec3 inwards = (Vec3(5, which == 0 ? 6 : 1.5, 0) - on_side).normalized();
                 std::array<double, 2> gap{};
                 for (std::size_t k = 0; k < 2; ++k) {
                     SimpleDomain::ParameterOptions shepard = confocal;
-                    shepard.side_parameter = Side::ConfocalShepard;
+                    shepard.side_parameter = Side::ConfocalShepard;   // (with the threshold of `confocal`: every side)
                     Params s1, h1, s2, h2;
                     SimpleDomain::ParameterDetails theirs;
                     const Vec3 p = on_side + inwards * (k == 0 ? 1e-2 : 1e-3);
@@ -1536,6 +1544,48 @@ void testConfocalShepard() {
                                                                 "): with the power 2, s leaves the side as its parameter does (" + std::to_string(gap[0]) +
                                                                 " and " + std::to_string(gap[1]) + ")");
             }
+        }
+        // Which sides: those whose blended s deviates by more than the threshold, as for the
+        // Bernstein form; the others have the blended s. Deviations given with the options
+        // must be one per side.
+        {
+            SimpleDomain::ParameterOptions shepard, blended, all;
+            shepard.side_parameter = all.side_parameter = Side::ConfocalShepard;
+            all.deviation_threshold = -1.0;
+            const std::vector<double> deviations = shape.sideDeviations(shepard);
+            check(deviations.size() == n, "confocal Shepard: a deviation per side");
+            // A threshold between the deviations: some sides in the form, some not.
+            std::vector<double> sorted = deviations;
+            std::sort(sorted.begin(), sorted.end());
+            shepard.deviation_threshold = 0.5 * (sorted[n / 2 - 1] + sorted[n / 2]);
+            bool chosen = true, given = true;
+            std::size_t in_form = 0;
+            for (const Vec3& p : points) {
+                Params s1, h1, s0, h0, s2, h2, s3, h3;
+                SimpleDomain::ParameterOptions with = shepard;
+                with.side_deviation = deviations;
+                if (!shape.computeParameters(p, none, {}, shepard, s1, h1) || !shape.computeParameters(p, none, {}, blended, s0, h0) ||
+                    !shape.computeParameters(p, none, {}, all, s2, h2) || !shape.computeParameters(p, none, {}, with, s3, h3)) {
+                    chosen = false;
+                    continue;
+                }
+                given = given && s3 == s1;
+                for (std::size_t i = 0; i < n; ++i) {
+                    const bool above = deviations[i] > shepard.deviation_threshold;
+                    chosen = chosen && s1[0][i] == (above ? s2[0][i] : s0[0][i]);
+                    in_form += above ? 1 : 0;
+                }
+            }
+            check(chosen && in_form > 0 && in_form < n * points.size(), "confocal Shepard, shape " + std::to_string(which) +
+                                                                           ": the sides above the threshold take the form, the others the blended s");
+            check(given, "confocal Shepard: the deviations given with the options are those computed");
+            shepard.deviation_threshold = 1.0;
+            Params s1, h1, s0, h0;
+            check(shape.computeParameters(points.front(), none, {}, shepard, s1, h1) && shape.computeParameters(points.front(), none, {}, blended, s0, h0) &&
+                      s1 == s0,
+                  "confocal Shepard: with the threshold 1 it is the blended s");
+            shepard.side_deviation = {0.5};
+            check(!shape.computeParameters(points.front(), none, {}, shepard, s1, h1), "confocal Shepard: deviations of another number than the sides are refused");
         }
         // A power that is not above 0, or not a number, is refused.
         for (const double power : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
@@ -1559,6 +1609,7 @@ void testConfocalShepard() {
             params.implicit_parameters = true;
             params.implicit_side_parameter = Side::ConfocalShepard;
             params.implicit_shepard_power = power;
+            params.implicit_deviation_threshold = -1.0;   // every side in the form
             SurfGBS surf;
             check(read(surf, example, params), name + ": read");
             const bool ok = surf.compute_domain_boundary() && surf.compute_domain_mesh() && surf.compute_local_parameters() &&
@@ -1566,7 +1617,9 @@ void testConfocalShepard() {
             check(ok && surf.implicit_parameters_applied, name + ": the patch is evaluated (" + surf.implicit_parameters_problem + ")");
             if (!ok || !surf.implicit_parameters_applied) { continue; }
             const SimpleDomain::ParameterOptions options = surf.implicit_parameter_options();
-            check(options.side_parameter == Side::ConfocalShepard && options.shepard_power == power, name + ": the options have it");
+            check(options.side_parameter == Side::ConfocalShepard && options.shepard_power == power &&
+                      options.side_deviation.size() == surf.num_sides[0] && options.side_deviation == surf.simple_domain_shape.sideDeviations(options),
+                  name + ": the options have it, and the deviations of the sides");
             bool sound = true, finite = true;
             for (std::size_t v = 0; v < surf.meshDomain.n_vertices(); ++v) {
                 for (std::size_t side = 0; side < surf.num_sides[0]; ++side) {
@@ -1592,7 +1645,7 @@ void testConfocalShepard() {
             }
             check(ends, name + ": on a side, s of the next side is 0 and of the one before 1");
             check(rising, name + ": along a side its own s rises");
-            // On the boundary s is what Confocal has there (the parameter along the side; 0 and 1
+            // On the boundary s is what Confocal has there (the parameter of the side; 0 and 1
             // on the neighbours), and h is the same: the same boundary of the patch.
             SurfGBS::InputParams confocal_params = params;
             confocal_params.implicit_side_parameter = Side::Confocal;

@@ -53,6 +53,10 @@ struct SimpleDomain {
     /// form, with a square root and an inverse hyperbolic sine for a
     /// parabola; @p u itself for a straight line.
     double arcFraction(double u) const;
+    /// The same for any @p u, not brought into [0, 1]: beyond the ends of
+    /// the side the (signed) length along the parabola continued, below 0
+    /// before its start and above 1 past its end; @p u for a straight line.
+    double arcAlong(double u) const;
     /// The parameter at which that fraction is @p fraction (within [0, 1]):
     /// the inverse of arcFraction, by iteration.
     double parameterAtArc(double fraction) const;
@@ -258,21 +262,25 @@ struct SimpleDomain {
     /// interpolation; the first form of the confocal s, section 4.2 of
     /// that note):
     ///
-    ///     s = (f d[i]^-p + d[i+1]^-p) / (d[i-1]^-p + d[i]^-p + d[i+1]^-p),
+    ///     s = (tau d[i]^-p + d[i+1]^-p) / (d[i-1]^-p + d[i]^-p + d[i+1]^-p),
     ///
-    /// with the values 0 on the previous side, f on the side itself and 1
-    /// on the next, each counted by the distance from its side to the
+    /// with the values 0 on the previous side, tau on the side itself and
+    /// 1 on the next, each counted by the distance from its side to the
     /// power -p, p = ParameterOptions::shepard_power (2 by default; the
-    /// note has 1 and 2). f is the parameter along the side as Confocal
-    /// has it: where the side is met by the confocal parabola through the
-    /// point (of a straight side the projection on its line), brought into
-    /// [0, 1] softly (foot_softness) and, by choice, by arc length
-    /// (arc_length). On the side itself s is that parameter, exactly; on
-    /// the two neighbours 0 and 1; in between it is in [0, 1]. Against
-    /// Confocal, whose weight of f is P / (P + d[i]^2) with
-    /// P = d[i-1] d[i+1], the three sides count here each for itself, and
-    /// the lines of constant s do not take after the lines of constant h
-    /// of the neighbours where they leave them. blend_power is not used.
+    /// note has 1 and 2). tau is the confocal parameter of ConfocalBezier,
+    /// as it is: where the curve of the side, taken beyond its ends, is
+    /// met by the confocal parabola through the point (of a straight side
+    /// the projection on its line), not brought into [0, 1]. On the side
+    /// itself s is the parameter of the side, exactly; on the two
+    /// neighbours 0 and 1. Which sides take the form is decided as for
+    /// ConfocalBezier: those whose delta is above
+    /// ParameterOptions::deviation_threshold; the others keep the blended
+    /// s. Where tau is beyond
+    /// [0, 1] s can be too, and is clamped to it (which leaves a bend
+    /// there). With arc_length tau is replaced by the arc length up to it
+    /// as a fraction of the length of the side (Side::arcAlong: beyond the
+    /// ends along the parabola continued). foot_softness and blend_power
+    /// are not used.
     ConfocalShepard
   };
 
@@ -311,6 +319,8 @@ struct SimpleDomain {
     /// (Side::arcFraction): s then runs evenly along the side, as the
     /// parameter of a boundary curve usually does, where the parabola's
     /// own parameter is slow around its apex and fast along its legs.
+    /// ConfocalShepard: the same for its tau, which is not clamped
+    /// (Side::arcAlong).
     bool arc_length = false;
     /// Foot and Confocal: the exponent k of the weight of the parameter
     /// along the side,
@@ -327,11 +337,11 @@ struct SimpleDomain {
     /// neighbours vanish there with their first derivatives); with 1 they
     /// are turned by the neighbours. Above 0.
     double shepard_power = 2.0;
-    /// ConfocalBezier: the sides whose delta is above this take the
-    /// confocal form; 0.2 in the note. 1 or more: none does (delta is below
+    /// ConfocalBezier and ConfocalShepard: the sides whose delta is above
+    /// this take the confocal form; 0.2 in the note. 1 or more: none does (delta is below
     /// 1); below 0: all of them.
     double deviation_threshold = 0.2;
-    /// ConfocalBezier: the delta of every side of the perimeter, as
+    /// ConfocalBezier and ConfocalShepard: the delta of every side of the perimeter, as
     /// sideDeviations() gives them for these options. They belong to the
     /// domain, not to a point: computed once and given here, they save
     /// computeParameters computing them at every point, which it does if
@@ -489,8 +499,9 @@ struct SimpleDomain {
     /// With ConfocalBezier: tau, as it is (not brought into [0, 1]), and
     /// the weight w, for the sides that take the confocal form; 0 and 0 for
     /// those that keep the blended s.
-    /// With ConfocalShepard: the parameter along the side as with Confocal,
-    /// and the share of the side's own weight d[i]^-p in the three;
+    /// With ConfocalShepard: tau, as it is (by arc length if that is
+    /// chosen), and the share of the side's own weight d[i]^-p in the three,
+    /// for the sides that take the form (0 and 0 for the others);
     ///     s = foot_weight * foot + (the share of the next side).
     std::vector<double> foot, foot_weight;
     /// views[0][i]: what h of side i of the perimeter is formed from: the
