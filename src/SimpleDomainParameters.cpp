@@ -670,6 +670,58 @@ double alongParameter(const Vec3& p, const EdgeCurve& curve, const SimpleDomain:
   return footParameter(p, curve, options.distance);
 }
 
+// SideParameter::ConfocalBezier: the parameter of the point where the curve of a side, taken
+// beyond its ends, is met by the confocal parabola through p; of a straight side (and of a
+// parabola without curvature, by its chord) the projection on its line. Not brought into [0, 1].
+double exitParameter(const Vec3& p, const EdgeCurve& curve) {
+  if (std::holds_alternative<Parabola>(curve)) {
+    const Parabola& parabola = std::get<Parabola>(curve);
+    if (const auto t = confocalParabolaParameter(p, parabola)) { return *t; }
+    const Vec3 along = parabola[2] - parabola[0];
+    return (p - parabola[0]).dot(along) / along.squaredNorm();
+  }
+  const Segment& segment = std::get<Segment>(curve);
+  const Vec3 along = segment[1] - segment[0];
+  return (p - segment[0]).dot(along) / along.squaredNorm();
+}
+
+// The sides of a perimeter as the distance functions take them: with the domain to the left
+// (a perimeter that runs the other way is looked at in the mirror).
+std::vector<EdgeCurve> perimeterCurves(const SimpleDomain& domain) {
+  const double mirror = domain.perimeter_inward < 0 ? -1.0 : 1.0;
+  const auto mirrored = [mirror](const Vec3& q) { return Vec3(q[0], mirror * q[1], q[2]); };
+  std::vector<EdgeCurve> boundaries;
+  for (const SimpleDomain::Side& side : domain.sides) {
+    if (side.parabola) {
+      boundaries.push_back(Parabola{mirrored(side.points[0]), mirrored(side.points[1]), mirrored(side.points[2])});
+    } else {
+      boundaries.push_back(Segment{mirrored(side.points[0]), mirrored(side.points[2])});
+    }
+  }
+  return boundaries;
+}
+
+// SimpleDomain::sideDeviations for the sides as perimeterCurves() gives them.
+std::vector<double> deviationsOf(const std::vector<EdgeCurve>& boundaries, const SimpleDomain::ParameterOptions& options) {
+  const std::size_t n = boundaries.size();
+  std::vector<double> deviation;
+  if (n < 3) { return deviation; }
+  for (std::size_t i = 0; i < n; ++i) {
+    const std::size_t im = (i + n - 1) % n, ip = (i + 1) % n;
+    double delta = 0.0;
+    for (int k = 1; k <= 15; ++k) {
+      const double t = k / 16.0;
+      const Vec3 q = evalEdgeCurve(boundaries[i], t);
+      const double before = sideDistance(q, boundaries[im], options), after = sideDistance(q, boundaries[ip], options);
+      const double blended = before == 0 && after == 0 ? 0.5 : before / (before + after);
+      // (A distance that is not a number says nothing about the side: it does not count.)
+      if (std::isfinite(blended)) { delta = std::max(delta, std::abs(blended - t)); }
+    }
+    deviation.push_back(delta);
+  }
+  return deviation;
+}
+
 // The arc length of a side up to the parameter t, as a fraction of its length.
 double arcFraction(const EdgeCurve& curve, double t) {
   if (std::holds_alternative<Segment>(curve)) { return std::clamp(t, 0.0, 1.0); }
@@ -809,6 +861,10 @@ std::vector<Piece> dividedPerimeter(const std::vector<EdgeCurve>& boundaries, st
 
 } // namespace
 
+std::vector<double> SimpleDomain::sideDeviations(const ParameterOptions& options) const {
+  return deviationsOf(perimeterCurves(*this), options);
+}
+
 bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth>& h_width,
                                      const std::vector<std::size_t>& hole_sides,
                                      const ParameterOptions& options,
@@ -822,8 +878,11 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   if (n < 3 || hole_sides.size() != num_holes || (!h_width.empty() && h_width.size() != n)) { return false; }
   if (!point.allFinite() || !(options.pullback >= 0)) { return false; }
   if (!(options.cut_fade >= 0 && options.cut_fade <= 1)) { return false; }
+  // (ConfocalBezier: the blended s, with the confocal parameter mixed in on the sides that need it.)
+  const bool bezier = options.side_parameter == SideParameter::ConfocalBezier;
+  if (bezier && !options.side_deviation.empty() && options.side_deviation.size() != n) { return false; }
   // (With a parameter along the side itself: the foot point's or the confocal one.)
-  const bool with_foot = options.side_parameter != SideParameter::Blended;
+  const bool with_foot = options.side_parameter != SideParameter::Blended && !bezier;
   if (with_foot && !(options.foot_softness >= 0 && std::isfinite(options.foot_softness))) { return false; }
   if (with_foot && !(options.blend_power > 0 && std::isfinite(options.blend_power))) { return false; }
   for (const HWidth& width : h_width) {
@@ -836,14 +895,7 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   const double mirror = perimeter_inward < 0 ? -1.0 : 1.0;
   const auto mirrored = [mirror](const Vec3& q) { return Vec3(q[0], mirror * q[1], q[2]); };
   const Vec3 p = mirrored(point);
-  std::vector<EdgeCurve> boundaries;
-  for (const Side& side : sides) {
-    if (side.parabola) {
-      boundaries.push_back(Parabola{mirrored(side.points[0]), mirrored(side.points[1]), mirrored(side.points[2])});
-    } else {
-      boundaries.push_back(Segment{mirrored(side.points[0]), mirrored(side.points[2])});
-    }
-  }
+  const std::vector<EdgeCurve> boundaries = perimeterCurves(*this);
 
   // Where the point is on the perimeter, if it is: on side on->side at
   // on->u, and at a corner on the neighbouring side too.
@@ -948,13 +1000,44 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   // side and 0 on the two neighbours, where s is then the blended s as it
   // is, 0 or 1 exactly. At the two corners of the side the weight has no
   // limit, but both parts have the same value there (0 or 1).
-  if (details && with_foot) {
+  if (details && (with_foot || bezier)) {
     details->foot.assign(n, 0.0);
     details->foot_weight.assign(n, 0.0);
   }
+  // ConfocalBezier: which sides take the confocal form is a matter of the domain, given with
+  // the options or found here.
+  std::vector<double> deviation;
+  if (bezier) { deviation = options.side_deviation.empty() ? deviationsOf(boundaries, options) : options.side_deviation; }
   for (std::size_t i = 0; i < n; ++i) {
     const std::size_t im = (i + n - 1) % n, ip = (i + 1) % n;
     const double blended = d[im] == 0 && d[ip] == 0 ? 0.5 : d[im] / (d[im] + d[ip]);
+    if (bezier) {
+      double value = blended;
+      if (deviation[i] > options.deviation_threshold) {
+        // On the side itself the parameter is known.
+        double tau = 0.0;
+        bool known = false;
+        for (const auto& place : places) {
+          if (place.first == i) {
+            tau = place.second;
+            known = true;
+          }
+        }
+        if (!known) { tau = exitParameter(p, boundaries[i]); }
+        const double w = 2.0 * blended * (1.0 - blended);
+        // (On the two neighbours w is 0 and s the blended s, 0 or 1, whatever tau is.)
+        const double mixed = w > 0 ? (1.0 - w) * blended + w * tau : blended;
+        if (std::isfinite(mixed)) {
+          value = std::clamp(mixed, 0.0, 1.0);
+          if (details) {
+            details->foot[i] = tau;
+            details->foot_weight[i] = w;
+          }
+        }
+      }
+      s[0].push_back(value);
+      continue;
+    }
     if (!with_foot) {
       s[0].push_back(blended);
       continue;

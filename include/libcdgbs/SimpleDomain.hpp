@@ -217,7 +217,42 @@ struct SimpleDomain {
     /// on the axis of the parabola beyond its focus -- the ray inside the
     /// hollow of the arc --, across which it jumps. A straight side has
     /// the projection on its line, as with Foot.
-    Confocal
+    Confocal,
+    /// The blended s, corrected only on the sides where it runs badly, and
+    /// there with the confocal parameter, by a weight of the blended s
+    /// itself. With sA the blended s of side i and tau the parameter of the
+    /// point where the side's curve -- taken beyond its ends -- is met by
+    /// the confocal parabola through the point (the t of Confocal, not
+    /// brought into [0, 1]; of a straight side the projection on its line):
+    ///
+    ///     s = (1 - w) sA + w tau,    w = 2 sA (1 - sA),
+    ///
+    /// the quadratic Bernstein form in sA with sA at its two ends and tau
+    /// in the middle: on the two neighbours (sA = 0, 1) w vanishes and s is
+    /// 0 and 1 exactly, whatever tau is there; near them s runs as the
+    /// blended s does; half way between them the lines of constant s are
+    /// half way to the confocal parabolas, which leave the side at right
+    /// angles. tau is not clamped (a bend would be left along the parabolas
+    /// tau = 0 and 1); s is in [0, 1] wherever tau is in
+    /// [1 - sqrt(2), sqrt(2)], and is clamped to it beyond.
+    ///
+    /// Which sides: the blended s is measured on the side itself against
+    /// the parameter of the side,
+    ///
+    ///     delta = max over t = 1/16 ... 15/16 of | sA(side(t)) - t |
+    ///
+    /// (with the distances as the options have them: sideDeviations()), and
+    /// a side takes the form above if its delta is above
+    /// ParameterOptions::deviation_threshold; the others keep the blended
+    /// s. The decision is one for a side and a domain: s does not jump
+    /// within a domain, but all of the s of a side changes when its delta
+    /// crosses the threshold as the domain changes. On the side itself
+    /// s - t = (1 - w)(sA - t): the deviation is reduced (w is at most
+    /// 1/2), not removed.
+    ///
+    /// After the note "Konfokalis s koordinata" (v2.8, 2026). foot_softness,
+    /// arc_length and blend_power are not used.
+    ConfocalBezier
   };
 
   /// How the distance of a point from a straight side is measured.
@@ -263,6 +298,17 @@ struct SimpleDomain {
     /// farther into the domain and gives way to the blended s more
     /// abruptly near the neighbours; smaller: the reverse. Above 0.
     double blend_power = 1.0;
+    /// ConfocalBezier: the sides whose delta is above this take the
+    /// confocal form; 0.2 in the note. 1 or more: none does (delta is below
+    /// 1); below 0: all of them.
+    double deviation_threshold = 0.2;
+    /// ConfocalBezier: the delta of every side of the perimeter, as
+    /// sideDeviations() gives them for these options. They belong to the
+    /// domain, not to a point: computed once and given here, they save
+    /// computeParameters computing them at every point, which it does if
+    /// this is empty (some thirty distances a side). Of another size than
+    /// the number of sides: computeParameters fails.
+    std::vector<double> side_deviation;
     /// Only for a side with an h-width below 1: the distances of the sides
     /// of the perimeter that are neither the side itself nor one of its two
     /// neighbours are divided by 1 + pullback * d / L, d being the distance
@@ -360,6 +406,9 @@ struct SimpleDomain {
     /// arc length if that is chosen) and its weight lambda;
     ///     s = (1 - foot_weight) * (the blended s) + foot_weight * foot.
     /// Where the weight is 0 the foot is not computed and given as 0.
+    /// With ConfocalBezier: tau, as it is (not brought into [0, 1]), and
+    /// the weight w, for the sides that take the confocal form; 0 and 0 for
+    /// those that keep the blended s.
     std::vector<double> foot, foot_weight;
     /// views[0][i]: what h of side i of the perimeter is formed from: the
     /// side itself first, then the other pieces of the perimeter in its
@@ -392,6 +441,15 @@ struct SimpleDomain {
                          std::vector<std::vector<double> >& h,
                          const On* on = nullptr,
                          ParameterDetails* details = nullptr) const;
+
+  /// SideParameter::ConfocalBezier: how far the blended s of every side of
+  /// the perimeter is, on the side itself, from the parameter of the side:
+  /// delta[i] = max over t = k / 16, k = 1 ... 15, of
+  /// | d[i-1] / (d[i-1] + d[i+1]) - t | at the point t of side i, with the
+  /// distances of @p options (those the blended s is formed from: of the
+  /// whole sides, whatever the h-widths). In [0, 1). Empty for a perimeter
+  /// of fewer than three sides.
+  std::vector<double> sideDeviations(const ParameterOptions& options) const;
 };
 
 /// Whether @p loops bound a domain: every loop is a simple polygon that

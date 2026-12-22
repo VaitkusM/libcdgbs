@@ -117,6 +117,12 @@ void printUsage(const char* prog) {
         << "  --confocal-s            ... or with the parameter of the point where the\n"
         << "                          side is met by the confocal parabola through\n"
         << "                          the point (no root to choose)\n"
+        << "  --confocal-bezier-s     ... or the blended s with the confocal parameter\n"
+        << "                          mixed in by the weight 2 s (1 - s), on the sides\n"
+        << "                          where the blended s runs badly\n"
+        << "  --deviation-threshold <x>  with --confocal-bezier-s: the sides whose\n"
+        << "                          blended s is farther than this from the side's\n"
+        << "                          own parameter, on the side, take that form [0.2]\n"
         << "  --arc-s | --no-arc-s    with --foot-s or --confocal-s: that parameter\n"
         << "                          by arc length along the side [no-arc-s]\n"
         << "  --blend-power <k>       ... the exponent of its weight against the\n"
@@ -311,6 +317,7 @@ int main(int argc, char* argv[]) {
         {"--pullback", &params.implicit_pullback},
         {"--foot-softness", &params.implicit_foot_softness},
         {"--blend-power", &params.implicit_blend_power},
+        {"--deviation-threshold", &params.implicit_deviation_threshold},
         {"--cut-fade", &params.implicit_cut_fade},
         {"--line-order", &line_order},
         {"--parabola-order", &parabola_order},
@@ -478,9 +485,10 @@ int main(int argc, char* argv[]) {
                                                       : libcdgbs::TemplatePatchOptions::Kind::Template;
             continue;
         }
-        if (arg == "--foot-s" || arg == "--blended-s" || arg == "--confocal-s") {
+        if (arg == "--foot-s" || arg == "--blended-s" || arg == "--confocal-s" || arg == "--confocal-bezier-s") {
             params.implicit_side_parameter = arg == "--foot-s" ? libcdgbs::SimpleDomain::SideParameter::Foot
                                              : arg == "--confocal-s" ? libcdgbs::SimpleDomain::SideParameter::Confocal
+                                             : arg == "--confocal-bezier-s" ? libcdgbs::SimpleDomain::SideParameter::ConfocalBezier
                                                                : libcdgbs::SimpleDomain::SideParameter::Blended;
             continue;
         }

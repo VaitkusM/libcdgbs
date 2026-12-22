@@ -228,6 +228,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::implicit_foot_softness = params.implicit_foot_softness;
   SurfGBS::implicit_arc_length = params.implicit_arc_length;
   SurfGBS::implicit_blend_power = params.implicit_blend_power;
+  SurfGBS::implicit_deviation_threshold = params.implicit_deviation_threshold;
   SurfGBS::implicit_cut_fade = params.implicit_cut_fade;
   SurfGBS::implicit_line_blend_order = params.implicit_line_blend_order;
   SurfGBS::implicit_parabola_blend_order = params.implicit_parabola_blend_order;
@@ -1175,6 +1176,27 @@ bool SurfGBS::compute_domain_mesh()
   return true;
 }
 
+SimpleDomain::ParameterOptions SurfGBS::implicit_parameter_options() const
+{
+  SimpleDomain::ParameterOptions options;
+  options.distance = implicit_distance;
+  options.line_distance = implicit_line_distance;
+  options.pullback = implicit_pullback;
+  options.side_parameter = implicit_side_parameter;
+  options.foot_softness = implicit_foot_softness;
+  options.arc_length = implicit_arc_length;
+  options.blend_power = implicit_blend_power;
+  options.deviation_threshold = implicit_deviation_threshold;
+  options.cut_fade = implicit_cut_fade;
+  options.line_blend_order = implicit_line_blend_order;
+  options.parabola_blend_order = implicit_parabola_blend_order;
+  options.cut_fade_order = implicit_cut_fade_order;
+  if (options.side_parameter == SimpleDomain::SideParameter::ConfocalBezier) {
+    options.side_deviation = simple_domain_shape.sideDeviations(options);
+  }
+  return options;
+}
+
 bool SurfGBS::compute_implicit_parameters(std::string* why)
 {
   std::vector<std::vector<std::vector<double> > > s_new, h_new;
@@ -1217,18 +1239,8 @@ bool SurfGBS::implicit_parameters_at_vertices(std::vector<std::vector<std::vecto
     }
   }
 
-  SimpleDomain::ParameterOptions options;
-  options.distance = implicit_distance;
-  options.line_distance = implicit_line_distance;
-  options.pullback = implicit_pullback;
-  options.side_parameter = implicit_side_parameter;
-  options.foot_softness = implicit_foot_softness;
-  options.arc_length = implicit_arc_length;
-  options.blend_power = implicit_blend_power;
-  options.cut_fade = implicit_cut_fade;
-  options.line_blend_order = implicit_line_blend_order;
-  options.parabola_blend_order = implicit_parabola_blend_order;
-  options.cut_fade_order = implicit_cut_fade_order;
+  // (With the deviations of the sides, which are found once for the domain.)
+  const SimpleDomain::ParameterOptions options = implicit_parameter_options();
   const std::vector<std::array<double, 2> > widths =
     h_widths_in_effect() ? h_widths[0] : std::vector<std::array<double, 2> >();
   const std::vector<size_t> hole_sides(num_sides.begin() + 1, num_sides.end());

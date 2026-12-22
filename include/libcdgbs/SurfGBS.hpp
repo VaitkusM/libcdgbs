@@ -222,6 +222,9 @@ namespace libcdgbs {
         /// (with implicit_side_parameter Foot or Confocal).
         bool implicit_arc_length = false;
         double implicit_blend_power = 1.0;
+        /// See SimpleDomain::ParameterOptions::deviation_threshold (with
+        /// implicit_side_parameter ConfocalBezier).
+        double implicit_deviation_threshold = 0.2;
         /// See SimpleDomain::ParameterOptions::cut_fade: the h-widths of
         /// the implicit parameters taken up gradually between 1 and
         /// 1 - implicit_cut_fade, so that h does not jump when a width
@@ -413,6 +416,7 @@ namespace libcdgbs {
     double implicit_foot_softness = 0.5;
     bool implicit_arc_length = false;
     double implicit_blend_power = 1.0;
+    double implicit_deviation_threshold = 0.2;
     double implicit_cut_fade = 0.0;
     int implicit_line_blend_order = 2;
     int implicit_parabola_blend_order = 2;
@@ -436,6 +440,12 @@ namespace libcdgbs {
     /// False, with both unchanged and the reason in @p why, if they cannot
     /// be computed. compute_local_parameters calls this.
     bool compute_implicit_parameters(std::string* why = nullptr);
+    /// The options the implicit parameters are computed with, as the
+    /// settings above say; with SideParameter::ConfocalBezier the
+    /// deviations of the sides of simple_domain_shape are part of them
+    /// (SimpleDomain::ParameterOptions::side_deviation: they say which
+    /// sides take the confocal form).
+    SimpleDomain::ParameterOptions implicit_parameter_options() const;
     /// What the implicit parameters are formed from at every vertex of the
     /// domain mesh (details[vertex]: the distances from the curves of the
     /// simplified domain and the weights, see

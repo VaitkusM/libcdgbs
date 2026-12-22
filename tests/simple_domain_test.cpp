@@ -1172,6 +1172,258 @@ void testConfocalParameter() {
 
 // ParameterOptions::cut_fade: the h-widths taken up gradually, so that h
 // does not jump when a width drops below 1.
+// SideParameter::ConfocalBezier (after the note "Konfokalis s koordinata", v2.8): the blended s
+// with the confocal parameter mixed in, by the weight 2 sA (1 - sA), on the sides whose blended
+// s is far from the parameter of the side.
+void testConfocalBezier() {
+    using Side = SimpleDomain::SideParameter;
+    const std::vector<SimpleDomain::HWidth> none;
+    // A hairpin: a deep parabolic notch between two short sides of a wide domain -- along most
+    // of the notch both short neighbours are far, and the blended s hardly changes.
+    const Vec3 a(-2, 0, 0), b(-1, 0, 0), c(1, 0, 0), d(2, 0, 0), e(12, 16, 0), f(-12, 16, 0), top(0, 20, 0);
+    for (const bool clockwise : {false, true}) {
+        for (const bool with_hole : {false, true}) {
+            const std::string name = std::string("confocal Bezier") + (clockwise ? ", clockwise" : "") + (with_hole ? ", with a hole" : "");
+            std::vector<Loop> loops = {{line(a, b, 8), bezier(b, top, c, 40), line(c, d, 8), line(d, e, 16), line(e, f, 16), line(f, a, 16)}};
+            if (clockwise) { loops[0] = reversed(loops[0]); }
+            if (with_hole) { loops.push_back(ellipse(-6.5, 11, 1.5, 1.5, 3, 12, clockwise ? 1.0 : -1.0)); }
+            SimpleDomain shape;
+            std::string why;
+            check(shape.fit(loops, {}, &why), name + ": fitted (" + why + ")");
+            const std::size_t n = shape.sides.size();
+            if (n != 6) { continue; }
+            const std::size_t notch = clockwise ? 4 : 1;
+            check(shape.sides[notch].parabola, name + ": the notch is a parabola");
+            const std::vector<std::size_t> hole_sides(with_hole ? 1 : 0, 3);
+            for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
+                const std::string with = name + " (distance " + std::to_string(int(distance)) + ")";
+                SimpleDomain::ParameterOptions blended, bezier_s;
+                blended.distance = bezier_s.distance = distance;
+                bezier_s.side_parameter = Side::ConfocalBezier;
+                check(bezier_s.deviation_threshold == 0.2, with + ": the threshold of the note by default");
+
+                // The deviations: by their definition, from the distances the details give.
+                const std::vector<double> deviation = shape.sideDeviations(bezier_s);
+                check(deviation.size() == n, with + ": a deviation per side");
+                if (deviation.size() != n) { continue; }
+                double off_definition = 0;
+                for (std::size_t i = 0; i < n; ++i) {
+                    double delta = 0;
+                    for (int k = 1; k <= 15; ++k) {
+                        Params s, h;
+                        SimpleDomain::ParameterDetails details;
+                        const double t = k / 16.0;
+                        if (!shape.computeParameters(shape.sides[i].eval(t), none, hole_sides, blended, s, h, nullptr, &details)) {
+                            check(false, with + ": parameters on a side");
+                            continue;
+                        }
+                        const double before = details.distance[(i + n - 1) % n], after = details.distance[(i + 1) % n];
+                        delta = std::max(delta, std::abs(before / (before + after) - t));
+                    }
+                    off_definition = std::max(off_definition, std::abs(delta - deviation[i]));
+                    check(deviation[i] >= 0 && deviation[i] < 1, with + ": a deviation in [0, 1)");
+                }
+                checkNear(off_definition, 0, 1e-12, with + ": the deviations are the largest | sA - t | on the sides");
+                check(deviation[notch] > 0.2, with + ": (the case) the notch is above the threshold: " + std::to_string(deviation[notch]));
+                std::size_t below = 0;
+                for (const double delta : deviation) { below += delta <= 0.2 ? 1 : 0; }
+                check(below >= 1, with + ": (the case) some side is below it");
+                // (The same whichever way the perimeter runs. Not looked at with the Euclidean distance,
+                // which takes the root of a parabola with the smallest parameter: it depends on the
+                // direction of the side where two points of an arc are equally near.)
+                if (clockwise && distance != Distance::Euclidean) {
+                    std::vector<Loop> other = loops;
+                    other[0] = reversed(loops[0]);
+                    SimpleDomain mirrored_shape;
+                    if (mirrored_shape.fit(other)) {
+                        const std::vector<double> there = mirrored_shape.sideDeviations(bezier_s);
+                        double off = 0;
+                        for (std::size_t i = 0; i < n && there.size() == n; ++i) { off = std::max(off, std::abs(there[n - 1 - i] - deviation[i])); }
+                        checkNear(off, 0, 1e-9, with + ": the same deviations the other way round");
+                    }
+                }
+
+                // The confocal parameter of the note, from the control points of a parabola:
+                //   tau = tV + x / sqrt(2 |a| (r - y)), about the focus, y along the axis.
+                const auto tauOf = [&](std::size_t i, const Vec3& X) {
+                    const SimpleDomain::Side& side = shape.sides[i];
+                    if (!side.parabola) {
+                        const Vec3 along = side.points[2] - side.points[0];
+                        return (X - side.points[0]).dot(along) / along.squaredNorm();
+                    }
+                    const Vec3 A = side.points[0] - 2 * side.points[1] + side.points[2], B = 2 * (side.points[1] - side.points[0]);
+                    const double tV = -A.dot(B) / (2 * A.squaredNorm());
+                    const Vec3 V = side.points[0] + B * tV + A * tV * tV, ah = A.normalized();
+                    const double Rv = (B + 2 * tV * A).squaredNorm() / (2 * A.norm());
+                    const Vec3 F = V + 0.5 * Rv * ah;
+                    Vec3 eh(-ah[1], ah[0], 0);
+                    if (eh.dot(B) < 0) { eh = -eh; }
+                    const double r = (X - F).norm(), y = (X - F).dot(ah), x = (X - F).dot(eh);
+                    return tV + x / std::sqrt(2 * A.norm() * (r - y));
+                };
+
+                // Inside the domain, for three thresholds: the default, one that all sides are
+                // above, and one that none is.
+                for (const double threshold : {0.2, -1.0, 1.0}) {
+                    const std::string at = with + ", threshold " + std::to_string(threshold);
+                    bezier_s.deviation_threshold = threshold;
+                    bezier_s.side_deviation.clear();
+                    SimpleDomain::ParameterOptions given = bezier_s;
+                    given.side_deviation = deviation;
+                    bool same_h = true, formula = true, kept = true, in_range = true, given_same = true, holes_same = true;
+                    double off_tau = 0, largest_change = 0;
+                    std::size_t points = 0, mixed = 0;
+                    for (int ix = -23; ix <= 23; ++ix) {
+                        for (int iy = 1; iy <= 31; ++iy) {
+                            const Vec3 p(0.5 * ix, 0.5 * iy, 0);
+                            Params sb, hb, s, h, sg, hg;
+                            SimpleDomain::ParameterDetails details_b, details;
+                            if (!shape.computeParameters(p, none, hole_sides, blended, sb, hb, nullptr, &details_b)) { continue; }
+                            // (Inside: off every side and the hole.)
+                            bool inside = p[1] < 15.9 && std::abs(p[0]) < 2 + 10 * p[1] / 16 - 0.1;
+                            // (Not in the notch: under the arc y = 10 (1 - x^2), which is outside the domain.)
+                            inside = inside && !(std::abs(p[0]) < 1.1 && p[1] < 10 * (1 - p[0] * p[0]) + 0.3);
+                            for (const double dist : details_b.distance) { inside = inside && dist > 0.05; }
+                            if (!inside) { continue; }
+                            const bool ok = shape.computeParameters(p, none, hole_sides, bezier_s, s, h, nullptr, &details) &&
+                                            shape.computeParameters(p, none, hole_sides, given, sg, hg);
+                            check(ok && details.foot.size() == n && details.foot_weight.size() == n, at + ": parameters inside");
+                            if (!ok || details.foot.size() != n) { continue; }
+                            ++points;
+                            same_h = same_h && h == hb;
+                            given_same = given_same && s == sg && h == hg;
+                            if (with_hole) { holes_same = holes_same && s[1] == sb[1]; }
+                            for (std::size_t i = 0; i < n; ++i) {
+                                const double sA = sb[0][i];
+                                in_range = in_range && s[0][i] >= 0 && s[0][i] <= 1;
+                                if (!(deviation[i] > threshold)) {
+                                    kept = kept && s[0][i] == sA && details.foot_weight[i] == 0 && details.foot[i] == 0;
+                                    continue;
+                                }
+                                ++mixed;
+                                const double w = 2 * sA * (1 - sA), tau = details.foot[i];
+                                formula = formula && details.foot_weight[i] == w &&
+                                          std::abs(std::clamp((1 - w) * sA + w * tau, 0.0, 1.0) - s[0][i]) <= 1e-15;
+                                off_tau = std::max(off_tau, std::abs(tau - tauOf(i, p)));
+                                largest_change = std::max(largest_change, std::abs(s[0][i] - sA));
+                            }
+                        }
+                    }
+                    check(points > 200, at + ": (the case) points inside: " + std::to_string(points));
+                    check(same_h, at + ": h is not touched");
+                    check(in_range, at + ": s in [0, 1]");
+                    check(kept, at + ": the sides at or below the threshold keep the blended s, to the last bit");
+                    check(formula, at + ": the sides above it have (1 - w) sA + w tau, w = 2 sA (1 - sA)");
+                    checkNear(off_tau, 0, 1e-9, at + ": tau is the confocal parameter of the note (the projection, for a line)");
+                    check(given_same, at + ": the same with the deviations given as when they are found");
+                    check(holes_same, at + ": the s of a hole is not touched");
+                    if (threshold >= 1.0) { check(mixed == 0, at + ": no side takes the confocal form"); }
+                    if (threshold < 0.0) { check(mixed == points * n, at + ": every side takes it"); }
+                    if (threshold == 0.2) { check(largest_change > 0.05, at + ": (the case) s changes: " + std::to_string(largest_change)); }
+                }
+
+                // On the boundary, with every side in the confocal form: 0 on the side before
+                // and 1 on the side after, exactly; on the side itself tau is its parameter, and
+                // s - t = (1 - w) (sA - t).
+                bezier_s.deviation_threshold = -1.0;
+                bezier_s.side_deviation.clear();
+                bool ends = true, own = true;
+                double off_arc = 0;
+                for (std::size_t i = 0; i < n; ++i) {
+                    for (int k = 0; k <= 16; ++k) {
+                        const double u = k / 16.0;
+                        SimpleDomain::On on;
+                        on.side = i;
+                        on.u = u;
+                        Params s, h, sb, hb;
+                        SimpleDomain::ParameterDetails details;
+                        const Vec3 q = shape.sides[i].eval(u);
+                        if (!shape.computeParameters(q, none, hole_sides, bezier_s, s, h, &on, &details) ||
+                            !shape.computeParameters(q, none, hole_sides, blended, sb, hb, &on)) {
+                            check(false, with + ": parameters on the boundary");
+                            continue;
+                        }
+                        // (At a corner the sides before and after it both vanish in their own s: left out.)
+                        if (k > 0 && k < 16) {
+                            ends = ends && s[0][(i + 1) % n] == 0.0 && s[0][(i + n - 1) % n] == 1.0;
+                            const double sA = sb[0][i], w = 2 * sA * (1 - sA);
+                            own = own && details.foot[i] == u && std::abs((s[0][i] - u) - (1 - w) * (sA - u)) <= 1e-14;
+                        }
+                    }
+                    // Next to the side tau is the parameter of the side: the confocal parabolas leave it there.
+                    for (int k = 1; k < 16; ++k) {
+                        const double t = k / 16.0;
+                        const SimpleDomain::Side& side = shape.sides[i];
+                        const Vec3 v = 2 * (1 - t) * (side.points[1] - side.points[0]) + 2 * t * (side.points[2] - side.points[1]);
+                        const Vec3 p = side.eval(t) + 1e-4 * Vec3((Vec3(-v[1], v[0], 0) * shape.perimeter_inward).normalized());
+                        Params s, h;
+                        SimpleDomain::ParameterDetails details;
+                        if (shape.computeParameters(p, none, hole_sides, bezier_s, s, h, nullptr, &details)) { off_arc = std::max(off_arc, std::abs(details.foot[i] - t)); }
+                    }
+                }
+                check(ends, with + ": s is 0 on the side before and 1 on the side after, exactly");
+                check(own, with + ": on the side itself tau is its parameter, and s - t = (1 - w)(sA - t)");
+                checkNear(off_arc, 0, 1e-6, with + ": next to a side tau is the parameter of the side");
+
+                // Deviations of another size than the sides: refused.
+                {
+                    SimpleDomain::ParameterOptions wrong = bezier_s;
+                    wrong.side_deviation.assign(n + 1, 0.5);
+                    Params s, h;
+                    check(!shape.computeParameters(Vec3(5, 8, 0), none, hole_sides, wrong, s, h), with + ": deviations of another size are refused");
+                }
+            }
+        }
+    }
+
+    // In SurfGBS: the examples are evaluated with it, with the threshold of the note and with
+    // every side in the confocal form; the parameters are in [0, 1], and the boundary vertices
+    // of a side have the s of their neighbours 1 and 0.
+    for (const char* example : {"DoubleVB.gbs", "Pocket.cgb", "VShape_hole.mgbs", "pd-pocket.mgbs", "patch-1.mgbs", "threeloops.mlp"}) {
+        for (const double threshold : {0.2, -1.0}) {
+            const std::string name = std::string(example) + " (confocal Bezier s, threshold " + std::to_string(threshold) + ")";
+            SurfGBS::InputParams params;
+            params.implicit_parameters = true;
+            params.implicit_side_parameter = Side::ConfocalBezier;
+            params.implicit_deviation_threshold = threshold;
+            SurfGBS surf;
+            check(read(surf, example, params), name + ": read");
+            const bool ok = surf.compute_domain_boundary() && surf.compute_domain_mesh() && surf.compute_local_parameters() &&
+                            surf.compute_blend_functions() && surf.evaluate_mesh(surf.meshSurface, true, SurfGBS::GBS);
+            check(ok && surf.implicit_parameters_applied, name + ": the patch is evaluated (" + surf.implicit_parameters_problem + ")");
+            if (!ok || !surf.implicit_parameters_applied) { continue; }
+            const SimpleDomain::ParameterOptions options = surf.implicit_parameter_options();
+            check(options.side_parameter == Side::ConfocalBezier && options.deviation_threshold == threshold &&
+                      options.side_deviation.size() == surf.num_sides[0] &&
+                      options.side_deviation == surf.simple_domain_shape.sideDeviations(options),
+                  name + ": the options have the deviations of the sides");
+            bool sound = true, finite = true;
+            for (std::size_t v = 0; v < surf.meshDomain.n_vertices(); ++v) {
+                for (std::size_t side = 0; side < surf.num_sides[0]; ++side) {
+                    const double s = surf.s_coords[v][0][side], h = surf.h_coords[v][0][side];
+                    sound = sound && s >= 0 && s <= 1 && h >= 0 && h <= 1;
+                }
+            }
+            for (const auto v : surf.meshSurface.vertices()) {
+                const auto q = surf.meshSurface.point(v);
+                finite = finite && std::isfinite(q[0]) && std::isfinite(q[1]) && std::isfinite(q[2]);
+            }
+            check(sound, name + ": all parameters of the perimeter are in [0, 1]");
+            check(finite, name + ": the patch is finite");
+            bool ends = true;
+            const std::size_t n = surf.num_sides[0];
+            for (std::size_t side = 0; side < n; ++side) {
+                const auto& vertices = surf.domain_boundary_vertices[0][side];
+                for (std::size_t i = 1; i + 1 < vertices.size(); ++i) {
+                    const std::size_t v = std::size_t(vertices[i].idx());
+                    ends = ends && surf.s_coords[v][0][(side + 1) % n] == 0.0 && surf.s_coords[v][0][(side + n - 1) % n] == 1.0;
+                }
+            }
+            check(ends, name + ": on a side, s of the next side is 0 and of the one before 1");
+        }
+    }
+}
+
 void testCutFade() {
     check(SimpleDomain::ParameterOptions().cut_fade == 0.0 && SurfGBS::InputParams().implicit_cut_fade == 0.0,
           "cut fade: off by default");
@@ -1866,6 +2118,7 @@ int main() {
     testFootParameter();
     testFitAndArcLength();
     testConfocalParameter();
+    testConfocalBezier();
     testCutFade();
     testLineDistance();
     testBlendOrders();

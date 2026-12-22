@@ -292,6 +292,42 @@ except on the axis of the parabola beyond its focus, inside the hollow of
 the arc, across which it jumps. For a straight side it is the projection on
 the line, as with Foot.
 
+**Confocal Bezier** (`--confocal-bezier-s`; after the note *Konfokális s
+koordináta*, v2.8, 2026). The blended `s`, corrected only on the sides where
+it runs badly, and there by a weight that is a function of the blended `s`
+itself. With `sA` the blended `s` of the side and `tau` the confocal
+parameter above, taken as it is, beyond [0, 1] too (for a straight side the
+projection on its line):
+
+    s = (1 - w) sA + w tau,     w = 2 sA (1 - sA)
+
+This is the quadratic Bernstein form in `sA` with the values `sA`, `tau`,
+`sA`. On the two neighbours `sA` is 0 and 1, `w` vanishes, and `s` is 0 and 1
+exactly, whatever `tau` is there; near them `s` runs as the blended `s`
+does; half way between them it is half way to the confocal parameter. `tau`
+is not clamped: clamping would leave a bend in `s` along the confocal
+parabolas `tau = 0` and `tau = 1`, and it is not needed, since `s` stays in
+[0, 1] as long as `1 - sqrt(2) <= tau <= sqrt(2)` (beyond that `s` itself is
+clamped).
+
+Which sides take this form is decided once for a side and a domain. The
+blended `s` is measured on the side itself against the parameter of the
+side,
+
+    delta = max over t = 1/16 ... 15/16 of | sA(side(t)) - t |
+
+with the distances that are in use (`SimpleDomain::sideDeviations`), and a
+side whose `delta` is above `implicit_deviation_threshold`
+(`--deviation-threshold`, 0.2) takes the confocal form; the others keep the
+blended `s`. So `s` never jumps within a domain, but the whole `s` of a side
+changes when its `delta` crosses the threshold as the domain is edited. On
+the side itself `s - t = (1 - w)(sA - t)`: since `w` is at most 1/2 there,
+the deviation of the blended `s` is reduced, to between a half and all of
+what it was, not removed. Foot softness, arc length and blend power are not
+used by this form. Of the examples none has a side above 0.2 (the largest
+are 0.17 and 0.19, the U-shaped sides of `DoubleVB.gbs` and `Pocket.cgb`);
+`SurfGBS::implicit_parameter_options()` gives the deviations of a patch.
+
 Three further settings apply to Foot and Confocal:
 
 | Field | Option | Default | Meaning |
