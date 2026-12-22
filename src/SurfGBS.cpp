@@ -229,6 +229,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::implicit_arc_length = params.implicit_arc_length;
   SurfGBS::implicit_blend_power = params.implicit_blend_power;
   SurfGBS::implicit_shepard_power = params.implicit_shepard_power;
+  SurfGBS::implicit_reparameterization = params.implicit_reparameterization;
   SurfGBS::implicit_deviation_threshold = params.implicit_deviation_threshold;
   SurfGBS::implicit_cut_fade = params.implicit_cut_fade;
   SurfGBS::implicit_angle_weighted_corners = params.implicit_angle_weighted_corners;
@@ -1198,6 +1199,24 @@ SimpleDomain::ParameterOptions SurfGBS::implicit_parameter_options() const
   if (options.side_parameter == SimpleDomain::SideParameter::ConfocalBezier ||
       options.side_parameter == SimpleDomain::SideParameter::ConfocalShepard) {
     options.side_deviation = simple_domain_shape.sideDeviations(options);
+  }
+  // The re-parameterization of s: the functions of the sides, fitted once. (For the parameter
+  // of the boundary curves: what it is at the samples of the sides of the domain.)
+  options.reparameterization = implicit_reparameterization;
+  if (options.reparameterization != SimpleDomain::Reparameterization::None) {
+    const size_t sides = simple_domain_shape.sides.size();
+    if (options.reparameterization == SimpleDomain::Reparameterization::Ribbon && !domain_boundary_params.empty() &&
+        domain_boundary_params[0].size() == sides) {
+      options.ribbon_parameter.assign(sides, {});
+      for (size_t side = 0; side < sides; ++side) {
+        const auto& params = domain_boundary_params[0][side];
+        if (params.size() < 2) { continue; }
+        for (size_t i = 0; i < params.size(); ++i) {
+          options.ribbon_parameter[side].push_back({simple_domain_shape.sampleParameter(side, i, params.size() - 1), params[i]});
+        }
+      }
+    }
+    options.side_spline = simple_domain_shape.sideSplines(options);
   }
   return options;
 }

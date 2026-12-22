@@ -306,6 +306,39 @@ struct SimpleDomain {
     Smooth
   };
 
+  /// What s of a side is brought to on the side itself by
+  /// ParameterOptions::reparameterization.
+  enum class Reparameterization {
+    /// s is left as SideParameter makes it.
+    None,
+    /// The parameter of the side's own curve (of a parabola its Bezier
+    /// parameter, of a straight side the fraction of its length).
+    Parabola,
+    /// The arc length along the side as a fraction of its length.
+    ArcLength,
+    /// The parameter of the boundary curve that the side stands for (of
+    /// the ribbon): ParameterOptions::ribbon_parameter.
+    Ribbon
+  };
+
+  /// The function of one variable that re-parameterizes the s of one side:
+  /// a cubic B-spline g on [0, 1] with uniform knots (twice continuously
+  /// differentiable), g(0) = 0 and g(1) = 1; s becomes g(s).
+  struct SideSpline {
+    /// The control values of g, at least four (their number less three is
+    /// the number of its spans); empty if there is none.
+    std::vector<double> coefficients;
+    /// Whether the side has one: not if its s does not rise all along the
+    /// side from 0 to 1 (then no function of s gives the parameter wanted),
+    /// or if the fitted g does not rise.
+    bool applied = false;
+    /// How far g(s) is, at worst, from the parameter wanted at the samples
+    /// of the side it was fitted to.
+    double residual = 0.0;
+    /// g at @p s (taken within [0, 1]).
+    double eval(double s) const;
+  };
+
   struct ParameterOptions {
     Distance distance = Distance::Radial;
     LineDistance line_distance = LineDistance::Smooth;
@@ -374,6 +407,29 @@ struct SimpleDomain {
     /// 1 - cut_fade and below are as with cut_fade = 0 (the default: off).
     /// From 0 to 1.
     double cut_fade = 0.0;
+    /// s of every side of the perimeter re-parameterized, whatever
+    /// SideParameter it is: s becomes g(s) with a function g of one
+    /// variable per side (SideSpline), fitted so that ON the side itself
+    /// g(s) is the parameter chosen here -- the s of the side is sampled
+    /// along the side at 65 points, and g is the least-squares fit, with
+    /// g(0) = 0 and g(1) = 1, of the parameter wanted there against it.
+    /// On the two neighbours s stays 0 and 1 exactly; inside the domain the
+    /// lines of constant s are the same lines, with other values. A side
+    /// whose s does not rise all along it (the blended s of a side that
+    /// turns far can stall or fall back) has no such function and keeps
+    /// its s: SideSpline::applied says so. None by default.
+    Reparameterization reparameterization = Reparameterization::None;
+    /// The functions of the sides for these options, as sideSplines() gives
+    /// them. As side_deviation: they belong to the domain; given here they
+    /// save computeParameters fitting them at every point, which it does
+    /// if this is empty. Of another size than the number of sides:
+    /// computeParameters fails.
+    std::vector<SideSpline> side_spline;
+    /// Reparameterization::Ribbon: per side of the perimeter, the parameter
+    /// of the boundary curve at parameters of the side's own curve: pairs
+    /// {u, parameter}, u rising from 0 to 1 (between them it is taken
+    /// linearly). A side without pairs has u itself.
+    std::vector<std::vector<std::array<double, 2> > > ribbon_parameter;
     /// The weight of a corner of the perimeter taken by the angle under
     /// which the point sees the corner's two sides. With g[j] the gradient
     /// of the distance from side j at the point -- the direction away from
@@ -544,6 +600,12 @@ struct SimpleDomain {
   /// whole sides, whatever the h-widths). In [0, 1). Empty for a perimeter
   /// of fewer than three sides.
   std::vector<double> sideDeviations(const ParameterOptions& options) const;
+
+  /// ParameterOptions::reparameterization: the function g of every side of
+  /// the perimeter for @p options (its side_spline is not read; with
+  /// Reparameterization::None, and for a perimeter of fewer than three
+  /// sides, nothing).
+  std::vector<SideSpline> sideSplines(const ParameterOptions& options) const;
 };
 
 /// Whether @p loops bound a domain: every loop is a simple polygon that

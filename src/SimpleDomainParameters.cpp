@@ -959,7 +959,140 @@ std::vector<Piece> dividedPerimeter(const std::vector<EdgeCurve>& boundaries, st
   return result;
 }
 
+// ---- The re-parameterization of s (ParameterOptions::reparameterization) ---
+
+// The cubic B-spline basis functions that are not zero at x in [0, 1] for
+// `spans` uniform spans with clamped ends: values[0..3] belong to the
+// coefficients first .. first + 3.
+void cubicBasis(double x, std::size_t spans, std::size_t& first, std::array<double, 4>& values) {
+  const double scaled = std::clamp(x, 0.0, 1.0) * double(spans);
+  std::size_t span = std::min(std::size_t(scaled), spans - 1);
+  // The knots: 0 four times, 1 / spans ... (spans - 1) / spans, 1 four times; in units of a span.
+  const auto knot = [&](std::size_t k) { return double(std::clamp<long>(long(k) - 3, 0, long(spans))); };
+  const std::size_t i = span + 3;  // the knot interval [knot(i), knot(i + 1))
+  std::array<double, 4> left{}, right{};
+  values = {1.0, 0.0, 0.0, 0.0};
+  for (std::size_t j = 1; j <= 3; ++j) {
+    left[j] = scaled - knot(i + 1 - j);
+    right[j] = knot(i + j) - scaled;
+    double saved = 0.0;
+    for (std::size_t r = 0; r < j; ++r) {
+      const double temp = values[r] / (right[r + 1] + left[j - r]);
+      values[r] = saved + right[r + 1] * temp;
+      saved = left[j - r] * temp;
+    }
+    values[j] = saved;
+  }
+  first = span;
+}
+
+const std::size_t kSplineSpans = 16, kSplineSamples = 64;
+
+// The functions of the sides: see ParameterOptions::reparameterization.
+std::vector<SimpleDomain::SideSpline> splinesOf(const SimpleDomain& domain, const SimpleDomain::ParameterOptions& options) {
+  using Target = SimpleDomain::Reparameterization;
+  const std::size_t n = domain.sides.size();
+  std::vector<SimpleDomain::SideSpline> result;
+  if (options.reparameterization == Target::None || n < 3) { return result; }
+  result.resize(n);
+  // The s as it is without this, on the sides themselves.
+  SimpleDomain::ParameterOptions plain = options;
+  plain.reparameterization = Target::None;
+  plain.side_spline.clear();
+  const std::vector<std::size_t> hole_sides(domain.holes.size(), 1);
+  const std::size_t count = kSplineSpans + 3;
+  for (std::size_t i = 0; i < n; ++i) {
+    std::vector<double> current, wanted;
+    bool rising = true;
+    for (std::size_t k = 0; k <= kSplineSamples && rising; ++k) {
+      const double t = double(k) / double(kSplineSamples);
+      const SimpleDomain::On on{0, i, t};
+      std::vector<std::vector<double> > s, h;
+      if (!domain.computeParameters(domain.sides[i].eval(t), {}, hole_sides, plain, s, h, &on)) {
+        rising = false;
+        break;
+      }
+      double target = t;
+      if (options.reparameterization == Target::ArcLength) { target = domain.sides[i].arcFraction(t); }
+      if (options.reparameterization == Target::Ribbon && i < options.ribbon_parameter.size() && options.ribbon_parameter[i].size() >= 2) {
+        const auto& pairs = options.ribbon_parameter[i];
+        std::size_t j = 0;
+        while (j + 2 < pairs.size() && pairs[j + 1][0] < t) { ++j; }
+        const double width = pairs[j + 1][0] - pairs[j][0];
+        const double part = width > 0 ? std::clamp((t - pairs[j][0]) / width, 0.0, 1.0) : 0.0;
+        target = pairs[j][1] + part * (pairs[j + 1][1] - pairs[j][1]);
+      }
+      // (Rising all along: no function of s otherwise. Within rounding.)
+      if (!current.empty() && !(s[0][i] >= current.back() - 1e-12)) { rising = false; }
+      current.push_back(s[0][i]);
+      wanted.push_back(target);
+    }
+    if (!rising || current.size() != kSplineSamples + 1 || std::abs(current.front()) > 1e-9 || std::abs(current.back() - 1) > 1e-9) { continue; }
+    // Least squares for the coefficients between the first (0) and the last (1), with a
+    // little of the second differences of the coefficients, which settles the spans that the
+    // samples of s leave empty (where s jumps ahead along the side).
+    const std::size_t unknowns = count - 2;
+    Eigen::MatrixXd A = Eigen::MatrixXd::Zero(unknowns, unknowns);
+    Eigen::VectorXd b = Eigen::VectorXd::Zero(unknowns);
+    const auto add = [&](const std::array<double, 4>& values, std::size_t first, std::size_t terms, double right_side, double weight) {
+      // A row sum over j of values[j] c[first + j] = right_side, with c[0] = 0 and c[count - 1] = 1 known.
+      double rhs = right_side;
+      for (std::size_t j = 0; j < terms; ++j) {
+        if (first + j == count - 1) { rhs -= values[j]; }
+      }
+      for (std::size_t j = 0; j < terms; ++j) {
+        const std::size_t cj = first + j;
+        if (cj == 0 || cj == count - 1) { continue; }
+        b[long(cj - 1)] += weight * values[j] * rhs;
+        for (std::size_t l = 0; l < terms; ++l) {
+          const std::size_t cl = first + l;
+          if (cl == 0 || cl == count - 1) { continue; }
+          A(long(cj - 1), long(cl - 1)) += weight * values[j] * values[l];
+        }
+      }
+    };
+    for (std::size_t k = 0; k <= kSplineSamples; ++k) {
+      std::size_t first = 0;
+      std::array<double, 4> values{};
+      cubicBasis(current[k], kSplineSpans, first, values);
+      add(values, first, 4, wanted[k], 1.0);
+    }
+    for (std::size_t j = 0; j + 2 < count; ++j) { add({1.0, -2.0, 1.0, 0.0}, j, 3, 0.0, 1e-6 * double(kSplineSamples)); }
+    const Eigen::VectorXd c = A.ldlt().solve(b);
+    SimpleDomain::SideSpline& spline = result[i];
+    spline.coefficients.assign(count, 0.0);
+    spline.coefficients.back() = 1.0;
+    bool sound = c.allFinite();
+    for (std::size_t j = 0; j < unknowns && sound; ++j) { spline.coefficients[j + 1] = c[long(j)]; }
+    // (g rises if its coefficients do.)
+    for (std::size_t j = 0; j + 1 < count && sound; ++j) { sound = spline.coefficients[j + 1] >= spline.coefficients[j] - 1e-9; }
+    if (!sound) {
+      spline = SimpleDomain::SideSpline();
+      continue;
+    }
+    spline.applied = true;
+    for (std::size_t k = 0; k <= kSplineSamples; ++k) { spline.residual = std::max(spline.residual, std::abs(spline.eval(current[k]) - wanted[k])); }
+  }
+  return result;
+}
+
 } // namespace
+
+double SimpleDomain::SideSpline::eval(double s) const {
+  if (coefficients.size() < 4) { return s; }
+  if (!(s > 0)) { return coefficients.front(); }
+  if (!(s < 1)) { return coefficients.back(); }
+  std::size_t first = 0;
+  std::array<double, 4> values{};
+  cubicBasis(s, coefficients.size() - 3, first, values);
+  double value = 0.0;
+  for (std::size_t j = 0; j < 4; ++j) { value += values[j] * coefficients[first + j]; }
+  return value;
+}
+
+std::vector<SimpleDomain::SideSpline> SimpleDomain::sideSplines(const ParameterOptions& options) const {
+  return splinesOf(*this, options);
+}
 
 std::vector<double> SimpleDomain::sideDeviations(const ParameterOptions& options) const {
   return deviationsOf(perimeterCurves(*this), options);
@@ -1265,6 +1398,17 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
     if (details) {
       details->foot[i] = foot;
       details->foot_weight[i] = lambda;
+    }
+  }
+
+  // ParameterOptions::reparameterization: s of every side through the function of the side.
+  if (options.reparameterization != Reparameterization::None) {
+    std::vector<SideSpline> fitted;
+    if (options.side_spline.empty()) { fitted = splinesOf(*this, options); }
+    const std::vector<SideSpline>& splines = options.side_spline.empty() ? fitted : options.side_spline;
+    if (splines.size() != n) { return false; }
+    for (std::size_t i = 0; i < n; ++i) {
+      if (splines[i].applied) { s[0][i] = std::clamp(splines[i].eval(s[0][i]), 0.0, 1.0); }
     }
   }
 

@@ -1672,6 +1672,199 @@ void testConfocalShepard() {
     }
 }
 
+// ParameterOptions::reparameterization: s of a side through a spline of one
+// variable, fitted so that on the side it is the parameter wanted.
+void testReparameterization() {
+    using Side = SimpleDomain::SideParameter;
+    using Target = SimpleDomain::Reparameterization;
+    check(SimpleDomain::ParameterOptions().reparameterization == Target::None &&
+              SurfGBS::InputParams().implicit_reparameterization == Target::None,
+          "re-parameterization: none by default");
+    const std::vector<SimpleDomain::HWidth> none;
+    // The square with a parabolic side, and the hairpin (a deep notch between two short sides,
+    // along which the blended s stalls).
+    const Vec3 a(-2, 0, 0), b(-1, 0, 0), c(1, 0, 0), d(2, 0, 0), e(12, 16, 0), f(-12, 16, 0), top(0, 20, 0);
+    const std::vector<std::vector<Loop>> shapes = {
+        square(3.0), {{line(a, b, 8), bezier(b, top, c, 40), line(c, d, 8), line(d, e, 16), line(e, f, 16), line(f, a, 16)}}};
+    for (std::size_t which = 0; which < shapes.size(); ++which) {
+        SimpleDomain shape;
+        check(shape.fit(shapes[which]), "re-parameterization: fitted");
+        const std::size_t n = shape.sides.size();
+        std::vector<Vec3> points;
+        if (which == 0) {
+            for (int ix = 1; ix < 20; ++ix) {
+                for (int iy = 4; iy < 20; ++iy) { points.push_back(Vec3(0.5 * ix, 0.5 * iy, 0)); }
+            }
+        } else {
+            for (const double x : {-9.0, -6.0, -4.0, 4.0, 6.0, 9.0}) {
+                for (const double y : {13.5, 12.0, 14.5}) { points.push_back(Vec3(x, y, 0)); }
+            }
+        }
+        check(SimpleDomain().sideSplines({}).empty() && shape.sideSplines({}).empty(), "re-parameterization: no functions without it");
+        struct Kind {
+            const char* name;
+            Side side;
+            double threshold;
+            bool arc;
+        };
+        const Kind kinds[] = {{"blended", Side::Blended, 0.2, false}, {"confocal Bezier on every side", Side::ConfocalBezier, -1.0, false},
+                              {"confocal Shepard on every side", Side::ConfocalShepard, -1.0, false},
+                              {"confocal by arc length", Side::Confocal, 0.2, true}, {"foot", Side::Foot, 0.2, false}};
+        for (const Kind& kind : kinds) {
+            for (const Target target : {Target::Parabola, Target::ArcLength, Target::Ribbon}) {
+                const std::string with = "re-parameterization, shape " + std::to_string(which) + ", " + kind.name + ", target " + std::to_string(int(target));
+                SimpleDomain::ParameterOptions plain;
+                plain.side_parameter = kind.side;
+                plain.deviation_threshold = kind.threshold;
+                plain.arc_length = kind.arc;
+                SimpleDomain::ParameterOptions options = plain;
+                options.reparameterization = target;
+                // (The parameter of a boundary curve that runs as the square of the side's own.)
+                if (target == Target::Ribbon) {
+                    options.ribbon_parameter.assign(n, {});
+                    for (std::size_t i = 0; i < n; ++i) {
+                        for (int k = 0; k <= 40; ++k) { options.ribbon_parameter[i].push_back({k / 40.0, (k / 40.0) * (k / 40.0)}); }
+                    }
+                }
+                const auto wanted = [&](std::size_t side, double t) {
+                    if (target == Target::Parabola) { return t; }
+                    if (target == Target::ArcLength) { return shape.sides[side].arcFraction(t); }
+                    // (Between the pairs given the parameter is taken linearly.)
+                    const int j = std::min(int(t * 40.0), 39);
+                    const double u0 = j / 40.0, u1 = (j + 1) / 40.0;
+                    return u0 * u0 + (t - u0) / (u1 - u0) * (u1 * u1 - u0 * u0);
+                };
+                const std::vector<SimpleDomain::SideSpline> splines = shape.sideSplines(options);
+                check(splines.size() == n, with + ": a function per side");
+                if (splines.size() != n) { continue; }
+                SimpleDomain::ParameterOptions given = options;
+                given.side_spline = splines;
+                double worst_residual = 0, beyond = 0, between = 0;
+                bool rises = true, ends = true, decided = true, exact = true;
+                std::size_t applied = 0;
+                for (std::size_t i = 0; i < n; ++i) {
+                    // Whether the s of the side rises all along it, at the samples the fit takes.
+                    bool rising = true;
+                    double before = -1;
+                    for (int k = 0; k <= 64; ++k) {
+                        const SimpleDomain::On on{0, i, k / 64.0};
+                        Params s0, h0;
+                        if (!shape.computeParameters(shape.sides[i].eval(k / 64.0), none, {}, plain, s0, h0, &on)) { rising = false; break; }
+                        rising = rising && s0[0][i] >= before - 1e-12;
+                        before = s0[0][i];
+                    }
+                    decided = decided && (splines[i].applied == rising || !splines[i].applied);
+                    if (!splines[i].applied) {
+                        // The side keeps its s.
+                        for (const Vec3& p : points) {
+                            Params s0, h0, s1, h1;
+                            exact = exact && shape.computeParameters(p, none, {}, plain, s0, h0) && shape.computeParameters(p, none, {}, given, s1, h1) &&
+                                    s1[0][i] == s0[0][i];
+                        }
+                        continue;
+                    }
+                    ++applied;
+                    worst_residual = std::max(worst_residual, splines[i].residual);
+                    ends = ends && splines[i].eval(0.0) == 0.0 && splines[i].eval(1.0) == 1.0 && splines[i].coefficients.size() >= 4;
+                    for (int k = 0; k < 400; ++k) { rises = rises && splines[i].eval((k + 1) / 400.0) >= splines[i].eval(k / 400.0) - 1e-12; }
+                    // On the side: the parameter wanted, at the samples of the fit within its residual,
+                    // and between them about as near; on the neighbours 0 and 1.
+                    for (int k = 0; k <= 128; ++k) {
+                        const double t = k / 128.0;
+                        const SimpleDomain::On on{0, i, t};
+                        Params s1, h1;
+                        if (!shape.computeParameters(shape.sides[i].eval(t), none, {}, given, s1, h1, &on)) { exact = false; continue; }
+                        const double off = std::abs(s1[0][i] - wanted(i, t));
+                        if (k % 2 == 0) { beyond = std::max(beyond, off - splines[i].residual); } else { between = std::max(between, off); }
+                        if (k > 0 && k < 128) { exact = exact && s1[0][(i + 1) % n] == 0.0 && s1[0][(i + n - 1) % n] == 1.0; }
+                    }
+                }
+                // Inside: s is the function of the s it was, h is what it was; the functions fitted
+                // on the spot are those given.
+                double composed = 0;
+                bool same_h = true, same = true, in_range = true;
+                for (const Vec3& p : points) {
+                    Params s0, h0, s1, h1, s2, h2;
+                    if (!shape.computeParameters(p, none, {}, plain, s0, h0) || !shape.computeParameters(p, none, {}, given, s1, h1) ||
+                        !shape.computeParameters(p, none, {}, options, s2, h2)) {
+                        exact = false;
+                        continue;
+                    }
+                    same_h = same_h && h1 == h0;
+                    same = same && s2 == s1;
+                    for (std::size_t i = 0; i < n; ++i) {
+                        in_range = in_range && s1[0][i] >= 0 && s1[0][i] <= 1;
+                        if (splines[i].applied) { composed = std::max(composed, std::abs(s1[0][i] - std::clamp(splines[i].eval(s0[0][i]), 0.0, 1.0))); }
+                    }
+                }
+                check(decided, with + ": a side whose s does not rise along it has no function");
+                check(applied > 0, with + ": sides with a function (" + std::to_string(applied) + " of " + std::to_string(n) + ")");
+                check(ends && rises, with + ": the functions go from 0 to 1 and rise");
+                check(beyond < 1e-9 && exact, with + ": on a side s is the parameter wanted within the residual of the fit, 0 and 1 for the neighbours");
+                check(worst_residual < 0.02 && between < 0.03, with + ": the fit is close (residual " + std::to_string(worst_residual) +
+                                                                   ", between the samples " + std::to_string(between) + ")");
+                check(composed < 1e-14 && in_range, with + ": inside, s is the function of the s it was, within [0, 1]");
+                check(same_h, with + ": h is not affected");
+                check(same, with + ": the functions fitted on the spot are those given");
+                // Functions of another number than the sides are refused.
+                SimpleDomain::ParameterOptions wrong = given;
+                wrong.side_spline.pop_back();
+                Params s1, h1;
+                check(!shape.computeParameters(points.front(), none, {}, wrong, s1, h1), with + ": functions of another number than the sides are refused");
+            }
+        }
+    }
+
+    // In SurfGBS: the s of the boundary vertices of a side is the parameter of the boundary curve
+    // there (what the harmonic s has), within the residual of the fit, for the sides that have a
+    // function; the s of their neighbours is 1 and 0.
+    for (const char* example : {"DoubleVB.gbs", "Pocket.cgb", "VShape_hole.mgbs", "pd-pocket.mgbs", "patch-1.mgbs"}) {
+        for (const bool arc_samples : {false, true}) {
+            const std::string name = std::string(example) + " (s re-parameterized to the ribbon" + (arc_samples ? ", samples by arc length)" : ")");
+            SurfGBS::InputParams params;
+            params.implicit_parameters = true;
+            params.implicit_reparameterization = Target::Ribbon;
+            params.simple_domain_arc_samples = arc_samples;
+            SurfGBS surf;
+            check(read(surf, example, params), name + ": read");
+            const bool ok = surf.compute_domain_boundary() && surf.compute_domain_mesh() && surf.compute_local_parameters() &&
+                            surf.compute_blend_functions() && surf.evaluate_mesh(surf.meshSurface, true, SurfGBS::GBS);
+            check(ok && surf.implicit_parameters_applied, name + ": the patch is evaluated (" + surf.implicit_parameters_problem + ")");
+            if (!ok || !surf.implicit_parameters_applied) { continue; }
+            const SimpleDomain::ParameterOptions options = surf.implicit_parameter_options();
+            const std::size_t n = surf.num_sides[0];
+            check(options.reparameterization == Target::Ribbon && options.side_spline.size() == n && options.ribbon_parameter.size() == n,
+                  name + ": the options have the functions of the sides");
+            if (options.side_spline.size() != n) { continue; }
+            double off = 0, residual = 0;
+            bool ends = true, finite = true;
+            std::size_t applied = 0;
+            for (std::size_t side = 0; side < n; ++side) {
+                const auto& vertices = surf.domain_boundary_vertices[0][side];
+                const auto& curve_parameters = surf.domain_boundary_params[0][side];
+                if (options.side_spline[side].applied) {
+                    ++applied;
+                    residual = std::max(residual, options.side_spline[side].residual);
+                }
+                for (std::size_t i = 1; i + 1 < vertices.size(); ++i) {
+                    const std::size_t v = std::size_t(vertices[i].idx());
+                    ends = ends && surf.s_coords[v][0][(side + 1) % n] == 0.0 && surf.s_coords[v][0][(side + n - 1) % n] == 1.0;
+                    if (options.side_spline[side].applied) { off = std::max(off, std::abs(surf.s_coords[v][0][side] - curve_parameters[i])); }
+                }
+            }
+            for (const auto v : surf.meshSurface.vertices()) {
+                const auto q = surf.meshSurface.point(v);
+                finite = finite && std::isfinite(q[0]) && std::isfinite(q[1]) && std::isfinite(q[2]);
+            }
+            std::cout << name << ": " << applied << " of " << n << " sides; s off the curve parameter by " << off << " (residual of the fit " << residual << ")" << std::endl;
+            check(applied > 0, name + ": sides with a function");
+            check(off < residual + 0.01, name + ": on a side s is the parameter of the boundary curve");
+            check(ends, name + ": on a side, s of the next side is 0 and of the one before 1");
+            check(finite, name + ": the patch is finite");
+        }
+    }
+}
+
 void testCutFade() {
     check(SimpleDomain::ParameterOptions().cut_fade == 0.0 && SurfGBS::InputParams().implicit_cut_fade == 0.0,
           "cut fade: off by default");
@@ -2714,6 +2907,7 @@ int main() {
     testConfocalParameter();
     testConfocalBezier();
     testConfocalShepard();
+    testReparameterization();
     testCutFade();
     testAngleWeightedCorners();
     testLineDistance();

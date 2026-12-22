@@ -373,6 +373,31 @@ of the patch was 13.4 at the 99th percentile and 76 at most with the
 blended `s`, 4.8 and 8.1 with `--fit-by-distance --arc-samples --confocal-s
 --arc-s`, and 2.3 and 2.6 with the harmonic parameters.
 
+### Re-parameterizing s
+
+`implicit_reparameterization` (`--reparameterize parabola|arc|ribbon`, none
+by default) puts the `s` of every side of the perimeter, whatever the side
+parameter is, through a function of one variable: `s` becomes `g(s)`. For
+each side `g` is a cubic B-spline on [0, 1] with 16 uniform spans (twice
+continuously differentiable), `g(0) = 0` and `g(1) = 1`, fitted once for
+the domain: the `s` of the side is sampled along the side itself at 65
+points, and `g` is the least-squares fit of the parameter wanted there
+against it. The parameter wanted is
+
+- `parabola`: the parameter of the side's own curve;
+- `arc`: the arc length along the side as a fraction of its length;
+- `ribbon`: the parameter of the boundary curve that the side stands for,
+  as the samples of the side have it (what the harmonic `s` is on the side).
+
+On the side itself `s` is then that parameter, to within the residual of
+the fit (`SimpleDomain::SideSpline::residual`); on the two neighbours it
+stays 0 and 1 exactly; inside the domain the lines of constant `s` are the
+lines they were, with other values. A side whose `s` does not rise all
+along it -- the blended `s` of a side that turns far can stall and fall
+back -- has no such function and keeps its `s`
+(`SideSpline::applied`; `SurfGBS::implicit_parameter_options().side_spline`
+has the functions of a patch).
+
 ### h-widths and pullback
 
 If an h-width of side `i` is below 1, its `h` is computed on a perimeter in

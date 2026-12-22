@@ -225,6 +225,12 @@ namespace libcdgbs {
         /// See SimpleDomain::ParameterOptions::shepard_power (with
         /// implicit_side_parameter ConfocalShepard).
         double implicit_shepard_power = 2.0;
+        /// See SimpleDomain::ParameterOptions::reparameterization: the
+        /// implicit s of every side of the perimeter re-parameterized by a
+        /// spline of one variable, so that on the side itself it is the
+        /// parameter of the side's curve, its arc length, or (Ribbon) the
+        /// parameter of the boundary curve at the samples of the side.
+        SimpleDomain::Reparameterization implicit_reparameterization = SimpleDomain::Reparameterization::None;
         /// See SimpleDomain::ParameterOptions::deviation_threshold (with
         /// implicit_side_parameter ConfocalBezier).
         double implicit_deviation_threshold = 0.2;
@@ -424,6 +430,7 @@ namespace libcdgbs {
     bool implicit_arc_length = false;
     double implicit_blend_power = 1.0;
     double implicit_shepard_power = 2.0;
+    SimpleDomain::Reparameterization implicit_reparameterization = SimpleDomain::Reparameterization::None;
     double implicit_deviation_threshold = 0.2;
     double implicit_cut_fade = 0.0;
     bool implicit_angle_weighted_corners = false;

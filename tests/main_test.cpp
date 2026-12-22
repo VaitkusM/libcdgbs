@@ -124,6 +124,11 @@ void printUsage(const char* prog) {
         << "                          the three sides, interpolated by the distances to\n"
         << "                          the power -p; --arc-s applies\n"
         << "  --shepard-power <p>     with --confocal-shepard-s: that power [2]\n"
+        << "  --reparameterize parabola|arc|ribbon\n"
+        << "                          implicit s: of every side through a spline of one\n"
+        << "                          variable, so that on the side it is the parameter\n"
+        << "                          of the side's curve, its arc length, or the\n"
+        << "                          parameter of the boundary curve [none]\n"
         << "  --deviation-threshold <x>  with --confocal-bezier-s or -shepard-s: the sides whose\n"
         << "                          blended s is farther than this from the side's\n"
         << "                          own parameter, on the side, take that form [0.2]\n"
@@ -502,6 +507,14 @@ int main(int argc, char* argv[]) {
                                              : arg == "--confocal-bezier-s" ? libcdgbs::SimpleDomain::SideParameter::ConfocalBezier
                                              : arg == "--confocal-shepard-s" ? libcdgbs::SimpleDomain::SideParameter::ConfocalShepard
                                                                : libcdgbs::SimpleDomain::SideParameter::Blended;
+            continue;
+        }
+        if (arg == "--reparameterize" && i + 1 < argc) {
+            const std::string kind = argv[++i];
+            params.implicit_reparameterization = kind == "parabola" ? libcdgbs::SimpleDomain::Reparameterization::Parabola
+                                                 : kind == "arc" ? libcdgbs::SimpleDomain::Reparameterization::ArcLength
+                                                 : kind == "ribbon" ? libcdgbs::SimpleDomain::Reparameterization::Ribbon
+                                                                    : libcdgbs::SimpleDomain::Reparameterization::None;
             continue;
         }
         if (arg == "--fit-by-distance" || arg == "--fit-by-parameter") {
