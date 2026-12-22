@@ -206,7 +206,8 @@ if(WIN32)
 target_compile_definitions(libcdgbs_deformation_test PRIVATE NOMINMAX)
 endif()
 target_link_libraries(libcdgbs_deformation_test libcdgbs)
-add_test(NAME deformation COMMAND libcdgbs_deformation_test)
+add_test(NAME deformation COMMAND libcdgbs_deformation_test
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 
 add_executable(libcdgbs_constrained_ribbon_test tests/constrained_ribbon_test.cpp)
 target_precompile_headers(libcdgbs_constrained_ribbon_test REUSE_FROM libcdgbs_test)

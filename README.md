@@ -248,7 +248,7 @@ default is marked.
 | `implicit_reparameterization` | `--reparameterize parabola` \| `arc` \| `ribbon` | none | Implicit: `s` of every side through a spline of one variable fitted so that on the side it is the parameter of the side's curve, its arc length, or the parameter of the boundary curve |
 | `implicit_deviation_threshold` | `--deviation-threshold <x>` | 0.2 | Implicit, confocal Bezier or Shepard `s`: the sides whose blended `s` deviates more than this from the side's own parameter take the confocal form |
 | `implicit_foot_softness` | `--foot-softness <x>` | 0.5 | Implicit, foot or confocal `s`: softness of the clamp at the ends of the side |
-| `implicit_arc_length` | `--arc-s` \| `--no-arc-s` | off | Implicit, foot or confocal `s`: parameter along a parabolic side by arc length |
+| `implicit_arc_length` | `--arc-s` \| `--no-arc-s` | off | Implicit, foot, confocal or confocal Shepard `s`: parameter along a parabolic side by arc length |
 | `implicit_blend_power` | `--blend-power <k>` | 1 | Implicit, foot or confocal `s`: exponent of its weight against the blended `s` |
 
 ### Blending and evaluation — [doc/blending.md](doc/blending.md)
@@ -375,8 +375,9 @@ allocation functions refuse to go beyond 256 MB in use, and its running
 time is limited (an alarm of four minutes in the test on POSIX systems, and
 a time limit of five minutes in `ctest`).
 
-At present eight of the nine pass: one check of `medial_template` fails
-(see [Known limitations](#known-limitations)).
+One check of `medial_template` depends on rounding in the domain mesh and
+can fail (see [Known limitations](#known-limitations)); all twelve pass at
+present.
 
 ## Project structure
 
@@ -489,7 +490,7 @@ For users of earlier versions:
   - [x] Bézier
   - [x] Clamped B-spline
   - [x] Periodic B-spline (one closed ribbon for a hole without corners)
-- [x] Merging of sides across smooth corners (C1 or C0 joints)
+- [x] Merging of sides across smooth corners (C0, C1 or C2 joints)
 - [x] Hole placement: projected, scaled, fitted
 - [x] Supported file types: MGBS, NGBS, CGB, GBS, MLP, GBP
 - [ ] Local parameters

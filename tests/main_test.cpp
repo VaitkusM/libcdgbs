@@ -132,7 +132,7 @@ void printUsage(const char* prog) {
         << "  --deviation-threshold <x>  with --confocal-bezier-s or -shepard-s: the sides whose\n"
         << "                          blended s is farther than this from the side's\n"
         << "                          own parameter, on the side, take that form [0.2]\n"
-        << "  --arc-s | --no-arc-s    with --foot-s or --confocal-s: that parameter\n"
+        << "  --arc-s | --no-arc-s    with --foot-s, --confocal-s or --confocal-shepard-s: that parameter\n"
         << "                          by arc length along the side [no-arc-s]\n"
         << "  --blend-power <k>       ... the exponent of its weight against the\n"
         << "                          blended s [1]\n"
@@ -148,7 +148,7 @@ void printUsage(const char* prog) {
         << "                          ... the samples of a parabolic side at equal\n"
         << "                          arc lengths, or at uniform parameters\n"
         << "                          [no-arc-samples]\n"
-        << "  --foot-softness <x>     with --foot-s: how softly that parameter is\n"
+        << "  --foot-softness <x>     with --foot-s or --confocal-s: how softly that parameter is\n"
         << "                          kept within the side [0.5]\n"
         << "  --mergeinnerc1 | --nomergeinnerc1\n"
         << "                          C1 merge of the inner loops [nomergeinnerc1]\n"
@@ -420,7 +420,8 @@ int main(int argc, char* argv[]) {
             continue;
         }
         if (arg == "--placement-pins") {
-            if (i + 1 >= argc || !parseCount(argv[i + 1], params.init_placement_pinned_ends)) {
+            if (i + 1 >= argc || !parseCount(argv[i + 1], params.init_placement_pinned_ends) ||
+                params.init_placement_pinned_ends > 2) {
                 std::cerr << "Error: " << arg << " needs a count (0, 1 or 2)" << std::endl;
                 return 1;
             }
@@ -509,8 +510,12 @@ int main(int argc, char* argv[]) {
                                                                : libcdgbs::SimpleDomain::SideParameter::Blended;
             continue;
         }
-        if (arg == "--reparameterize" && i + 1 < argc) {
-            const std::string kind = argv[++i];
+        if (arg == "--reparameterize") {
+            const std::string kind = i + 1 < argc ? argv[++i] : "";
+            if (kind != "parabola" && kind != "arc" && kind != "ribbon" && kind != "none") {
+                std::cerr << "Error: " << arg << " needs parabola, arc, ribbon or none" << std::endl;
+                return 1;
+            }
             params.implicit_reparameterization = kind == "parabola" ? libcdgbs::SimpleDomain::Reparameterization::Parabola
                                                  : kind == "arc" ? libcdgbs::SimpleDomain::Reparameterization::ArcLength
                                                  : kind == "ribbon" ? libcdgbs::SimpleDomain::Reparameterization::Ribbon
@@ -667,7 +672,7 @@ int main(int argc, char* argv[]) {
               << "  blend orders   line " << params.implicit_line_blend_order << ", parabola "
               << params.implicit_parabola_blend_order << ", cut fade " << params.implicit_cut_fade_order << "\n"
               << "  restrict       " << params.restrict_params << "\n"
-              << "  merge          C" << params.merge_continuity << "\n"
+              << "  merge joints   C" << params.merge_continuity << "\n"
               << "  use h-widths   " << params.use_h_widths << "\n"
               << "  arclength      " << params.arclength_sampling << "\n"
               << "  uniform holes  " << params.uniform_hole_sampling << "\n"
