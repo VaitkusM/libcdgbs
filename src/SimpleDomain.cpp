@@ -136,16 +136,30 @@ double parabolaLength(const std::array<Vec3, 3>& p, double t) {
   return 2 * (F(t) - F(0));
 }
 
+// The row of samples of the arc that nearestOnArc() starts from: the same for every point
+// that is asked for on one arc.
+const int kArcSteps = 600;
+std::vector<Vec3> arcRow(const std::array<Vec3, 3>& p) {
+  const Vec3 A = p[0] - 2 * p[1] + p[2], B = 2 * (p[1] - p[0]);
+  std::vector<Vec3> row;
+  row.reserve(kArcSteps + 1);
+  for (int k = 0; k <= kArcSteps; ++k) {
+    const double t = double(k) / kArcSteps;
+    row.push_back(Vec3(p[0] + B * t + A * (t * t)));
+  }
+  return row;
+}
+
 // The parameter in [0, 1] of the point of the arc nearest to q: from the
-// nearest of a row of samples, by Newton's method within a step of it.
-double nearestOnArc(const std::array<Vec3, 3>& p, const Vec3& q) {
+// nearest of a row of samples (`row`: arcRow(p)), by Newton's method within a step of it.
+double nearestOnArc(const std::array<Vec3, 3>& p, const std::vector<Vec3>& row, const Vec3& q) {
   const Vec3 A = p[0] - 2 * p[1] + p[2], B = 2 * (p[1] - p[0]);
   const auto at = [&](double t) { return Vec3(p[0] + B * t + A * (t * t)); };
-  const int kSteps = 600;
+  const int kSteps = kArcSteps;
   int best = 0;
   double best_distance = std::numeric_limits<double>::infinity();
   for (int k = 0; k <= kSteps; ++k) {
-    const double distance = (at(double(k) / kSteps) - q).squaredNorm();
+    const double distance = (row[std::size_t(k)] - q).squaredNorm();
     if (distance < best_distance) {
       best_distance = distance;
       best = k;
@@ -168,8 +182,9 @@ double nearestOnArc(const std::array<Vec3, 3>& p, const Vec3& q) {
 // The largest distance of the samples of a side from the arc.
 double deviation(const std::array<Vec3, 3>& p, const Edge& e) {
   double worst = 0;
+  const std::vector<Vec3> row = arcRow(p);
   for (const Vec3& q : e) {
-    const double t = nearestOnArc(p, q);
+    const double t = nearestOnArc(p, row, q);
     worst = std::max(worst, (p[0] * (1 - t) * (1 - t) + p[1] * 2 * (1 - t) * t + p[2] * t * t - q).norm());
   }
   return worst;
@@ -185,8 +200,9 @@ void refitByDistance(SimpleDomain::Side& side, const Edge& e, std::size_t iterat
   for (std::size_t round = 0; round < iterations; ++round) {
     double AtA = 0;
     Vec3 Atb = Vec3::Zero();
+    const std::vector<Vec3> row = arcRow(p);
     for (const Vec3& q : e) {
-      const double t = nearestOnArc(p, q);
+      const double t = nearestOnArc(p, row, q);
       const double A = 2 * t * (1 - t);
       AtA += A * A;
       Atb += A * (q - (1 - t) * (1 - t) * p[0] - t * t * p[2]);
