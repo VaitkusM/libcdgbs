@@ -335,6 +335,41 @@ struct SimpleDomain {
     /// 1 - cut_fade and below are as with cut_fade = 0 (the default: off).
     /// From 0 to 1.
     double cut_fade = 0.0;
+    /// The weight of a corner of the perimeter taken by the angle under
+    /// which the point sees the corner's two sides. With g[j] the gradient
+    /// of the distance from side j at the point -- the direction away from
+    /// where the side is nearest --, the corner weights of h become
+    ///
+    ///     w[j] = C[j] / (d[j-1] d[j]),
+    ///     C[j] = 1 - rho[j] (1 - sin^2 (the angle from g[j-1] to g[j])),
+    ///     rho[j] = 1 - (d[j-1]^-2 + d[j]^-2) / (the sum of all d^-2, the holes' too).
+    ///
+    /// The sine is the factor that the weights of Wachspress's coordinates
+    /// have and the formula of h leaves out (there it is the sine of the
+    /// corner's own angle; on a convex polygon, beside all its sides, the
+    /// angle between the gradients is that angle), squared so that it does
+    /// not change its sign at a corner that turns the other way. Far from
+    /// a corner its two sides lie in nearly the same direction, and the
+    /// corner then counts for little: a side that the point sees from
+    /// beyond its end, or across the domain, no longer has the share of a
+    /// side that faces the point. rho brings C back to 1 where the point is
+    /// on one of the corner's two sides: h on the boundary is what it is
+    /// without the option, on a side, at a corner and along the
+    /// neighbours. C is 1 as well where an h-width has cut a side in two
+    /// (not a corner of the perimeter), and where a gradient cannot be had.
+    /// The same weights count in h of the holes. s is not affected.
+    ///
+    /// The gradients are those of the distances as ParameterOptions measures
+    /// them (before the pullback), taken by central differences over a step
+    /// of a millionth of the size of the perimeter: h is then as many times
+    /// differentiable as the distances are, but with the option its
+    /// derivatives of the highest order change within that step where
+    /// those of the distances jump -- across the end normals of the sides
+    /// and the lines beyond their ends --, so that in effect h has one
+    /// continuous derivative less than without the option (a blend order
+    /// higher by one makes up for it: line_blend_order, parabola_blend_order).
+    /// Five times the distances per point. Off by default.
+    bool angle_weighted_corners = false;
 
     // ---- The smoothness of the blends ----
     // Three of the formulas go over from one expression into another with
@@ -396,6 +431,13 @@ struct SimpleDomain {
       /// 1 / d^2 for a hole. On the boundary, where weights are infinite,
       /// the limit of the share.
       double weight = 0.0;
+      /// The factor C of the corner the piece starts at (see
+      /// ParameterOptions::angle_weighted_corners), which the weight
+      /// contains; 1 without the option and for a hole. (With cut_fade,
+      /// where a neighbour counts as cut in part: the factor in the
+      /// perimeter with the piece cut off, one of those the weight is a
+      /// mean over.)
+      double corner = 1.0;
     };
     /// The plain distances: distance[j] from side j of the perimeter,
     /// then from the holes in order. The blended s of side i of the

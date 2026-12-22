@@ -1540,6 +1540,302 @@ void testCutFade() {
     }
 }
 
+// ParameterOptions::angle_weighted_corners: the corners of the perimeter
+// counted, in h, by the angle under which the point sees their two sides.
+void testAngleWeightedCorners() {
+    using Line = SimpleDomain::LineDistance;
+    check(!SimpleDomain::ParameterOptions().angle_weighted_corners && !SurfGBS::InputParams().implicit_angle_weighted_corners,
+          "angle-weighted corners: off by default");
+    const std::vector<SimpleDomain::HWidth> none;
+    const auto optionsOf = [](Distance distance, Line line, bool angles) {
+        SimpleDomain::ParameterOptions options;
+        options.distance = distance;
+        options.line_distance = line;
+        options.angle_weighted_corners = angles;
+        return options;
+    };
+
+    // A rectangle: every corner is a right angle and every inner point is
+    // beside all four sides, so the factors are 1 and nothing changes.
+    {
+        const Vec3 a(0, 0, 0), b(10, 0, 0), c(10, 6, 0), d(0, 6, 0);
+        SimpleDomain shape;
+        check(shape.fit({{line(a, b, 8), line(b, c, 8), line(c, d, 8), line(d, a, 8)}}), "angle-weighted corners, rectangle: fitted");
+        double off = 0, factor_off = 0;
+        for (const Line kind : {Line::Segment, Line::Smooth}) {
+            for (int ix = 1; ix < 20; ++ix) {
+                for (int iy = 1; iy < 12; ++iy) {
+                    const Vec3 p(0.5 * ix, 0.5 * iy, 0);
+                    Params s0, h0, s1, h1;
+                    SimpleDomain::ParameterDetails details;
+                    const bool ok = shape.computeParameters(p, none, {}, optionsOf(Distance::Radial, kind, false), s0, h0) &&
+                                    shape.computeParameters(p, none, {}, optionsOf(Distance::Radial, kind, true), s1, h1, nullptr, &details);
+                    check(ok, "angle-weighted corners, rectangle: parameters");
+                    if (!ok) { continue; }
+                    check(s0 == s1, "angle-weighted corners, rectangle: s is not affected");
+                    for (std::size_t i = 0; i < 4; ++i) {
+                        off = std::max(off, std::abs(h1[0][i] - h0[0][i]));
+                        for (const auto& entry : details.views[0][i]) { factor_off = std::max(factor_off, std::abs(entry.corner - 1.0)); }
+                    }
+                }
+            }
+        }
+        check(off < 1e-9 && factor_off < 1e-9, "angle-weighted corners, rectangle: the factors are 1 and h is as without (off by " +
+                                                   std::to_string(off) + ", " + std::to_string(factor_off) + ")");
+    }
+
+    // A convex quadrilateral: for a point beside all four sides the gradients
+    // are the normals of the sides, the angle between two of them is the turn
+    // of the boundary at their corner, and h is the formula with these sines.
+    {
+        const std::vector<Vec3> q = {Vec3(0, 0, 0), Vec3(10, 0, 0), Vec3(8, 6, 0), Vec3(1, 6, 0)};
+        SimpleDomain shape;
+        check(shape.fit({{line(q[0], q[1], 8), line(q[1], q[2], 8), line(q[2], q[3], 8), line(q[3], q[0], 8)}}),
+              "angle-weighted corners, quadrilateral: fitted");
+        // sin^2 of the turn at the corner where side j begins.
+        std::array<double, 4> sine2{};
+        for (std::size_t j = 0; j < 4; ++j) {
+            const Vec3 in = (q[j] - q[(j + 3) % 4]).normalized(), out = (q[(j + 1) % 4] - q[j]).normalized();
+            const double cross = in[0] * out[1] - in[1] * out[0];
+            sine2[j] = cross * cross;
+        }
+        check(std::abs(sine2[0] - 1.0) > 0.01 && std::abs(sine2[2] - 1.0) > 0.01, "angle-weighted corners, quadrilateral: corners that are not right angles");
+        std::size_t tried = 0;
+        double off = 0, changed = 0;
+        for (int ix = 1; ix < 40; ++ix) {
+            for (int iy = 1; iy < 24; ++iy) {
+                const Vec3 p(0.25 * ix, 0.25 * iy, 0);
+                bool beside = true, inside = true;
+                std::array<double, 4> d{};
+                for (std::size_t j = 0; j < 4; ++j) {
+                    const Vec3 e = q[(j + 1) % 4] - q[j];
+                    const double along = (p - q[j]).dot(e) / e.squaredNorm();
+                    d[j] = (e[0] * (p[1] - q[j][1]) - e[1] * (p[0] - q[j][0])) / e.norm();
+                    beside = beside && along > 0.02 && along < 0.98;
+                    inside = inside && d[j] > 0.05;
+                }
+                if (!beside || !inside) { continue; }
+                ++tried;
+                double all = 0;
+                for (const double x : d) { all += 1 / (x * x); }
+                std::array<double, 4> w{};
+                double sum = 0;
+                for (std::size_t j = 0; j < 4; ++j) {
+                    const std::size_t a = (j + 3) % 4;
+                    const double rho = 1 - (1 / (d[a] * d[a]) + 1 / (d[j] * d[j])) / all;
+                    w[j] = (1 - rho * (1 - sine2[j])) / (d[a] * d[j]);
+                    sum += w[j];
+                }
+                for (const Line kind : {Line::Segment, Line::Smooth}) {
+                    Params s0, h0, s1, h1;
+                    const bool ok = shape.computeParameters(p, none, {}, optionsOf(Distance::Radial, kind, false), s0, h0) &&
+                                    shape.computeParameters(p, none, {}, optionsOf(Distance::Radial, kind, true), s1, h1);
+                    check(ok, "angle-weighted corners, quadrilateral: parameters");
+                    if (!ok) { continue; }
+                    for (std::size_t i = 0; i < 4; ++i) {
+                        off = std::max(off, std::abs(h1[0][i] - (1 - (w[i] + w[(i + 1) % 4]) / sum)));
+                        changed = std::max(changed, std::abs(h1[0][i] - h0[0][i]));
+                    }
+                }
+            }
+        }
+        check(tried > 100, "angle-weighted corners, quadrilateral: points beside all sides");
+        check(off < 1e-8, "angle-weighted corners, quadrilateral: h is the formula with the sines of the corners (off by " + std::to_string(off) + ")");
+        check(changed > 1e-3, "angle-weighted corners, quadrilateral: the option changes h");
+    }
+
+    // A square with a parabolic side and a hole, with and without h-widths,
+    // the pullback and the gradual take-up, for every distance.
+    {
+        std::vector<Loop> loops = square(3.0);
+        loops.push_back(ellipse(5.0, 6.5, 1.2, 1.2, 4, 8, -1.0));
+        SimpleDomain shape;
+        check(shape.fit(loops) && shape.sides.size() == 4 && shape.holes.size() == 1 && shape.sides[0].parabola,
+              "angle-weighted corners, square with a hole: fitted");
+        const std::size_t n = 4;
+        const std::vector<std::size_t> hole_sides{4};
+        const Vec3 centre = shape.holes[0].center;
+        const double radius = shape.holes[0].radius;
+        std::vector<Vec3> points;
+        for (int ix = 1; ix < 20; ++ix) {
+            for (int iy = 4; iy < 20; ++iy) {
+                const Vec3 p(0.5 * ix, 0.5 * iy, 0);
+                if ((p - centre).norm() > radius + 0.2) { points.push_back(p); }
+            }
+        }
+        check(points.size() > 200, "angle-weighted corners, square with a hole: points inside");
+        const std::vector<std::vector<SimpleDomain::HWidth>> width_sets = {
+            {}, {{0.4, 0.6}, {1.0, 1.0}, {0.9, 0.95}, {1.0, 0.3}}};
+        for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
+            for (const Line kind : {Line::Segment, Line::Smooth}) {
+                for (std::size_t set = 0; set < width_sets.size(); ++set) {
+                    for (const double fade : {0.0, 0.2}) {
+                        if (set == 0 && fade > 0) { continue; }
+                        const std::vector<SimpleDomain::HWidth>& widths = width_sets[set];
+                        const std::string with = "angle-weighted corners (distance " + std::to_string(int(distance)) + ", lines " +
+                                                 std::to_string(int(kind)) + ", widths " + std::to_string(set) + ", fade " + std::to_string(fade) + ")";
+                        SimpleDomain::ParameterOptions plain = optionsOf(distance, kind, false), angled = optionsOf(distance, kind, true);
+                        plain.cut_fade = angled.cut_fade = fade;
+                        bool fine = true, in_range = true, sound = true, same_s = true, cuts = true;
+                        double changed = 0, least = 1, most = 0;
+                        for (const Vec3& p : points) {
+                            Params s0, h0, s1, h1;
+                            SimpleDomain::ParameterDetails details;
+                            const bool ok = shape.computeParameters(p, widths, hole_sides, plain, s0, h0) &&
+                                            shape.computeParameters(p, widths, hole_sides, angled, s1, h1, nullptr, &details);
+                            fine = fine && ok;
+                            if (!ok) { continue; }
+                            same_s = same_s && s0 == s1;
+                            for (std::size_t loop = 0; loop < 2; ++loop) {
+                                for (std::size_t i = 0; i < h1[loop].size(); ++i) {
+                                    in_range = in_range && h1[loop][i] >= 0 && h1[loop][i] <= 1;
+                                    changed = std::max(changed, std::abs(h1[loop][i] - h0[loop][i]));
+                                }
+                            }
+                            for (std::size_t i = 0; i < n; ++i) {
+                                const auto& view = details.views[0][i];
+                                double sum = 0;
+                                for (std::size_t k = 0; k < view.size(); ++k) {
+                                    sum += view[k].weight;
+                                    least = std::min(least, view[k].corner);
+                                    most = std::max(most, view[k].corner);
+                                    // (Between two pieces of one side there is no corner.)
+                                    const auto& before = view[(k + view.size() - 1) % view.size()];
+                                    if (view[k].loop == 0 && before.loop == 0 && before.side == view[k].side) { cuts = cuts && view[k].corner == 1.0; }
+                                    if (view[k].loop > 0) { cuts = cuts && view[k].corner == 1.0; }
+                                }
+                                sound = sound && std::abs(sum - 1) < 1e-12 && std::abs(h1[0][i] - (1 - (view[0].weight + view[1].weight))) < 1e-12;
+                            }
+                            const auto& hole_view = details.views[1][0];
+                            sound = sound && std::abs(h1[1][0] - std::sqrt(1 - hole_view[n].weight)) < 1e-12;
+                        }
+                        check(fine, with + ": parameters at every point");
+                        check(same_s, with + ": s is not affected");
+                        check(in_range, with + ": h is in [0, 1]");
+                        check(sound, with + ": the weights of a view add up to 1 and give h");
+                        check(cuts, with + ": the factor is 1 at a cut and for a hole");
+                        check(least >= 0 && most <= 1 && least < 0.95, with + ": the factors are in [0, 1] and below 1 somewhere (" +
+                                                                          std::to_string(least) + " to " + std::to_string(most) + ")");
+                        check(changed > 1e-3, with + ": the option changes h");
+
+                        // On the boundary h is what it is without the option, exactly; and h is continuous up to it.
+                        bool boundary = true;
+                        double jump = 0;
+                        for (std::size_t side = 0; side < n; ++side) {
+                            for (const double u : {0.0, 0.125, 0.5, 0.8, 1.0}) {
+                                const SimpleDomain::On on{0, side, u};
+                                const Vec3 p = shape.sides[side].eval(u);
+                                Params s0, h0, s1, h1;
+                                const bool ok = shape.computeParameters(p, widths, hole_sides, plain, s0, h0, &on) &&
+                                                shape.computeParameters(p, widths, hole_sides, angled, s1, h1, &on);
+                                boundary = boundary && ok && h0 == h1 && s0 == s1;
+                                if (!ok || u == 0.0 || u == 1.0) { continue; }
+                                const Vec3 inner = p + (Vec3(5, 4, 0) - p).normalized() * 1e-7;
+                                Params s2, h2;
+                                if (!shape.computeParameters(inner, widths, hole_sides, angled, s2, h2)) { boundary = false; continue; }
+                                for (std::size_t loop = 0; loop < 2; ++loop) {
+                                    for (std::size_t i = 0; i < h1[loop].size(); ++i) { jump = std::max(jump, std::abs(h2[loop][i] - h1[loop][i])); }
+                                }
+                            }
+                        }
+                        for (const double t : {0.0, 0.3, 0.77}) {
+                            SimpleDomain::On on;
+                            on.loop = 1;
+                            const Vec3 p = shape.holes[0].eval(t);
+                            Params s0, h0, s1, h1;
+                            const bool ok = shape.computeParameters(p, widths, hole_sides, plain, s0, h0, &on) &&
+                                            shape.computeParameters(p, widths, hole_sides, angled, s1, h1, &on);
+                            boundary = boundary && ok && h0 == h1 && s0 == s1;
+                        }
+                        check(boundary, with + ": h on the boundary is what it is without the option");
+                        check(jump < 1e-5, with + ": h is continuous up to the boundary (jump " + std::to_string(jump) + ")");
+
+                        // No jump inside: along a line through the domain, in steps of a thousandth.
+                        double step = 0;
+                        std::vector<double> last;
+                        for (int k = 0; k <= 9000; ++k) {
+                            const Vec3 p(0.5 + 0.001 * k, 3.7, 0);
+                            Params s1, h1;
+                            if (!shape.computeParameters(p, widths, hole_sides, angled, s1, h1)) { fine = false; break; }
+                            std::vector<double> now = h1[0];
+                            now.push_back(h1[1][0]);
+                            for (std::size_t i = 0; i < last.size(); ++i) { step = std::max(step, std::abs(now[i] - last[i])); }
+                            last = now;
+                        }
+                        check(fine && step < 2e-3, with + ": h does not jump along a line (largest step " + std::to_string(step) + ")");
+                    }
+                }
+            }
+        }
+
+        // The perimeter run the other way: the same h, side for side.
+        std::vector<Loop> turned = {reversed(loops[0]), loops[1]};
+        SimpleDomain mirror;
+        check(mirror.fit(turned) && mirror.sides.size() == 4, "angle-weighted corners, perimeter reversed: fitted");
+        double off = 0;
+        for (const Vec3& p : points) {
+            Params s0, h0, s1, h1;
+            const SimpleDomain::ParameterOptions angled = optionsOf(Distance::Radial, Line::Smooth, true);
+            if (!shape.computeParameters(p, none, hole_sides, angled, s0, h0) || !mirror.computeParameters(p, none, hole_sides, angled, s1, h1)) {
+                check(false, "angle-weighted corners, perimeter reversed: parameters");
+                continue;
+            }
+            for (std::size_t i = 0; i < n; ++i) { off = std::max(off, std::abs(h1[0][i] - h0[0][n - 1 - i])); }
+            off = std::max(off, std::abs(h1[1][0] - h0[1][0]));
+        }
+        check(off < 1e-8, "angle-weighted corners, perimeter reversed: the same h (off by " + std::to_string(off) + ")");
+    }
+
+    // Through SurfGBS: the option reaches the parameters of the vertices, the patch still
+    // interpolates its boundary, and the parameters of the boundary vertices are unchanged.
+    for (const char* example : {"DoubleVB.gbs", "Pocket.cgb", "VShape_hole.mgbs", "threeloops.mlp"}) {
+        const std::string name = std::string(example) + " (angle-weighted corners)";
+        std::array<SurfGBS, 2> surf;
+        bool ok = true;
+        for (std::size_t k = 0; k < 2 && ok; ++k) {
+            SurfGBS::InputParams params;
+            params.implicit_parameters = true;
+            params.implicit_angle_weighted_corners = k == 1;
+            ok = read(surf[k], example, params) && surf[k].compute_domain_boundary() && surf[k].compute_domain_mesh() &&
+                 surf[k].compute_local_parameters() && surf[k].compute_blend_functions() &&
+                 surf[k].evaluate_mesh(surf[k].meshSurface, true, SurfGBS::GBS) && surf[k].implicit_parameters_applied;
+        }
+        check(ok, name + ": the patch is evaluated");
+        if (!ok) { continue; }
+        check(!surf[0].implicit_parameter_options().angle_weighted_corners && surf[1].implicit_parameter_options().angle_weighted_corners,
+              name + ": the options have it");
+        check(surf[0].s_coords == surf[1].s_coords, name + ": s is not affected");
+        std::vector<char> on_boundary(surf[1].meshDomain.n_vertices(), 0);
+        for (const auto& loop : surf[1].domain_boundary_vertices) {
+            for (const auto& side : loop) {
+                for (const auto& vertex : side) { on_boundary[std::size_t(vertex.idx())] = 1; }
+            }
+        }
+        bool same = true, in_range = true;
+        double changed = 0;
+        for (std::size_t v = 0; v < surf[1].h_coords.size(); ++v) {
+            if (on_boundary[v]) { same = same && surf[0].h_coords[v] == surf[1].h_coords[v]; }
+            for (std::size_t loop = 0; loop < surf[1].h_coords[v].size(); ++loop) {
+                for (std::size_t i = 0; i < surf[1].h_coords[v][loop].size(); ++i) {
+                    const double h = surf[1].h_coords[v][loop][i];
+                    in_range = in_range && h >= 0 && h <= 1;
+                    changed = std::max(changed, std::abs(h - surf[0].h_coords[v][loop][i]));
+                }
+            }
+        }
+        check(same, name + ": h of the boundary vertices is unchanged");
+        check(in_range, name + ": h is in [0, 1]");
+        // (threeloops: a rectangle with holes -- right angles, every point beside all four sides.)
+        if (std::string(example) == "threeloops.mlp") {
+            check(changed < 1e-9, name + ": nothing changes in a rectangle (" + std::to_string(changed) + ")");
+        } else {
+            check(changed > 1e-3, name + ": h of inner vertices changes (" + std::to_string(changed) + ")");
+        }
+        checkNear(boundaryError(surf[1]), boundaryError(surf[0]), 1e-9, name + ": the boundary is interpolated as without");
+    }
+}
+
+
 double offPolyline(const Vec3& p, const std::vector<Vec3>& points) {
     double best = std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i + 1 < points.size(); ++i) {
@@ -2120,6 +2416,7 @@ int main() {
     testConfocalParameter();
     testConfocalBezier();
     testCutFade();
+    testAngleWeightedCorners();
     testLineDistance();
     testBlendOrders();
     testImplicitExamples();

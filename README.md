@@ -239,6 +239,7 @@ default is marked.
 | `implicit_line_distance` | `--line-distance smooth` \| `segment` | smooth | Implicit: how the distance from a straight side is measured: twice continuously differentiable, or the Euclidean distance from the segment |
 | `implicit_pullback` | `--pullback <x>` | 2 | Implicit: strength of the pullback on sides with an h-width below 1 (0: off) |
 | `implicit_cut_fade` | `--cut-fade <x>` | 0 | Implicit: take the h-widths up gradually between 1 and 1 − x (0: off) |
+| `implicit_angle_weighted_corners` | `--angle-corners` \| `--no-angle-corners` | off | Implicit: in `h`, count a corner of the perimeter by the angle under which the point sees its two sides |
 | `implicit_line_blend_order` | `--line-order <k>` | 2 | Implicit: smoothness order (1 to 6) of the blend at the end of a straight side (smooth line distance) |
 | `implicit_parabola_blend_order` | `--parabola-order <k>` | 2 | Implicit: smoothness order of the blend at the end of a parabola (algebraic and radial distances) |
 | `implicit_cut_fade_order` | `--cut-fade-order <k>` | 1 | Implicit: smoothness order of the gradual take-up of the h-widths |

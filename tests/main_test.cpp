@@ -127,6 +127,10 @@ void printUsage(const char* prog) {
         << "                          by arc length along the side [no-arc-s]\n"
         << "  --blend-power <k>       ... the exponent of its weight against the\n"
         << "                          blended s [1]\n"
+        << "  --angle-corners | --no-angle-corners\n"
+        << "                          implicit h: the corners of the perimeter counted\n"
+        << "                          by the angle under which the point sees their\n"
+        << "                          two sides [no-angle-corners]\n"
         << "  --fit-by-distance | --fit-by-parameter\n"
         << "                          simplified domain: the parabolas fitted to the\n"
         << "                          shape of the sides, or to their samples at\n"
@@ -294,6 +298,7 @@ int main(int argc, char* argv[]) {
         {"--fit-relative", "--fit-absolute", &params.hole_fit.relative},
         {"--fit-rotate", "--fit-no-rotate", &params.hole_fit.rotate},
         {"--arc-s", "--no-arc-s", &params.implicit_arc_length},
+        {"--angle-corners", "--no-angle-corners", &params.implicit_angle_weighted_corners},
         {"--arc-samples", "--no-arc-samples", &params.simple_domain_arc_samples},
         {"--ng1", "--g1", &approximate},
     };
@@ -635,6 +640,7 @@ int main(int argc, char* argv[]) {
                                          : params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::Confocal ? "confocal" : "blended")
               << (params.implicit_arc_length ? ", by arc length" : "") << ", blend power " << params.implicit_blend_power << "\n"
               << "  cut fade       " << params.implicit_cut_fade << "\n"
+              << "  corners        " << (params.implicit_angle_weighted_corners ? "by angle" : "plain") << "\n"
               << "  blend orders   line " << params.implicit_line_blend_order << ", parabola "
               << params.implicit_parabola_blend_order << ", cut fade " << params.implicit_cut_fade_order << "\n"
               << "  restrict       " << params.restrict_params << "\n"

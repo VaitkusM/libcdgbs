@@ -230,6 +230,10 @@ namespace libcdgbs {
         /// 1 - implicit_cut_fade, so that h does not jump when a width
         /// drops below 1. 0: off.
         double implicit_cut_fade = 0.0;
+        /// See SimpleDomain::ParameterOptions::angle_weighted_corners: the
+        /// corners of the perimeter counted, in the implicit h, by the
+        /// angle under which the point sees their two sides. Off by default.
+        bool implicit_angle_weighted_corners = false;
         /// With implicit_parameters: the smoothness orders of the three
         /// blends (SimpleDomain::ParameterOptions::line_blend_order,
         /// parabola_blend_order, cut_fade_order), 1 to 6: of the end of a
@@ -418,6 +422,7 @@ namespace libcdgbs {
     double implicit_blend_power = 1.0;
     double implicit_deviation_threshold = 0.2;
     double implicit_cut_fade = 0.0;
+    bool implicit_angle_weighted_corners = false;
     int implicit_line_blend_order = 2;
     int implicit_parabola_blend_order = 2;
     int implicit_cut_fade_order = 1;

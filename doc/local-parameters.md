@@ -380,6 +380,46 @@ The terms are of the same kind as without the fade, so `h` is as smooth in
 the point as before, and it is continuous in the widths. For widths of
 `1 - x` and below, the parameters are those without the fade.
 
+### Corners weighted by angle
+
+`implicit_angle_weighted_corners` (`--angle-corners`, off by default)
+changes the weights of the corners in `h`. With `g[j]` the gradient of the
+distance from side `j` at the point (the direction away from where the side
+is nearest):
+
+    w[j]   = C[j] / (d[j-1] d[j])
+    C[j]   = 1 - rho[j] (1 - sin^2 (the angle from g[j-1] to g[j]))
+    rho[j] = 1 - (d[j-1]^-2 + d[j]^-2) / (the sum of all d^-2, the holes' too)
+
+The weights of Wachspress's coordinates, which this `h` is modelled on, have
+the sine of the corner's angle as a factor; the formula above leaves it out.
+Here it is put back as the angle between the two gradients at the point,
+which for a point of a convex polygon beside all its sides is the corner's
+own angle, and squared, so that it keeps its sign at a corner that turns
+the other way. Far from a corner its two sides lie in nearly the same
+direction and the corner counts for little. A side that the point sees from
+beyond its end, or from across the domain, then no longer gets the share of
+a side that faces the point.
+
+- `rho` is 0 on the corner's two sides, so `C` is 1 there and `h` on the
+  boundary is what it is without the option.
+- `C` is 1 where an h-width has cut a side in two (that is not a corner of
+  the perimeter), and where a gradient cannot be had.
+- The same weights count in `h` of the holes. `s` does not change.
+- The gradients are those of the distances as the settings measure them,
+  before the pullback, and are taken by central differences over a
+  millionth of the size of the perimeter: five times the distances per
+  point.
+- `h` has in effect one continuous derivative less than without the option,
+  where the derivatives of the distances jump (across the end normals of
+  the sides and the lines beyond their ends). A blend order higher by one
+  makes up for it (see [Smoothness orders](#smoothness-orders)).
+
+It was found on a panel with a deep notch, where the plain weights give a
+long side seen from beyond its end too large a share over the whole body of
+the patch. It is an option to try, not a default: with the blended `s` it
+can raise the distortion of the parameter lines on other shapes.
+
 ### Properties
 
 - A boundary vertex has `h = 0` for its own side exactly, and the limits of
@@ -428,7 +468,8 @@ parameters are in use, and `implicit_parameters_problem` why not.
 - `SimpleDomain::computeParameters` evaluates the parameters at any point
   of the domain, with a `SimpleDomain::ParameterOptions` that holds the
   settings above (`distance`, `side_parameter`, `foot_softness`,
-  `arc_length`, `blend_power`, `pullback`, `cut_fade`).
+  `arc_length`, `blend_power`, `pullback`, `cut_fade`,
+  `angle_weighted_corners`).
 - `SurfGBS::compute_implicit_parameters` computes them at the vertices of
   the domain mesh; `compute_local_parameters` calls it when
   `implicit_parameters` is set.
@@ -439,8 +480,9 @@ parameters are in use, and `implicit_parameters_problem` why not.
   - per side its *view*: the curves its `h` is formed from, in the order of
     the formula (the side, then the other pieces of the perimeter in its
     direction, with the neighbours cut at its h-widths, then the holes),
-    each with its distance (shortened by the pullback where that acts) and
-    its weight as a share of the sum. `h = 1 - (weight of entry 0 + weight
+    each with its distance (shortened by the pullback where that acts),
+    its weight as a share of the sum, and the factor `C` of the corner it
+    starts at. `h = 1 - (weight of entry 0 + weight
     of entry 1)`, and for a hole `h = sqrt(1 - weight of the hole)`. On the
     boundary, where weights are infinite, the shares are their limits;
   - with Foot or Confocal, the parameter along each side and its weight

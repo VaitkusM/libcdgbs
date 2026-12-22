@@ -502,8 +502,11 @@ double sideDistance(const Vec3& p, const EdgeCurve& curve, const SimpleDomain::P
 // corner is all there is.
 //
 // @p shares, if given, receives every weight divided by the sum.
+// @p corner, if given: the factors of the first n weights (cornerFactors,
+// ParameterOptions::angle_weighted_corners); they are finite and 1 for the
+// weights that a distance of zero makes infinite.
 double weightShare(const std::vector<double>& d, std::size_t n, std::initializer_list<std::size_t> which,
-                   std::vector<double>* shares = nullptr) {
+                   std::vector<double>* shares = nullptr, const std::vector<double>* corner = nullptr) {
   const std::size_t m = d.size();
   const bool regular = std::all_of(d.begin(), d.end(), [](double x) { return x != 0; });
   std::vector<double> w(m);
@@ -513,6 +516,7 @@ double weightShare(const std::vector<double>& d, std::size_t n, std::initializer
       if (j < n) {
         std::size_t j_1 = (j + n - 1) % n;
         w[j] = 1 / (d[j_1] * d[j]);
+        if (corner) { w[j] *= (*corner)[j]; }
       } else
         w[j] = 1 / (d[j] * d[j]);
     } else {
@@ -527,6 +531,7 @@ double weightShare(const std::vector<double>& d, std::size_t n, std::initializer
         }
       }
       w[j] = product;
+      if (corner && j < n) { w[j] *= (*corner)[j]; }
     }
     sum += w[j];
   }
@@ -537,6 +542,69 @@ double weightShare(const std::vector<double>& d, std::size_t n, std::initializer
   double part = 0;
   for (std::size_t j : which) { part += w[j]; }
   return part / sum;
+}
+
+// ---- The corner factors (ParameterOptions::angle_weighted_corners) --------
+
+// The direction of the gradient of the distance from a curve at p, by central
+// differences over `step`: of unit length, or zero where it cannot be had
+// (the distance is not finite next to p, or does not change).
+Vec2 distanceDirection(const Vec3& p, const EdgeCurve& curve, const SimpleDomain::ParameterOptions& options, double step) {
+  const auto at = [&](double dx, double dy) { return sideDistance(Vec3(p[0] + dx, p[1] + dy, p[2]), curve, options); };
+  const Vec2 g(at(step, 0) - at(-step, 0), at(0, step) - at(0, -step));
+  const double size = g.norm();
+  if (!(size > 0) || !std::isfinite(size)) { return Vec2::Zero(); }
+  return g / size;
+}
+
+// What the factors of the corners of a perimeter are formed from, per piece
+// of it: the direction of the gradient of its distance (distanceDirection)
+// and the side of the domain's perimeter it is a piece of.
+struct Corners {
+  std::vector<Vec2> direction;
+  std::vector<std::size_t> side;
+};
+
+// The factors C of the weights of the corners of a perimeter of n pieces:
+// C[j] of the corner between the pieces j - 1 and j, the one that
+// w[j] = 1 / (d[j-1] d[j]) of weightShare belongs to. `d`: the distances
+// as weightShare takes them, of the n pieces and then of the holes.
+//
+//     C[j] = 1 - rho (1 - sin^2 (the angle between the two directions)),
+//     rho = 1 - (the shares of the pieces j - 1 and j in the sum of all d^-2)
+//
+// rho is 0 where the point is on one of the two pieces (its share is then
+// all there is; at their corner the two shares are), and C is 1 there. It
+// is 1 as well between two pieces of one side -- the cut of an h-width, not
+// a corner -- and where a direction is not known.
+std::vector<double> cornerFactors(const std::vector<double>& d, std::size_t n, const Corners& corners) {
+  const std::size_t m = d.size();
+  std::vector<double> factor(n, 1.0), share(m, 0.0);
+  const double least = *std::min_element(d.begin(), d.end());
+  if (!(least > 0)) {
+    // On the boundary: the limit.
+    for (std::size_t j = 0; j < m; ++j) { share[j] = d[j] == 0 ? 1.0 : 0.0; }
+  } else {
+    // (Relative to the least distance: no overflow of a square.)
+    double sum = 0;
+    for (std::size_t j = 0; j < m; ++j) {
+      const double ratio = least / d[j];
+      share[j] = ratio * ratio;
+      sum += share[j];
+    }
+    for (std::size_t j = 0; j < m; ++j) { share[j] /= sum; }
+  }
+  for (std::size_t j = 0; j < n; ++j) {
+    const std::size_t a = (j + n - 1) % n;
+    if (corners.side[a] == corners.side[j]) { continue; }
+    const Vec2 &ga = corners.direction[a], &gb = corners.direction[j];
+    if (ga.isZero() || gb.isZero()) { continue; }
+    const double rho = 1 - share[a] - share[j];
+    if (!(rho > 0)) { continue; }
+    const double cross = ga[0] * gb[1] - ga[1] * gb[0];
+    factor[j] = 1 - rho * (1 - std::min(1.0, cross * cross));
+  }
+  return factor;
 }
 
 // ---- The foot parameter (SimpleDomain::SideParameter::Foot) ---------------
@@ -759,8 +827,11 @@ double softClamp(double t, double e) {
 // indices, so that the share is their sum over that mean).
 // @p shares: every weight over that mean, a partial piece's own weight
 // counted where it is there.
+// @p corners, if given: the pieces of the perimeter, for the factors of the
+// corners (cornerFactors) of each of these perimeters.
 double fadedShare(const std::vector<double>& d, std::size_t n, std::initializer_list<std::size_t> which,
-                  const std::vector<std::pair<std::size_t, double> >& partial, std::vector<double>* shares) {
+                  const std::vector<std::pair<std::size_t, double> >& partial, std::vector<double>* shares,
+                  const Corners* corners = nullptr) {
   const std::size_t m = d.size(), configurations = std::size_t(1) << partial.size();
   // Per perimeter: its probability, the share in it, and its shares at the indices of the whole list.
   std::vector<double> probability, share;
@@ -777,16 +848,24 @@ double fadedShare(const std::vector<double>& d, std::size_t n, std::initializer_
     std::vector<double> kept;
     std::vector<std::size_t> index(m, m);
     std::size_t sides = 0;
+    Corners kept_corners;
     for (std::size_t j = 0; j < m; ++j) {
       if (!there[j]) { continue; }
       index[j] = kept.size();
       kept.push_back(d[j]);
-      if (j < n) { ++sides; }
+      if (j < n) {
+        ++sides;
+        if (corners) {
+          kept_corners.direction.push_back(corners->direction[j]);
+          kept_corners.side.push_back(corners->side[j]);
+        }
+      }
     }
-    std::vector<double> local;
+    std::vector<double> local, factor;
+    if (corners) { factor = cornerFactors(kept, sides, kept_corners); }
     // (`which` comes before the partial pieces: the same indices in every
     // perimeter. The share as weightShare forms it: exactly 1 where it is 1.)
-    const double part = weightShare(kept, sides, which, &local);
+    const double part = weightShare(kept, sides, which, &local, corners ? &factor : nullptr);
     std::vector<double> spread(m, 0.0);
     for (std::size_t j = 0; j < m; ++j) {
       if (index[j] < m) { spread[j] = local[index[j]]; }
@@ -924,12 +1003,41 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   }
   d.insert(d.end(), hole_distance.begin(), hole_distance.end());
 
+  // ParameterOptions::angle_weighted_corners: the directions of the
+  // gradients of the distances from the sides (not of a side the point is
+  // on: its corners have the factor 1 whatever the direction), and the
+  // factors of the corners of the perimeter as it is, for h of the sides
+  // without an h-width below 1 and of the holes.
+  const bool angles = options.angle_weighted_corners;
+  double step = 0;
+  Corners whole;
+  std::vector<double> whole_factor;
+  if (angles) {
+    Vec3 low = Vec3::Constant(std::numeric_limits<double>::infinity()), high = -low;
+    for (const EdgeCurve& curve : boundaries) {
+      std::visit([&](const auto& points) {
+        for (const Vec3& q : points) {
+          low = low.cwiseMin(q);
+          high = high.cwiseMax(q);
+        }
+      }, curve);
+    }
+    step = 1e-6 * (high - low).norm();
+    if (!(step > 0) || !std::isfinite(step)) { return false; }
+    for (std::size_t i = 0; i < n; ++i) {
+      whole.direction.push_back(onPiece(i, 0.0, 1.0) ? Vec2(Vec2::Zero()) : distanceDirection(p, boundaries[i], options, step));
+      whole.side.push_back(i);
+    }
+    whole_factor = cornerFactors(d, n, whole);
+  }
+  const std::vector<double>* whole_corner = angles ? &whole_factor : nullptr;
+
   // For inspection: the entries of a view (see ParameterDetails).
   std::vector<double> shares;
   using Entry = ParameterDetails::Entry;
   const auto holeEntries = [&](std::vector<Entry>& view, std::size_t first_share) {
     for (std::size_t k = 0; k < num_holes; ++k) {
-      view.push_back({k + 1, 0, 0.0, 1.0, hole_distance[k], shares[first_share + k]});
+      view.push_back({k + 1, 0, 0.0, 1.0, hole_distance[k], shares[first_share + k], 1.0});
     }
   };
   if (details) {
@@ -941,12 +1049,12 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   for (std::size_t i = 0; i < n; ++i) {
     const double hl = h_width.empty() ? 1.0 : h_width[i][0], hr = h_width.empty() ? 1.0 : h_width[i][1];
     if (!(hl < 1) && !(hr < 1)) {
-      h[0].push_back(1 - weightShare(d, n, {i, (i + 1) % n}, details ? &shares : nullptr));
+      h[0].push_back(1 - weightShare(d, n, {i, (i + 1) % n}, details ? &shares : nullptr, whole_corner));
       if (details) {
         std::vector<Entry> view;
         for (std::size_t k = 0; k < n; ++k) {
           const std::size_t j = (i + k) % n;
-          view.push_back({0, j, 0.0, 1.0, d[j], shares[j]});
+          view.push_back({0, j, 0.0, 1.0, d[j], shares[j], angles ? whole_factor[j] : 1.0});
         }
         holeEntries(view, n);
         details->views[0].push_back(std::move(view));
@@ -974,19 +1082,37 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
     }
     const std::size_t pieces = d1.size();
     d1.insert(d1.end(), hole_distance.begin(), hole_distance.end());
+    // The corners of this perimeter: a whole side has its direction
+    // already; a piece of a side has the direction of its own distance.
+    Corners cut;
+    std::vector<double> cut_factor;
+    if (angles) {
+      for (const Piece& piece : b) {
+        cut.side.push_back(piece.side);
+        if (piece.from == 0.0 && piece.to == 1.0) {
+          cut.direction.push_back(whole.direction[piece.side]);
+        } else {
+          cut.direction.push_back(onPiece(piece.side, piece.from, piece.to) ? Vec2(Vec2::Zero())
+                                                                            : distanceDirection(p, piece.curve, options, step));
+        }
+      }
+      cut_factor = cornerFactors(d1, pieces, cut);
+    }
     // The pieces cut off: the third one (of the next side) and the last
     // but one (of the previous side).
     std::vector<std::pair<std::size_t, double> > partial;
     if (hr < 1 && mu_r < 1) { partial.emplace_back(2, mu_r); }
     if (hl < 1 && mu_l < 1) { partial.emplace_back(pieces - 2, mu_l); }
     if (partial.empty()) {
-      h[0].push_back(1 - weightShare(d1, pieces, {0, 1}, details ? &shares : nullptr));
+      h[0].push_back(1 - weightShare(d1, pieces, {0, 1}, details ? &shares : nullptr, angles ? &cut_factor : nullptr));
     } else {
-      h[0].push_back(1 - fadedShare(d1, pieces, {0, 1}, partial, details ? &shares : nullptr));
+      h[0].push_back(1 - fadedShare(d1, pieces, {0, 1}, partial, details ? &shares : nullptr, angles ? &cut : nullptr));
     }
     if (details) {
       std::vector<Entry> view;
-      for (std::size_t k = 0; k < pieces; ++k) { view.push_back({0, b[k].side, b[k].from, b[k].to, d1[k], shares[k]}); }
+      for (std::size_t k = 0; k < pieces; ++k) {
+        view.push_back({0, b[k].side, b[k].from, b[k].to, d1[k], shares[k], angles ? cut_factor[k] : 1.0});
+      }
       holeEntries(view, pieces);
       details->views[0].push_back(std::move(view));
     }
@@ -1079,10 +1205,10 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   // The holes: one pair for all the sides of a hole.
   for (std::size_t k = 0; k < num_holes; ++k) {
     const Circle& c = holes[k];
-    const double hole_h = std::sqrt(1 - weightShare(d, n, {n + k}, details ? &shares : nullptr));
+    const double hole_h = std::sqrt(1 - weightShare(d, n, {n + k}, details ? &shares : nullptr, whole_corner));
     if (details) {
       std::vector<Entry> view;
-      for (std::size_t j = 0; j < n; ++j) { view.push_back({0, j, 0.0, 1.0, d[j], shares[j]}); }
+      for (std::size_t j = 0; j < n; ++j) { view.push_back({0, j, 0.0, 1.0, d[j], shares[j], angles ? whole_factor[j] : 1.0}); }
       holeEntries(view, n);
       details->views[k + 1].push_back(std::move(view));
     }
