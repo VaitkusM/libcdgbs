@@ -448,6 +448,12 @@ std::optional<MedialTree> extractMedialTree(const TemplateDomain &domain, bool e
     const SideTable st(domain);
     if (!st.valid)
         return fail("the loops of the domain do not match its sides");
+    for (size_t side = 0; side < n; ++side)
+        if (domain.boundary[side].size() < 2)
+            return fail("side " + std::to_string(side) + " of the domain has no boundary polyline");
+    for (size_t side = 0; side < n; ++side)
+        if (domain.s[side].size() != nv || domain.h[side].size() != nv)
+            return fail("the (s, h) fields of the domain do not have a value per vertex");
     // Euclidean distances are not suited to holes: at the reflex corner of
     // a hole the distances to its two sides coincide on a whole sector, and
     // on a curved hole the closest boundary point of the tessellation jumps
@@ -982,6 +988,11 @@ std::optional<MedialTree> extractMedialTree(const TemplateDomain &domain, bool e
     return tree;
 }
 
+namespace {
+// The most parts the automatic simplification divides one edge of the skeleton into.
+constexpr size_t kMaxAutoParts = 64;
+} // namespace
+
 void simplifyMedialTree(MedialTree &tree, const MedialTemplateOptions &options) {
     // In a tree the edges at a collapsed edge become straight segments.
     // With cycles (holes) a straight chord could cut through the hole its
@@ -1044,9 +1055,15 @@ void simplifyMedialTree(MedialTree &tree, const MedialTemplateOptions &options) 
             const auto &edge = tree.edges[e];
             if (edge.spur)
                 continue;
+            // (No factor that is not a positive number subdivides anything; and no edge into
+            // more parts than a template can use -- a width of zero, or a factor next to
+            // it, would ask for billions, each a vertex and an edge.)
+            if (!(options.subdivide_factor > 0) || !std::isfinite(options.subdivide_factor))
+                continue;
             const double limit = options.subdivide_factor * std::max(edge.width, 1e-12);
             if (edge.length > limit) {
-                const size_t parts = static_cast<size_t>(std::ceil(edge.length / limit));
+                const size_t parts =
+                    static_cast<size_t>(std::min(std::ceil(edge.length / limit), double(kMaxAutoParts)));
                 if (parts > 1)
                     subdivideEdge(e, 1.0 / double(parts));
                 // The remainder (now the appended edge) is revisited by the
@@ -1452,10 +1469,28 @@ std::vector<Point2D> traceFoot(const Domain &domain, const MeshTopo &topo,
             cur_tri = tt[0];
         }
     }
-    if (cur_tri < 0 || best > 1e-3 * (domain.points.size() ? 1.0 : 1.0) * 1e6)
+    if (cur_tri < 0)
         return {foot, target};
 
+    // The trace has arrived when its triangle holds the target -- on its rim as well: a
+    // skeleton vertex can be a vertex of the mesh (on a mesh with the symmetry of its domain
+    // it is), and then it is in every triangle around, of which the locator names one and the
+    // trace may come by another.
+    const auto holdsTarget = [&](size_t t) {
+        if (t == target_tri)
+            return true;
+        const Point2D &a = domain.points[tris[t][0]], &b = domain.points[tris[t][1]],
+                      &c = domain.points[tris[t][2]];
+        const auto cross = [](const Point2D &u, const Point2D &v) { return u[0] * v[1] - u[1] * v[0]; };
+        const double area = cross(b - a, c - a);
+        if (!(std::abs(area) > 0))
+            return false;
+        const double tol = 1e-9;
+        return cross(b - a, target - a) / area >= -tol && cross(c - b, target - b) / area >= -tol &&
+               cross(a - c, target - c) / area >= -tol;
+    };
     std::vector<Point2D> poly{foot};
+    bool arrived = false;
     for (size_t guard = 0; guard <= tris.size(); ++guard) {
         // Crossing point on the current edge.
         const double fa = offset(cur_edge.first), fb = offset(cur_edge.second);
@@ -1464,8 +1499,10 @@ std::vector<Point2D> traceFoot(const Domain &domain, const MeshTopo &topo,
         poly.push_back(domain.points[cur_edge.first] +
                        (domain.points[cur_edge.second] - domain.points[cur_edge.first]) *
                            t);
-        if (size_t(cur_tri) == target_tri)
+        if (holdsTarget(size_t(cur_tri))) {
+            arrived = true;
             break;
+        }
         // Advance through the triangle's other crossing edge.
         bool advanced = false;
         for (int e = 0; e < 3 && !advanced; ++e) {
@@ -1487,6 +1524,8 @@ std::vector<Point2D> traceFoot(const Domain &domain, const MeshTopo &topo,
         if (!advanced)
             return {foot, target}; // plateau or noise: straight fallback
     }
+    if (!arrived)
+        return {foot, target}; // (went round without arriving: straight as well)
     poly.push_back(target);
     return poly;
 }

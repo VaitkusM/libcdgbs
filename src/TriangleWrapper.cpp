@@ -1,12 +1,55 @@
 #include "libcdgbs/TriangleWrapper.hpp"
 #include <triangle.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
 #include <map>
 #include <sstream>
+
+namespace {
+  // Whether p is inside the closed polygon (by the number of crossings of a ray to the right).
+  bool insidePolygon(const std::vector<std::array<double, 2>>& polygon, const std::array<double, 2>& p) {
+    bool inside = false;
+    for (size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+      const auto& a = polygon[i];
+      const auto& b = polygon[j];
+      if ((a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1])) { inside = !inside; }
+    }
+    return inside;
+  }
+
+  // A point inside the polygon: the middle of the first stretch that a horizontal line has
+  // inside it. (A few lines are tried: one can pass through a vertex.)
+  bool interiorPoint(const std::vector<std::array<double, 2>>& polygon, std::array<double, 2>& inside) {
+    if (polygon.size() < 3) { return false; }
+    double lo = polygon[0][1], hi = lo;
+    for (const auto& p : polygon) {
+      lo = std::min(lo, p[1]);
+      hi = std::max(hi, p[1]);
+    }
+    for (const double part : {0.5, 0.37, 0.63, 0.21, 0.79, 0.11, 0.89}) {
+      const double y = lo + part * (hi - lo);
+      std::vector<double> xs;
+      for (size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+        const auto& a = polygon[i];
+        const auto& b = polygon[j];
+        if ((a[1] > y) != (b[1] > y)) { xs.push_back(a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1])); }
+      }
+      std::sort(xs.begin(), xs.end());
+      if (xs.size() >= 2 && xs[1] > xs[0]) {
+        const std::array<double, 2> found{0.5 * (xs[0] + xs[1]), y};
+        if (insidePolygon(polygon, found)) {
+          inside = found;
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+} // namespace
 
 namespace libcdgbs {
   Mesh TriangleWrapper::triangulate_loop(
@@ -60,6 +103,17 @@ namespace libcdgbs {
       }
       cog /= num_pts;
       if (loop_idx > 0) { // skip first loop
+        // Triangle removes what it reaches from this point: it must be IN the hole. The mean
+        // of the samples is, for a convex hole; for one that is not (a C, an L) it can lie
+        // in the domain, which would then be removed in place of the hole.
+        std::vector<std::array<double, 2>> polygon;
+        for (const auto& sub : loop) {
+          for (size_t i = 0; i + 1 < sub.size(); ++i) { polygon.push_back({sub[i].x(), sub[i].y()}); }
+        }
+        std::array<double, 2> seed{cog.x(), cog.y()};
+        if (!insidePolygon(polygon, seed) && interiorPoint(polygon, seed)) {
+          cog = Eigen::Vector3d(seed[0], seed[1], 0.0);
+        }
         holes.push_back(cog);
       }
       // // close the loop

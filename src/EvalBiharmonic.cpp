@@ -187,7 +187,10 @@ bool SurfGBS::evaluate_mesh_biharmonic(Mesh& mesh, bool reset)
           der_scale(idx, 0) = ll * dh;
         }
         else if (ii == 0) {
-          size_t idx_m1 = domain_boundary_vertices[loop][prev(loop ,side)][side_res[loop][side] - 2].idx();
+          // (The last sample but one of the PREVIOUS side: by that side's own number of samples.)
+          const auto& before = domain_boundary_vertices[loop][prev(loop, side)];
+          if (before.size() < 2) { continue; }
+          size_t idx_m1 = before[before.size() - 2].idx();
           size_t idx_p1 = domain_boundary_vertices[loop][side][ii + 1].idx();
           auto vim1 = meshDomain.vertex_handle(idx_m1);
           auto vi = meshDomain.vertex_handle(idx);
@@ -204,7 +207,7 @@ bool SurfGBS::evaluate_mesh_biharmonic(Mesh& mesh, bool reset)
           Mesh::Point gg(0.0, 0.0, 0.0);
           double area_sum = 0.0;
           for (const auto& ff : meshDomain.vf_range(vi)) {
-            double area = meshDomain.calc_sector_area(mesh.halfedge_handle(ff));
+            double area = meshDomain.calc_sector_area(meshDomain.halfedge_handle(ff));
             gg += grad_h[ff.idx()] * area;
             area_sum += area;
           }
@@ -235,7 +238,7 @@ bool SurfGBS::evaluate_mesh_biharmonic(Mesh& mesh, bool reset)
           Mesh::Point gg(0.0, 0.0, 0.0);
           double area_sum = 0.0;
           for (const auto& ff : meshDomain.vf_range(vi)) {
-            double area = meshDomain.calc_sector_area(mesh.halfedge_handle(ff));
+            double area = meshDomain.calc_sector_area(meshDomain.halfedge_handle(ff));
             gg += grad_h[ff.idx()] * area;
             area_sum += area;
           }

@@ -1,6 +1,7 @@
 // The template patch and the Hybrid GBS patch of a SurfGBS in one call.
 // See libcdgbs/TemplatePatch.hpp.
 
+#include <algorithm>
 #include "libcdgbs/TemplatePatch.hpp"
 
 #include <cstddef>
@@ -65,10 +66,10 @@ bool evaluateTemplatePatchMesh(SurfGBS &surf, const TemplatePatchOptions &option
     if (hybrid)
         for (const auto &loop : surf.deg_h)
             for (size_t degree : loop)
-                if (degree != size_t(options.depth))
+                if (degree != size_t(std::clamp(options.depth, 4, 10)))
                     return fail("the Hybrid GBS patch needs the ribbons loaded with a "
                                 "cross-degree equal to the depth of the template (" +
-                                std::to_string(options.depth) + ")");
+                                std::to_string(std::clamp(options.depth, 4, 10)) + ")");
 
     // Template, layers, blending functions.
     MedialTemplateOptions medial = options.medial;

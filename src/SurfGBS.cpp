@@ -970,7 +970,10 @@ bool SurfGBS::compute_domain_boundary()
     // automatic h-widths whatever the widths of the patch itself are --
     // those of restrict_params, or any set in h_widths afterwards -- so
     // that the same widths, however they came about, give the same domain.)
-    perimeter_gbs.load_ribbons(perimeter_ribbons, {target_length, true, 0.0, false, false, 1.0, true, arclength_sampling, false, false, 0, {}}, perimeter_deg_h);
+    // (Its sides are those of this patch, as they are: merged already where they were to be.
+    // Merging them again here, by this patch's own rule or another, could leave it with fewer
+    // sides than the tables it is given just below are for.)
+    perimeter_gbs.load_ribbons(perimeter_ribbons, {target_length, false, 0.0, false, false, 1.0, true, arclength_sampling, false, false, 0, {}}, perimeter_deg_h);
     perimeter_gbs.num_segments[0] = num_segments[0];
     perimeter_gbs.side_segment_res[0] = side_segment_res[0];
     perimeter_gbs.compute_domain_boundary();
@@ -1592,7 +1595,9 @@ double SurfGBS::get_mu(const Mesh::VertexHandle& vtx, size_t loop, size_t side, 
     if (col < num_rows[loop][side_m1]) {
       mu = alpha;
     }
-    if (col >= num_cols[loop][side] - num_rows[loop][side_p1]) {
+    // (Written as a sum: a side with fewer columns than its neighbour has rows has no column
+    // that is not one of the last, and the difference of the two unsigned numbers would wrap.)
+    if (col + num_rows[loop][side_p1] >= num_cols[loop][side]) {
       mu = beta;
     }
   }
@@ -2503,15 +2508,18 @@ void SurfGBS::merge_smooth_corners() {
                                 resolved_degree(new_degrees.back(), rib1));
         }
         size_t num_segments = num_merged_sides.back() + 1;
+        // (Ribbons of degree 1 have no C1 joint to make: their joint point stays, as in a C0
+        // merge. Dropped, a polyline of such ribbons would be merged to its chord.)
+        const bool c1_joint = c1_merge && deg_u1 >= 2;
         Geometry::DoubleVector knots_u, knots_v; // ToDo: Merging non-uniform knotvectors
         knots_u.insert(knots_u.end(), deg_u1 + 1, 0.0);
         for (size_t i = 1; i < num_segments; ++i) {
-          knots_u.insert(knots_u.end(), deg_u1 - (c1_merge ? 1 : 0), i / double(num_segments));
+          knots_u.insert(knots_u.end(), deg_u1 - (c1_joint ? 1 : 0), i / double(num_segments));
         }
         knots_u.insert(knots_u.end(), deg_u1 + 1, 1.0);
         knots_v = rib1.basisV().knots();
         Geometry::PointVector cpts;
-        for(size_t c = 0; c < rib1.numControlPoints().at(0) - (c1_merge ? 1 : 0); ++c) {
+        for(size_t c = 0; c < rib1.numControlPoints().at(0) - (c1_joint ? 1 : 0); ++c) {
           for(size_t r = 0; r < rib1.numControlPoints().at(1); ++r) {
             cpts.push_back(rib1.controlPoint(c, r));
           }
@@ -2584,15 +2592,16 @@ void SurfGBS::merge_smooth_corners() {
                                 resolved_degree(new_degrees.back(), rib1));
         }
         size_t num_segments = num_merged_sides.back() + num_merged_sides.front();
+        const bool c1_joint = c1_merge && deg_u1 >= 2;  // (as above)
         Geometry::DoubleVector knots_u, knots_v; // ToDo: Merging non-uniform knotvectors
         knots_u.insert(knots_u.end(), deg_u1 + 1, 0.0);
         for (size_t i = 1; i < num_segments; ++i) {
-          knots_u.insert(knots_u.end(), deg_u1 - (c1_merge ? 1 : 0), i / double(num_segments));
+          knots_u.insert(knots_u.end(), deg_u1 - (c1_joint ? 1 : 0), i / double(num_segments));
         }
         knots_u.insert(knots_u.end(), deg_u1 + 1, 1.0);
         knots_v = rib1.basisV().knots();
         Geometry::PointVector cpts;
-        for (size_t c = 0; c < rib1.numControlPoints().at(0) - (c1_merge ? 1 : 0); ++c) {
+        for (size_t c = 0; c < rib1.numControlPoints().at(0) - (c1_joint ? 1 : 0); ++c) {
           for (size_t r = 0; r < rib1.numControlPoints().at(1); ++r) {
             cpts.push_back(rib1.controlPoint(c, r));
           }

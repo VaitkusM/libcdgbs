@@ -14,6 +14,7 @@
 // Run from the tests directory (the examples are read as ../examples/...).
 
 #include "libcdgbs/SurfGBS.hpp"
+#include "libcdgbs/TriangleWrapper.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -298,6 +299,43 @@ int main() {
                                                    std::to_string(off) + ", before " + std::to_string(off_before) + ")");
             }
         }
+    }
+
+    // A hole that is not convex. Triangle removes what it reaches from a point given in the
+    // hole; the mean of the hole's samples is no such point for a C: it lies in the domain.
+    {
+        using V = Eigen::Vector3d;
+        const auto polyline = [](const std::vector<V>& corners, int steps) {
+            std::vector<V> points;
+            for (std::size_t k = 0; k < corners.size(); ++k) {
+                const V a = corners[k], b = corners[(k + 1) % corners.size()];
+                for (int i = 0; i < steps; ++i) { points.push_back(a + (b - a) * (double(i) / steps)); }
+            }
+            points.push_back(corners.front());
+            return points;
+        };
+        const auto area = [](const std::vector<V>& corners) {
+            double sum = 0.0;
+            for (std::size_t k = 0; k < corners.size(); ++k) {
+                const V a = corners[k], b = corners[(k + 1) % corners.size()];
+                sum += a.x() * b.y() - b.x() * a.y();
+            }
+            return std::abs(sum) / 2.0;
+        };
+        const std::vector<V> outer{V(0, 0, 0), V(12, 0, 0), V(12, 12, 0), V(0, 12, 0)};
+        // A C open to the right: its mean is in the opening.
+        const std::vector<V> c{V(3, 3, 0), V(9, 3, 0), V(9, 4, 0), V(4, 4, 0), V(4, 8, 0), V(9, 8, 0), V(9, 9, 0), V(3, 9, 0)};
+        libcdgbs::TriangleWrapper wrapper;
+        const libcdgbs::Mesh mesh = wrapper.triangulate_loop({{polyline(outer, 6)}, {polyline(c, 4)}}, 1.0);
+        double meshed = 0.0;
+        for (const auto f : mesh.faces()) {
+            std::vector<V> p;
+            for (const auto v : f.vertices()) { p.push_back(V(mesh.point(v)[0], mesh.point(v)[1], 0)); }
+            meshed += std::abs((p[1] - p[0]).cross(p[2] - p[0]).z()) / 2.0;
+        }
+        check(std::abs(meshed - (area(outer) - area(c))) < 1e-9,
+              "a hole that is not convex is the part left out of the mesh (meshed " + std::to_string(meshed) + " of " +
+                  std::to_string(area(outer) - area(c)) + ")");
     }
 
     if (failures == 0) {
