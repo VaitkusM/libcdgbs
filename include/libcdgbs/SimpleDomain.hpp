@@ -252,7 +252,28 @@ struct SimpleDomain {
     ///
     /// After the note "Konfokalis s koordinata" (v2.8, 2026). foot_softness,
     /// arc_length and blend_power are not used.
-    ConfocalBezier
+    ConfocalBezier,
+    /// The confocal parameter of the side, 0 and 1 interpolated by the
+    /// inverses of the distances from the three sides (Shepard's
+    /// interpolation; the first form of the confocal s, section 4.2 of
+    /// that note):
+    ///
+    ///     s = (f d[i]^-p + d[i+1]^-p) / (d[i-1]^-p + d[i]^-p + d[i+1]^-p),
+    ///
+    /// with the values 0 on the previous side, f on the side itself and 1
+    /// on the next, each counted by the distance from its side to the
+    /// power -p, p = ParameterOptions::shepard_power (2 by default; the
+    /// note has 1 and 2). f is the parameter along the side as Confocal
+    /// has it: where the side is met by the confocal parabola through the
+    /// point (of a straight side the projection on its line), brought into
+    /// [0, 1] softly (foot_softness) and, by choice, by arc length
+    /// (arc_length). On the side itself s is that parameter, exactly; on
+    /// the two neighbours 0 and 1; in between it is in [0, 1]. Against
+    /// Confocal, whose weight of f is P / (P + d[i]^2) with
+    /// P = d[i-1] d[i+1], the three sides count here each for itself, and
+    /// the lines of constant s do not take after the lines of constant h
+    /// of the neighbours where they leave them. blend_power is not used.
+    ConfocalShepard
   };
 
   /// How the distance of a point from a straight side is measured.
@@ -298,6 +319,14 @@ struct SimpleDomain {
     /// farther into the domain and gives way to the blended s more
     /// abruptly near the neighbours; smaller: the reverse. Above 0.
     double blend_power = 1.0;
+    /// ConfocalShepard: the exponent p of the distances in the weights
+    /// d^-p. Larger: s keeps the value of the nearest of the three sides
+    /// farther from it and passes to the next more abruptly; smaller: the
+    /// reverse. With p above 1 the lines of constant s leave the side as
+    /// the lines of the parameter along it do (the weights of the two
+    /// neighbours vanish there with their first derivatives); with 1 they
+    /// are turned by the neighbours. Above 0.
+    double shepard_power = 2.0;
     /// ConfocalBezier: the sides whose delta is above this take the
     /// confocal form; 0.2 in the note. 1 or more: none does (delta is below
     /// 1); below 0: all of them.
@@ -460,6 +489,9 @@ struct SimpleDomain {
     /// With ConfocalBezier: tau, as it is (not brought into [0, 1]), and
     /// the weight w, for the sides that take the confocal form; 0 and 0 for
     /// those that keep the blended s.
+    /// With ConfocalShepard: the parameter along the side as with Confocal,
+    /// and the share of the side's own weight d[i]^-p in the three;
+    ///     s = foot_weight * foot + (the share of the next side).
     std::vector<double> foot, foot_weight;
     /// views[0][i]: what h of side i of the perimeter is formed from: the
     /// side itself first, then the other pieces of the perimeter in its

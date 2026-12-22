@@ -243,7 +243,8 @@ default is marked.
 | `implicit_line_blend_order` | `--line-order <k>` | 2 | Implicit: smoothness order (1 to 6) of the blend at the end of a straight side (smooth line distance) |
 | `implicit_parabola_blend_order` | `--parabola-order <k>` | 2 | Implicit: smoothness order of the blend at the end of a parabola (algebraic and radial distances) |
 | `implicit_cut_fade_order` | `--cut-fade-order <k>` | 1 | Implicit: smoothness order of the gradual take-up of the h-widths |
-| `implicit_side_parameter` | `--blended-s` \| `--foot-s` \| `--confocal-s` \| `--confocal-bezier-s` | blended | Implicit: what `s` of a side of the perimeter is |
+| `implicit_side_parameter` | `--blended-s` \| `--foot-s` \| `--confocal-s` \| `--confocal-bezier-s` \| `--confocal-shepard-s` | blended | Implicit: what `s` of a side of the perimeter is |
+| `implicit_shepard_power` | `--shepard-power <p>` | 2 | Implicit, confocal Shepard `s`: the exponent of the distances in its weights |
 | `implicit_deviation_threshold` | `--deviation-threshold <x>` | 0.2 | Implicit, confocal Bezier `s`: the sides whose blended `s` deviates more than this from the side's own parameter take the confocal form |
 | `implicit_foot_softness` | `--foot-softness <x>` | 0.5 | Implicit, foot or confocal `s`: softness of the clamp at the ends of the side |
 | `implicit_arc_length` | `--arc-s` \| `--no-arc-s` | off | Implicit, foot or confocal `s`: parameter along a parabolic side by arc length |

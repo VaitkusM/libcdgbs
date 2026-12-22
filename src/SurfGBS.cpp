@@ -228,6 +228,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::implicit_foot_softness = params.implicit_foot_softness;
   SurfGBS::implicit_arc_length = params.implicit_arc_length;
   SurfGBS::implicit_blend_power = params.implicit_blend_power;
+  SurfGBS::implicit_shepard_power = params.implicit_shepard_power;
   SurfGBS::implicit_deviation_threshold = params.implicit_deviation_threshold;
   SurfGBS::implicit_cut_fade = params.implicit_cut_fade;
   SurfGBS::implicit_angle_weighted_corners = params.implicit_angle_weighted_corners;
@@ -1187,6 +1188,7 @@ SimpleDomain::ParameterOptions SurfGBS::implicit_parameter_options() const
   options.foot_softness = implicit_foot_softness;
   options.arc_length = implicit_arc_length;
   options.blend_power = implicit_blend_power;
+  options.shepard_power = implicit_shepard_power;
   options.deviation_threshold = implicit_deviation_threshold;
   options.cut_fade = implicit_cut_fade;
   options.angle_weighted_corners = implicit_angle_weighted_corners;

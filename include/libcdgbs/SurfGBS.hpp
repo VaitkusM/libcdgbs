@@ -222,6 +222,9 @@ namespace libcdgbs {
         /// (with implicit_side_parameter Foot or Confocal).
         bool implicit_arc_length = false;
         double implicit_blend_power = 1.0;
+        /// See SimpleDomain::ParameterOptions::shepard_power (with
+        /// implicit_side_parameter ConfocalShepard).
+        double implicit_shepard_power = 2.0;
         /// See SimpleDomain::ParameterOptions::deviation_threshold (with
         /// implicit_side_parameter ConfocalBezier).
         double implicit_deviation_threshold = 0.2;
@@ -420,6 +423,7 @@ namespace libcdgbs {
     double implicit_foot_softness = 0.5;
     bool implicit_arc_length = false;
     double implicit_blend_power = 1.0;
+    double implicit_shepard_power = 2.0;
     double implicit_deviation_threshold = 0.2;
     double implicit_cut_fade = 0.0;
     bool implicit_angle_weighted_corners = false;

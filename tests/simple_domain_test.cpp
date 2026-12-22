@@ -1424,6 +1424,201 @@ void testConfocalBezier() {
     }
 }
 
+// SideParameter::ConfocalShepard: 0, the confocal parameter of the side and 1,
+// interpolated by the distances from the three sides to the power -p.
+void testConfocalShepard() {
+    using Side = SimpleDomain::SideParameter;
+    check(SimpleDomain::ParameterOptions().shepard_power == 2.0 && SurfGBS::InputParams().implicit_shepard_power == 2.0,
+          "confocal Shepard: the power is 2 by default");
+    const std::vector<SimpleDomain::HWidth> none;
+    // The square with a parabolic side, and a quadrilateral with a parabolic side that bulges out.
+    const Vec3 a(0, 0, 0), b(10, 0, 0), c(8, 6, 0), d(1, 6, 0);
+    const std::vector<std::vector<Loop>> shapes = {
+        square(3.0), {{line(a, b, 16), line(b, c, 16), bezier(c, Vec3(4.5, 3.5, 0), d, 16), line(d, a, 16)}}};
+    for (std::size_t which = 0; which < shapes.size(); ++which) {
+        SimpleDomain shape;
+        check(shape.fit(shapes[which]), "confocal Shepard: fitted");
+        const std::size_t n = shape.sides.size();
+        std::vector<Vec3> points;
+        for (int ix = 1; ix < 20; ++ix) {
+            for (int iy = 1; iy < 20; ++iy) {
+                const Vec3 p(0.5 * ix, 0.5 * iy, 0);
+                if (which == 0 && p[1] < 2.0) { continue; }
+                if (which == 1 && (p[0] <= p[1] / 6 + 0.05 || p[0] >= 10 - p[1] / 3 - 0.05 || p[1] >= 3.3)) { continue; }
+                points.push_back(p);
+            }
+        }
+        check(points.size() > 30, "confocal Shepard: points inside");
+        for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
+            for (const double power : {1.0, 2.0, 3.5}) {
+                for (const bool arc : {false, true}) {
+                    const std::string with = "confocal Shepard, shape " + std::to_string(which) + " (distance " + std::to_string(int(distance)) +
+                                             ", power " + std::to_string(power) + (arc ? ", by arc length)" : ")");
+                    SimpleDomain::ParameterOptions shepard, confocal, blended;
+                    shepard.distance = confocal.distance = blended.distance = distance;
+                    shepard.side_parameter = Side::ConfocalShepard;
+                    shepard.shepard_power = power;
+                    shepard.arc_length = confocal.arc_length = arc;
+                    confocal.side_parameter = Side::Confocal;
+                    // Inside: the formula, with the parameter along the side that Confocal has and the distances.
+                    double off = 0, weight_off = 0;
+                    bool fine = true, in_range = true, same_h = true, differs = false;
+                    for (const Vec3& p : points) {
+                        Params s1, h1, s2, h2, s0, h0;
+                        SimpleDomain::ParameterDetails mine, theirs;
+                        const bool ok = shape.computeParameters(p, none, {}, shepard, s1, h1, nullptr, &mine) &&
+                                        shape.computeParameters(p, none, {}, confocal, s2, h2, nullptr, &theirs) &&
+                                        shape.computeParameters(p, none, {}, blended, s0, h0);
+                        fine = fine && ok;
+                        if (!ok) { continue; }
+                        same_h = same_h && h1 == h0;
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const double before = std::pow(theirs.distance[(i + n - 1) % n], -power), own = std::pow(theirs.distance[i], -power),
+                                         after = std::pow(theirs.distance[(i + 1) % n], -power);
+                            const double f = theirs.foot[i];
+                            off = std::max(off, std::abs(s1[0][i] - (f * own + after) / (before + own + after)));
+                            weight_off = std::max(weight_off, std::abs(mine.foot_weight[i] - own / (before + own + after)) + std::abs(mine.foot[i] - f));
+                            in_range = in_range && s1[0][i] >= 0 && s1[0][i] <= 1;
+                            differs = differs || std::abs(s1[0][i] - s2[0][i]) > 1e-3;
+                        }
+                    }
+                    check(fine, with + ": parameters at every point");
+                    check(off < 1e-12, with + ": s is the interpolation of 0, the confocal parameter and 1 (off by " + std::to_string(off) + ")");
+                    check(weight_off < 1e-12, with + ": the details have the parameter along the side and the share of its weight");
+                    check(in_range, with + ": s is in [0, 1]");
+                    check(same_h, with + ": h is not affected");
+                    check(differs, with + ": another s than Confocal");
+                    // On the sides: the parameter of the side on it, 0 on the next side and 1 on the one before.
+                    bool exact = true;
+                    double towards = 0;
+                    for (std::size_t side = 0; side < n; ++side) {
+                        for (const double u : {0.0, 0.2, 0.5, 0.9, 1.0}) {
+                            const SimpleDomain::On on{0, side, u};
+                            const Vec3 p = shape.sides[side].eval(u);
+                            Params s1, h1;
+                            if (!shape.computeParameters(p, none, {}, shepard, s1, h1, &on)) { exact = false; continue; }
+                            const double expected = arc ? shape.sides[side].arcFraction(u) : u;
+                            exact = exact && s1[0][side] == expected;
+                            if (u > 0 && u < 1) { exact = exact && s1[0][(side + 1) % n] == 0.0 && s1[0][(side + n - 1) % n] == 1.0; }
+                            // Next to the side s is near that value.
+                            if (u > 0 && u < 1) {
+                                const Vec3 inner = p + (Vec3(5, which == 0 ? 6 : 1.5, 0) - p).normalized() * 1e-6;
+                                Params s2, h2;
+                                if (shape.computeParameters(inner, none, {}, shepard, s2, h2)) { towards = std::max(towards, std::abs(s2[0][side] - expected)); }
+                            }
+                        }
+                    }
+                    check(exact, with + ": on a side s is its parameter, and 0 and 1 for its neighbours");
+                    check(towards < 1e-4, with + ": s is continuous up to the side (" + std::to_string(towards) + ")");
+                }
+            }
+            // With a power above 1 the neighbours do not turn the lines of s where they leave the side:
+            // s differs from the parameter along the side by the power p of the distance from the side.
+            {
+                SimpleDomain::ParameterOptions confocal;
+                confocal.distance = distance;
+                confocal.side_parameter = Side::Confocal;
+                const std::size_t side = which == 0 ? 2 : 0;   // a straight side
+                const Vec3 on_side = shape.sides[side].eval(0.4);
+                const Vec3 inwards = (Vec3(5, which == 0 ? 6 : 1.5, 0) - on_side).normalized();
+                std::array<double, 2> gap{};
+                for (std::size_t k = 0; k < 2; ++k) {
+                    SimpleDomain::ParameterOptions shepard = confocal;
+                    shepard.side_parameter = Side::ConfocalShepard;
+                    Params s1, h1, s2, h2;
+                    SimpleDomain::ParameterDetails theirs;
+                    const Vec3 p = on_side + inwards * (k == 0 ? 1e-2 : 1e-3);
+                    if (shape.computeParameters(p, none, {}, shepard, s1, h1) && shape.computeParameters(p, none, {}, confocal, s2, h2, nullptr, &theirs)) {
+                        gap[k] = std::abs(s1[0][side] - theirs.foot[side]);
+                    }
+                }
+                check(gap[0] > 0 && gap[1] < 0.02 * gap[0], "confocal Shepard, shape " + std::to_string(which) + " (distance " + std::to_string(int(distance)) +
+                                                                "): with the power 2, s leaves the side as its parameter does (" + std::to_string(gap[0]) +
+                                                                " and " + std::to_string(gap[1]) + ")");
+            }
+        }
+        // A power that is not above 0, or not a number, is refused.
+        for (const double power : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+            SimpleDomain::ParameterOptions shepard;
+            shepard.side_parameter = Side::ConfocalShepard;
+            shepard.shepard_power = power;
+            Params s1, h1;
+            check(!shape.computeParameters(points.front(), none, {}, shepard, s1, h1), "confocal Shepard: the power " + std::to_string(power) + " is refused");
+            // (It is not looked at with another s.)
+            shepard.side_parameter = Side::Blended;
+            check(shape.computeParameters(points.front(), none, {}, shepard, s1, h1), "confocal Shepard: the power is not looked at with the blended s");
+        }
+    }
+
+    // In SurfGBS: the examples are evaluated with it; the parameters are in [0, 1], the boundary
+    // vertices of a side have the s of their neighbours 1 and 0 and their own s runs from 0 to 1.
+    for (const char* example : {"DoubleVB.gbs", "Pocket.cgb", "VShape_hole.mgbs", "pd-pocket.mgbs", "patch-1.mgbs", "threeloops.mlp"}) {
+        for (const double power : {2.0, 1.0}) {
+            const std::string name = std::string(example) + " (confocal Shepard s, power " + std::to_string(power) + ")";
+            SurfGBS::InputParams params;
+            params.implicit_parameters = true;
+            params.implicit_side_parameter = Side::ConfocalShepard;
+            params.implicit_shepard_power = power;
+            SurfGBS surf;
+            check(read(surf, example, params), name + ": read");
+            const bool ok = surf.compute_domain_boundary() && surf.compute_domain_mesh() && surf.compute_local_parameters() &&
+                            surf.compute_blend_functions() && surf.evaluate_mesh(surf.meshSurface, true, SurfGBS::GBS);
+            check(ok && surf.implicit_parameters_applied, name + ": the patch is evaluated (" + surf.implicit_parameters_problem + ")");
+            if (!ok || !surf.implicit_parameters_applied) { continue; }
+            const SimpleDomain::ParameterOptions options = surf.implicit_parameter_options();
+            check(options.side_parameter == Side::ConfocalShepard && options.shepard_power == power, name + ": the options have it");
+            bool sound = true, finite = true;
+            for (std::size_t v = 0; v < surf.meshDomain.n_vertices(); ++v) {
+                for (std::size_t side = 0; side < surf.num_sides[0]; ++side) {
+                    const double s = surf.s_coords[v][0][side], h = surf.h_coords[v][0][side];
+                    sound = sound && s >= 0 && s <= 1 && h >= 0 && h <= 1;
+                }
+            }
+            for (const auto v : surf.meshSurface.vertices()) {
+                const auto q = surf.meshSurface.point(v);
+                finite = finite && std::isfinite(q[0]) && std::isfinite(q[1]) && std::isfinite(q[2]);
+            }
+            check(sound, name + ": all parameters of the perimeter are in [0, 1]");
+            check(finite, name + ": the patch is finite");
+            bool ends = true, rising = true;
+            const std::size_t n = surf.num_sides[0];
+            for (std::size_t side = 0; side < n; ++side) {
+                const auto& vertices = surf.domain_boundary_vertices[0][side];
+                for (std::size_t i = 1; i + 1 < vertices.size(); ++i) {
+                    const std::size_t v = std::size_t(vertices[i].idx());
+                    ends = ends && surf.s_coords[v][0][(side + 1) % n] == 0.0 && surf.s_coords[v][0][(side + n - 1) % n] == 1.0;
+                    rising = rising && surf.s_coords[v][0][side] > surf.s_coords[std::size_t(vertices[i - 1].idx())][0][side];
+                }
+            }
+            check(ends, name + ": on a side, s of the next side is 0 and of the one before 1");
+            check(rising, name + ": along a side its own s rises");
+            // On the boundary s is what Confocal has there (the parameter along the side; 0 and 1
+            // on the neighbours), and h is the same: the same boundary of the patch.
+            SurfGBS::InputParams confocal_params = params;
+            confocal_params.implicit_side_parameter = Side::Confocal;
+            SurfGBS confocal;
+            const bool also = read(confocal, example, confocal_params) && confocal.compute_domain_boundary() && confocal.compute_domain_mesh() &&
+                              confocal.compute_local_parameters() && confocal.compute_blend_functions() &&
+                              confocal.evaluate_mesh(confocal.meshSurface, true, SurfGBS::GBS) && confocal.implicit_parameters_applied;
+            check(also, name + ": the patch with the confocal s");
+            if (!also) { continue; }
+            double moved = 0;
+            bool same = confocal.meshSurface.n_vertices() == surf.meshSurface.n_vertices();
+            for (const auto& loop : surf.domain_boundary_vertices) {
+                for (const auto& side : loop) {
+                    for (const auto& vertex : side) {
+                        if (!same) { break; }
+                        const auto p1 = surf.meshSurface.point(surf.meshSurface.vertex_handle(static_cast<unsigned int>(vertex.idx())));
+                        const auto p2 = confocal.meshSurface.point(confocal.meshSurface.vertex_handle(static_cast<unsigned int>(vertex.idx())));
+                        moved = std::max(moved, double((p1 - p2).norm()));
+                    }
+                }
+            }
+            check(same && moved < 1e-9, name + ": the boundary of the patch is that with the confocal s (off by " + std::to_string(moved) + ")");
+        }
+    }
+}
+
 void testCutFade() {
     check(SimpleDomain::ParameterOptions().cut_fade == 0.0 && SurfGBS::InputParams().implicit_cut_fade == 0.0,
           "cut fade: off by default");
@@ -2465,6 +2660,7 @@ int main() {
     testFitAndArcLength();
     testConfocalParameter();
     testConfocalBezier();
+    testConfocalShepard();
     testCutFade();
     testAngleWeightedCorners();
     testLineDistance();

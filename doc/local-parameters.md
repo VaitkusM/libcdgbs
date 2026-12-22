@@ -328,7 +328,28 @@ used by this form. Of the examples none has a side above 0.2 (the largest
 are 0.17 and 0.19, the U-shaped sides of `DoubleVB.gbs` and `Pocket.cgb`);
 `SurfGBS::implicit_parameter_options()` gives the deviations of a patch.
 
-Three further settings apply to Foot and Confocal:
+**Confocal Shepard** (`--confocal-shepard-s`; the first form of the confocal
+`s`, section 4.2 of the same note). The confocal parameter on the side, 0 on
+the previous side and 1 on the next, interpolated by the inverses of the
+distances from the three sides (Shepard's interpolation):
+
+    s = (f d[i]^-p + d[i+1]^-p) / (d[i-1]^-p + d[i]^-p + d[i+1]^-p)
+
+`f` is the parameter along the side as Confocal has it (softly brought into
+[0, 1], by arc length if that is chosen), and `p` is
+`implicit_shepard_power` (`--shepard-power`, 2 by default; the note has 1
+and 2). On the side itself `s` is that parameter exactly, which the
+Bernstein form above does not reach; on the two neighbours it is 0 and 1;
+in between it is within [0, 1]. Every side takes this form (there is no
+threshold). With `p` above 1 the lines of constant `s` leave the side as
+the confocal parabolas do, at right angles; with 1 the neighbours turn
+them. Larger `p`: the value of the nearest of the three sides holds farther
+and gives way more abruptly. Where the lines of `s` leave a neighbour they
+do not take after its lines of `h`, as those of the blended `s` and of the
+Bernstein form do. The blend power is not used.
+
+The settings of the parameter along the side apply to Foot, Confocal and,
+but for the blend power, Confocal Shepard:
 
 | Field | Option | Default | Meaning |
 |---|---|---|---|

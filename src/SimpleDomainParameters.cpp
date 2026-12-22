@@ -742,7 +742,9 @@ std::optional<double> confocalParabolaParameter(const Vec3& p, const Parabola& e
 // The parameter along a side for SideParameter::Foot or Confocal, not yet
 // brought into [0, 1].
 double alongParameter(const Vec3& p, const EdgeCurve& curve, const SimpleDomain::ParameterOptions& options) {
-  if (options.side_parameter == SimpleDomain::SideParameter::Confocal && std::holds_alternative<Parabola>(curve)) {
+  const bool confocal = options.side_parameter == SimpleDomain::SideParameter::Confocal ||
+                        options.side_parameter == SimpleDomain::SideParameter::ConfocalShepard;
+  if (confocal && std::holds_alternative<Parabola>(curve)) {
     if (const auto t = confocalParabolaParameter(p, std::get<Parabola>(curve))) { return *t; }
   }
   return footParameter(p, curve, options.distance);
@@ -974,6 +976,9 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   const bool with_foot = options.side_parameter != SideParameter::Blended && !bezier;
   if (with_foot && !(options.foot_softness >= 0 && std::isfinite(options.foot_softness))) { return false; }
   if (with_foot && !(options.blend_power > 0 && std::isfinite(options.blend_power))) { return false; }
+  // (ConfocalShepard: the parameter along the side as Confocal has it, interpolated otherwise.)
+  const bool shepard = options.side_parameter == SideParameter::ConfocalShepard;
+  if (shepard && !(options.shepard_power > 0 && std::isfinite(options.shepard_power))) { return false; }
   for (const HWidth& width : h_width) {
     if (!(width[0] > 0) || !(width[1] > 0)) { return false; }
   }
@@ -1188,7 +1193,7 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
       continue;
     }
     double lambda = product / total;
-    if (options.blend_power != 1.0) {
+    if (options.blend_power != 1.0 && !shepard) {
       // P^k / (P^k + d^(2 k)) = 1 / (1 + (d^2 / P)^k)
       lambda = 1.0 / (1.0 + std::pow(d[i] * d[i] / product, options.blend_power));
       if (!std::isfinite(lambda)) {
@@ -1208,6 +1213,26 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
     if (!known) { t = alongParameter(p, boundaries[i], options); }
     double foot = softClamp(t, options.foot_softness * d[i] / chord);
     if (options.arc_length) { foot = arcFraction(boundaries[i], foot); }
+    if (shepard) {
+      // 0, foot and 1 by the weights d^-p of the three sides, here divided
+      // by that of the nearest (no overflow of a power). On the side itself
+      // (lambda is 1 there) s is the foot; on a neighbour this is not reached.
+      if (d[i] > 0) {
+        const double least = std::min({d[im], d[i], d[ip]});
+        const double before = std::pow(least / d[im], options.shepard_power), own = std::pow(least / d[i], options.shepard_power),
+                     after = std::pow(least / d[ip], options.shepard_power);
+        const double sum = before + own + after;
+        lambda = own / sum;
+        s[0].push_back(std::clamp((foot * own + after) / sum, 0.0, 1.0));
+      } else {
+        s[0].push_back(std::clamp(foot, 0.0, 1.0));
+      }
+      if (details) {
+        details->foot[i] = foot;
+        details->foot_weight[i] = lambda;
+      }
+      continue;
+    }
     s[0].push_back(std::clamp((1 - lambda) * blended + lambda * foot, 0.0, 1.0));
     if (details) {
       details->foot[i] = foot;

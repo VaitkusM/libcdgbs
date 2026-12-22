@@ -120,6 +120,9 @@ void printUsage(const char* prog) {
         << "  --confocal-bezier-s     ... or the blended s with the confocal parameter\n"
         << "                          mixed in by the weight 2 s (1 - s), on the sides\n"
         << "                          where the blended s runs badly\n"
+        << "  --confocal-shepard-s    ... or 0, the confocal parameter and 1 on the three\n"
+        << "                          sides, interpolated by the distances to the power -p\n"
+        << "  --shepard-power <p>     with --confocal-shepard-s: that power [2]\n"
         << "  --deviation-threshold <x>  with --confocal-bezier-s: the sides whose\n"
         << "                          blended s is farther than this from the side's\n"
         << "                          own parameter, on the side, take that form [0.2]\n"
@@ -322,6 +325,7 @@ int main(int argc, char* argv[]) {
         {"--pullback", &params.implicit_pullback},
         {"--foot-softness", &params.implicit_foot_softness},
         {"--blend-power", &params.implicit_blend_power},
+        {"--shepard-power", &params.implicit_shepard_power},
         {"--deviation-threshold", &params.implicit_deviation_threshold},
         {"--cut-fade", &params.implicit_cut_fade},
         {"--line-order", &line_order},
@@ -490,10 +494,12 @@ int main(int argc, char* argv[]) {
                                                       : libcdgbs::TemplatePatchOptions::Kind::Template;
             continue;
         }
-        if (arg == "--foot-s" || arg == "--blended-s" || arg == "--confocal-s" || arg == "--confocal-bezier-s") {
+        if (arg == "--foot-s" || arg == "--blended-s" || arg == "--confocal-s" || arg == "--confocal-bezier-s" ||
+            arg == "--confocal-shepard-s") {
             params.implicit_side_parameter = arg == "--foot-s" ? libcdgbs::SimpleDomain::SideParameter::Foot
                                              : arg == "--confocal-s" ? libcdgbs::SimpleDomain::SideParameter::Confocal
                                              : arg == "--confocal-bezier-s" ? libcdgbs::SimpleDomain::SideParameter::ConfocalBezier
+                                             : arg == "--confocal-shepard-s" ? libcdgbs::SimpleDomain::SideParameter::ConfocalShepard
                                                                : libcdgbs::SimpleDomain::SideParameter::Blended;
             continue;
         }
@@ -637,8 +643,11 @@ int main(int argc, char* argv[]) {
               << "  parabola fit   " << (params.simple_domain_fit == libcdgbs::SimpleDomain::Options::Fit::Distance ? "by distance" : "by parameter")
               << ", samples " << (params.simple_domain_arc_samples ? "by arc length" : "at uniform parameters") << "\n"
               << "  side parameter " << (params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::Foot ? "foot"
-                                         : params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::Confocal ? "confocal" : "blended")
-              << (params.implicit_arc_length ? ", by arc length" : "") << ", blend power " << params.implicit_blend_power << "\n"
+                                         : params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::Confocal ? "confocal"
+                                         : params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::ConfocalBezier ? "confocal Bezier"
+                                         : params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::ConfocalShepard ? "confocal Shepard" : "blended")
+              << (params.implicit_arc_length ? ", by arc length" : "") << ", blend power " << params.implicit_blend_power
+              << ", Shepard power " << params.implicit_shepard_power << "\n"
               << "  cut fade       " << params.implicit_cut_fade << "\n"
               << "  corners        " << (params.implicit_angle_weighted_corners ? "by angle" : "plain") << "\n"
               << "  blend orders   line " << params.implicit_line_blend_order << ", parabola "
