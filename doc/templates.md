@@ -18,8 +18,8 @@ This part of the library is work in progress.
 
 ## In one call
 
-On a `SurfGBS` whose domain, local parameters and blend functions are
-computed:
+On a `SurfGBS` whose domain and local parameters are computed (and, for
+the Hybrid GBS patch and a guide by the GBS patch, its blend functions):
 
 ```cpp
 #include <libcdgbs/TemplatePatch.hpp>

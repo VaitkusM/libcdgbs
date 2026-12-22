@@ -333,7 +333,7 @@ Further options of the driver that are not fields of `InputParams`:
 | `--alpha <x>`, `--beta <x>` | Constant scaling and shearing of the cross-derivative on every side |
 | `--cv <loop>,<side>,<s>,<alpha>,<beta>` | Edit a control vector: set `alpha` and `beta` at parameter `s`. With six numbers, `<loop>,<side>,<s>,<x>,<y>,<z>`, the cross-derivative wanted there. May be repeated |
 | `--template <depth>` | Also build the template patch of this depth (4 to 10) |
-| `--hybrid` \| `--nohybrid` | The Hybrid GBS patch instead of the template patch. It sets the cross-degree of the whole run to the depth, and base-refined weights unless `--cornermu` or `--displacement` is given, so `<name>_surf.obj` and `<name>_out.mgbs` change as well |
+| `--hybrid` \| `--nohybrid` | The Hybrid GBS patch instead of the template patch. It sets the cross-degree of the whole run to the depth (the weights stay base-refined unless `--cornermu` is given), so `<name>_surf.obj` and `<name>_out.mgbs` change as well |
 | `--subdivision` | The Catmull-Clark subdivision of the template's control net instead (depth 5 or more) |
 | `--template-type auto` \| `bezier` \| `bspline` | Type of the template |
 | `--template-interior smooth` \| `elevate` \| `gbs` \| `biharmonic` | How the interior control points of the template are set (`elevate`: Bézier type only; not used with `--subdivision`) |

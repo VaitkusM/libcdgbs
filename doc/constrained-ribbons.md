@@ -26,7 +26,8 @@ that `D` came from.
 - A *constant scale* — `alpha` one number, `beta = 0`
   (`RibbonScalars::isConstantScale`: every coefficient of `alpha` exactly
   the same, every one of `beta` exactly 0) — is a ribbon multiplier: the
-  ribbon keeps its degree, knots and control points, and its second row
+  ribbon keeps its degree, its knots and its boundary control points, and
+  its second row
   becomes `row0 + alpha (row1 - row0)`. This holds in both forms below, for
   scalars of any degree and for ribbons with several spans, merged sides
   and closed ribbons.
@@ -149,9 +150,10 @@ Two special cases:
   multiplicity there, as the default ones have; otherwise the side is not
   placed.
 
-A side is not placed either if its cross-degree is below 2, if too few
-isoline points are found, or if the fitted `alpha` is not positive
-everywhere. Such a side keeps its scalars, and
+A side is not placed either if its ribbon does not have exactly two control
+rows or its cross-degree is below 2, if it belongs to a C1 loop of Bézier
+ribbons, if too few isoline points are found, or if the fitted `alpha` is
+not positive everywhere. Such a side keeps its scalars, and
 `InitialPlacementSide::note` gives the reason.
 
 The flag places the ribbons once per `load_ribbons`: computing the
@@ -221,7 +223,8 @@ In the driver:
   and number of control columns of the resulting ribbon and, in the
   approximate form, the deviation of the tangent plane are printed;
 - `--alpha` must be positive. With `--init-placement` the placement
-  replaces the constants of `--alpha` and `--beta`. Several `--cv` edits
+  replaces the constants of `--alpha` and `--beta` (with `--placement
+  alpha` that of `--alpha` only: `beta` stays as given). Several `--cv` edits
   are applied one after the other, so a later edit on the same side can
   change the value set by an earlier one; an edit at `s = 0` or `1` is
   refused.

@@ -760,8 +760,8 @@ struct TemplateSubdivision {
 /// boundary curve as the cubic B-spline that the subdivision makes of it
 /// (corners exact), row 1 from row 0 along the cross
 /// derivative at half the distance between rows 0 and 2, the rows from 2 by
-/// placeTemplateInterior. Needs three rows on every side, i.e. a template
-/// of depth 5 or more; @p blends are those of the template (their type
+/// placeTemplateInterior. Needs a template of depth 5 or more, with three
+/// rows on every side; @p blends are those of the template (their type
 /// does not matter to the result beyond the smoothing weights).
 bool fitSubdivisionNet(const MedialTemplate &tpl, const TemplateLayers &layers,
                        const TemplateBlendFunctions &blends, const TemplateDomain &domain,

@@ -125,9 +125,10 @@ struct RibbonScalars {
 bool elevateScalarDegree(RibbonScalars& scalars, size_t times = 1);
 /// The same functions with a (simple) knot added at @p s in (0, 1); a knot
 /// already there gains a multiplicity, up to the degree. False if @p s is
-/// outside (0, 1), the knot is already full, or the scalars are invalid.
+/// outside (0, 1), the knot is already full, or the scalars are invalid
+/// or of degree 0 (a constant has no knot to add: raise its degree first).
 bool insertScalarKnot(RibbonScalars& scalars, double s);
-/// The same functions with every knot span halved.
+/// The same functions with every knot span halved (false as above).
 /// (All three: a function that is one number keeps exactly that value in
 /// every coefficient, so the identity stays the identity and a constant
 /// scale a constant scale.)
@@ -146,8 +147,9 @@ bool joinScalars(const std::vector<RibbonScalars>& pieces, RibbonScalars& merged
 /// pieces, piece k being the part over [k / count, (k + 1) / count] in its
 /// own parameter, with beta multiplied by count. Exact; the joints need not
 /// be knots of the merged scalars (a knot within 1e-10 of a joint counts as
-/// lying on it). False (@p pieces untouched) for periodic or invalid
-/// scalars.
+/// lying on it). False (@p pieces untouched) for periodic, invalid or
+/// empty scalars, for no pieces, and for scalars of degree 0 asked for as
+/// more than one piece.
 bool splitScalars(const RibbonScalars& merged, size_t count, std::vector<RibbonScalars>& pieces);
 
 /// A control vector: the cross derivative R_h prescribed at parameter s.
