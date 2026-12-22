@@ -702,7 +702,10 @@ bool buildApproximate(const Ribbon& direction, const RibbonScalars& scalars,
         Attempt attempt;
         if (!fit(can_keep_derivatives, attempt)) { return false; }
         bool kept = can_keep_derivatives;
-        const bool last = round >= options.ng1_max_refinements;
+        // (Each refinement doubles the columns, and the fit is a dense system in them: beyond
+        // some thousands of columns it would not fit into memory, whatever the count asked for.)
+        constexpr size_t kMaxRefinedColumns = 4096;
+        const bool last = round >= options.ng1_max_refinements || 2 * basis.count() > kMaxRefinedColumns;
         // Hermite ends take freedom from the fit. Where the knots can no
         // longer be refined and the tolerance is still missed, the tangent
         // plane comes first: the fit without them is taken if it deviates
@@ -831,7 +834,8 @@ std::vector<double> RibbonScalars::greville() const {
 }
 
 std::string RibbonScalars::check() const {
-    if (empty()) { return ""; }
+    // (Empty means no alpha: with a beta or knots left behind it is not the identity, nor anything.)
+    if (empty()) { return beta.empty() && knots.empty() ? "" : "the scalar functions have inconsistent sizes"; }
     const size_t n = alpha.size(), a = degree;
     if (beta.size() != n || knots.size() != n + a + 1 || n < a + 1) {
         return "the scalar functions have inconsistent sizes";
@@ -896,7 +900,9 @@ bool elevateScalarDegree(RibbonScalars& scalars, size_t times) {
     if (scalars.empty() || !scalars.check().empty()) { return false; }
     if (times == 0) { return true; }
     std::vector<Break> breaks = breakList(Basis(scalars.degree, scalars.knots), scalars.periodic);
-    for (Break& k : breaks) { k.mult += times; }
+    // (A function of degree 0 is one constant: the knot at the seam of a periodic one is no
+    // break of it, and stays a simple knot.)
+    for (Break& k : breaks) { k.mult = scalars.degree == 0 ? 1 : k.mult + times; }
     return rebase(scalars, scalars.degree + times, breaks);
 }
 
@@ -1283,6 +1289,10 @@ bool buildConstrainedRibbon(const Ribbon& direction, const RibbonScalars& scalar
                             const ConstrainedRibbonOptions& options, Ribbon& result,
                             ConstrainedRibbonReport* report, std::string* error) {
     ConstrainedRibbonReport local;
+    if (scalars.empty() && !scalars.check().empty()) {
+        setError(error, scalars.check());
+        return false;
+    }
     if (scalars.isIdentity()) {
         result = direction;
         if (report) { *report = local; }

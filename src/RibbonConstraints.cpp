@@ -62,6 +62,10 @@ bool SurfGBS::set_constraint(size_t loop, size_t side, const RibbonScalars& scal
     setError(error, "no such side: " + sideName(loop, side));
     return false;
   }
+  if (scalars.empty() && !scalars.check().empty()) {
+    setError(error, sideName(loop, side) + ": " + scalars.check());
+    return false;
+  }
   if (!scalars.empty()) {
     std::string problem = scalars.check();
     const bool closed = closed_side(loop);

@@ -1983,6 +1983,17 @@ void testConstantScale() {
 
     // More freedom for a constant scale leaves it one, to the last bit: the
     // degree raised, a knot inserted, the spans halved.
+    {
+        // Scalars without an alpha are empty, and valid only if they have nothing else.
+        RibbonScalars half;
+        half.beta = {0.1};
+        Ribbon built;
+        std::string why;
+        check(half.empty() && !half.check().empty(), "scalars with a beta and no alpha: not valid");
+        check(!buildConstrainedRibbon(cases[0].ribbon, half, ConstrainedRibbonOptions(), built, nullptr, &why) && !why.empty(),
+              "scalars with a beta and no alpha: no ribbon is built (" + why + ")");
+        check(RibbonScalars().check().empty(), "scalars with nothing: valid, the identity");
+    }
     for (const Case& c : cases) {
         for (const double factor : {1.5, 1.0, 0.3}) {
             const std::string label = std::string("constant scale, ") + c.name + ", " + std::to_string(factor) + ", more freedom";
@@ -2005,6 +2016,11 @@ void testConstantScale() {
             bool beta_kept = elevateScalarDegree(mixed) && refineScalars(mixed);
             for (double b : mixed.beta) { beta_kept = beta_kept && b == 0.25; }
             check(beta_kept && !mixed.isConstantScale(), label + ": a constant beta kept beside a varying alpha");
+            // A constant of degree 0 raised: the knot at the seam of a periodic one stays a simple knot.
+            RibbonScalars flat = RibbonScalars::constant(c.ribbon, factor, 0.0, 0, c.periodic);
+            check(elevateScalarDegree(flat, 2) && flat.degree == 2 && flat.check().empty() && flat.isConstantScale(&found) &&
+                      found == factor,
+                  label + ": a constant of degree 0 raised by two (" + flat.check() + ")");
         }
     }
 
