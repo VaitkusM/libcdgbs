@@ -196,9 +196,17 @@ std::vector<TriCell> dominanceCells(const std::vector<std::array<double, 3>> &va
         for (size_t j = 0; j < m && alive; ++j) {
             if (j == i)
                 continue;
+            // Two fields within the tolerance of each other at a vertex are
+            // equal there. That is decided per vertex, so every triangle
+            // around the vertex sees the same, and the cells of neighbouring
+            // triangles agree along their common edge: a bisector that runs
+            // within the tolerance of a mesh edge runs along it.
             std::array<double, 3> dv;
-            for (int a = 0; a < 3; ++a)
+            for (int a = 0; a < 3; ++a) {
                 dv[a] = vals[i][a] - vals[j][a];
+                if (std::abs(dv[a]) <= tie_tol)
+                    dv[a] = 0.0;
+            }
             const bool tied = std::abs(dv[0]) <= tie_tol && std::abs(dv[1]) <= tie_tol &&
                               std::abs(dv[2]) <= tie_tol;
             if (tied) {
@@ -469,84 +477,106 @@ std::optional<MedialTree> extractMedialTree(const TemplateDomain &domain, bool e
     const double tol_pt = 1e-6 * std::max((bb_hi - bb_lo).norm(), 1e-12);
 
     // ---- Exact P1 lower envelope: per-triangle dominance cells by
-    // half-plane clipping; bisector-tagged cell edges are the segments of
-    // the parametric medial axis (PMA). Vertex labels alone
-    // are NOT sufficient — a field can own an interior cell without being
-    // minimal at any triangle vertex.
+    // half-plane clipping. The parametric medial axis (PMA) is where the
+    // owner of the envelope changes: inside a triangle along the cell edges
+    // cut by a bisector, and ACROSS a mesh edge wherever the cells on its
+    // two sides belong to different fields. Vertex labels alone are NOT
+    // sufficient — a field can own an interior cell without being minimal
+    // at any triangle vertex.
     struct Segment {
         Point2D a, b;
         std::array<size_t, 2> pair;
     };
     std::vector<Segment> segments;
     std::set<std::array<long, 4>> seg_seen; // pair + quantized midpoint
-    std::vector<std::array<double, 3>> vals(n);
-    for (size_t t = 0; t < tris.size(); ++t) {
+    const auto emit = [&](const Point2D &a, const Point2D &b, size_t i, size_t j) {
+        if ((b - a).norm() < 1e-3 * tol_pt)
+            return; // exact duplicate point
+        const Point2D mid = (a + b) / 2.0;
+        const std::array<long, 4> key = {long(std::min(i, j)), long(std::max(i, j)),
+                                         std::lround(mid[0] / tol_pt),
+                                         std::lround(mid[1] / tol_pt)};
+        if (seg_seen.insert(key).second)
+            segments.push_back({a, b, {std::min(i, j), std::max(i, j)}});
+    };
+    const double tie_tol = 1e-10;
+    const auto valuesOn = [&](size_t t) {
+        std::vector<std::array<double, 3>> vals(n);
         for (size_t i = 0; i < n; ++i)
             for (int a = 0; a < 3; ++a)
                 vals[i][a] = d[i][tris[t][a]];
-        const auto cells = dominanceCells(vals, 1e-10);
-        if (cells.size() < 2)
-            continue;
+        return vals;
+    };
+    std::vector<std::vector<TriCell>> cells(tris.size());
+    for (size_t t = 0; t < tris.size(); ++t) {
+        cells[t] = dominanceCells(valuesOn(t), tie_tol);
         const std::array<Point2D, 3> tp = {domain.points[tris[t][0]],
                                            domain.points[tris[t][1]],
                                            domain.points[tris[t][2]]};
-        const auto world = [&](const std::array<double, 3> &b) {
-            return tp[0] * b[0] + tp[1] * b[1] + tp[2] * b[2];
-        };
-        for (const auto &cell : cells) {
+        for (const auto &cell : cells[t]) {
             const size_t m = cell.poly.v.size();
             for (size_t k1 = 0; k1 < m; ++k1) {
-                const size_t k0 = (k1 + m - 1) % m;
-                const auto emit = [&](size_t j) {
-                    Segment seg;
-                    seg.a = world(cell.poly.v[k0]);
-                    seg.b = world(cell.poly.v[k1]);
-                    seg.pair = {std::min(cell.label, j), std::max(cell.label, j)};
-                    if ((seg.b - seg.a).norm() < 1e-3 * tol_pt)
-                        return; // exact duplicate point
-                    const Point2D mid = (seg.a + seg.b) / 2.0;
-                    const std::array<long, 4> key = {long(seg.pair[0]),
-                                                     long(seg.pair[1]),
-                                                     std::lround(mid[0] / tol_pt),
-                                                     std::lround(mid[1] / tol_pt)};
-                    if (seg_seen.insert(key).second)
-                        segments.push_back(seg);
-                };
-                if (cell.poly.in_tag[k1] >= 3) {
-                    emit(size_t(cell.poly.in_tag[k1] - 3));
+                if (cell.poly.in_tag[k1] < 3)
                     continue;
-                }
-                // Mesh-tagged edge: on symmetric meshes a bisector can run
-                // exactly ALONG mesh edges — the clip then keeps the edge
-                // with its mesh tag and the segment would be lost, leaving
-                // mesh-scale gaps in the chains. The partner's own cell may
-                // live in the NEIGHBORING triangle (its polygon here is the
-                // degenerate edge), so test coincidence against every
-                // label: h_i is minimal along this cell edge, so any j with
-                // h_j == h_i there is co-minimal and the edge is a genuine
-                // envelope bisector. Everywhere-tied fields (the symbolic
-                // tie-break case) are excluded — their "bisector" is 2D.
-                for (size_t j = 0; j < n; ++j) {
-                    if (j == cell.label)
-                        continue;
-                    double d0 = 0, d1 = 0, scale = 0;
-                    bool tied_everywhere = true;
-                    for (int a = 0; a < 3; ++a) {
-                        const double dj = vals[cell.label][a] - vals[j][a];
-                        scale = std::max(scale, std::abs(dj));
-                        tied_everywhere = tied_everywhere && std::abs(dj) <= 1e-9;
-                        d0 += cell.poly.v[k0][a] * dj;
-                        d1 += cell.poly.v[k1][a] * dj;
-                    }
-                    const double eps = 1e-9 * (1.0 + scale);
-                    if (!tied_everywhere && std::abs(d0) <= eps &&
-                        std::abs(d1) <= eps) {
-                        emit(j);
-                        break;
-                    }
-                }
+                const auto &b0 = cell.poly.v[(k1 + m - 1) % m], &b1 = cell.poly.v[k1];
+                emit(tp[0] * b0[0] + tp[1] * b0[1] + tp[2] * b0[2],
+                     tp[0] * b1[0] + tp[1] * b1[1] + tp[2] * b1[2], cell.label,
+                     size_t(cell.poly.in_tag[k1] - 3));
             }
         }
+    }
+
+    // Across the mesh edges. On a mesh with the symmetry of its domain a
+    // bisector runs exactly ALONG mesh edges: each of the two triangles is
+    // then one whole cell (or the cell's edge there is a part of the mesh
+    // edge), and no cut shows the bisector. What a cell has of a mesh edge
+    // is an interval of the edge's parameter, 0 at its vertex of the lower
+    // index and 1 at the other.
+    struct Piece {
+        size_t label;
+        double from, to;
+    };
+    const auto piecesOn = [&](size_t t, size_t lo, size_t hi) {
+        std::vector<Piece> pieces;
+        for (const auto &cell : cells[t]) {
+            const size_t m = cell.poly.v.size();
+            for (size_t k1 = 0; k1 < m; ++k1) {
+                // The mesh edge of tag e joins the triangle's vertices e
+                // and e + 1.
+                const int e = cell.poly.in_tag[k1];
+                if (e >= 3 || std::min(tris[t][e], tris[t][(e + 1) % 3]) != lo ||
+                    std::max(tris[t][e], tris[t][(e + 1) % 3]) != hi)
+                    continue;
+                const int at_hi = tris[t][e] == hi ? e : (e + 1) % 3;
+                const double u0 = cell.poly.v[(k1 + m - 1) % m][at_hi],
+                             u1 = cell.poly.v[k1][at_hi];
+                pieces.push_back({cell.label, std::min(u0, u1), std::max(u0, u1)});
+            }
+        }
+        return pieces;
+    };
+    // Fields that are equal on a whole triangle have no bisector there (it
+    // would be an area): dominanceCells gives the triangle to the lower
+    // label, which says nothing about its edges.
+    const auto tiedOn = [&](size_t t, size_t i, size_t j) {
+        for (int a = 0; a < 3; ++a)
+            if (std::abs(d[i][tris[t][a]] - d[j][tris[t][a]]) > tie_tol)
+                return false;
+        return true;
+    };
+    for (const auto &[edge, tt] : topo.edge_tris) {
+        if (tt[1] < 0)
+            continue; // an edge of the boundary
+        const size_t t0 = size_t(tt[0]), t1 = size_t(tt[1]);
+        const Point2D &p = domain.points[edge.first], &q = domain.points[edge.second];
+        for (const Piece &a : piecesOn(t0, edge.first, edge.second))
+            for (const Piece &b : piecesOn(t1, edge.first, edge.second)) {
+                const double from = std::max(a.from, b.from), to = std::min(a.to, b.to);
+                if (a.label == b.label || !(from < to) || tiedOn(t0, a.label, b.label) ||
+                    tiedOn(t1, a.label, b.label))
+                    continue;
+                emit(p + (q - p) * from, p + (q - p) * to, a.label, b.label);
+            }
     }
     if (segments.empty())
         return fail("no medial structure found (degenerate domain or too coarse mesh)");

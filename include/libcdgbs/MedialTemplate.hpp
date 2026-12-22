@@ -359,8 +359,10 @@ medialCellsOnTriangle(const std::array<Geometry::Point2D, 3> &tri,
 
 /// Extracts the medial-axis tree from the domain tessellation: on every
 /// triangle the P1 fields are affine, so the dominance cells are computed
-/// EXACTLY by half-plane clipping; the bisector cell edges are stitched
-/// into chains and assembled into the tree (with holes: the graph).
+/// EXACTLY by half-plane clipping; the bisector cell edges, and the mesh
+/// edges whose two triangles have different cells along them (a bisector
+/// that runs along edges of the mesh), are stitched into chains and
+/// assembled into the tree (with holes: the graph).
 /// A cycle around a hole that consists of two parallel edges is subdivided,
 /// so that the result is a simple graph. Returns nullopt with a reason for
 /// unsupported topologies (e.g. a side's region splitting across a narrow

@@ -290,6 +290,84 @@ void testRegularPolygons() {
 // the cubic Bezier net: per side 4 vertices each at distance 0, 1 and 2
 // (the half up to and including the far side of the centre face), and the
 // row beyond it is out of the side's reach.
+// Bisectors that run along the edges of the mesh. A mesh with the symmetry
+// of its domain has them: the two triangles of such an edge are each one
+// whole cell, and no cut inside a triangle shows the bisector. The domains
+// are built by hand, a rectangle of unit squares whose diagonals are the
+// bisectors of its corners, with Euclidean distances: every tie is exact.
+// `nudge` moves the vertices by that much, alternately up and down: the
+// bisectors are then within rounding of the edges, on either side of them.
+void testBisectorsAlongEdges() {
+    struct Case {
+        const char* name;
+        size_t nx, ny;
+        double nudge;
+        size_t branches, edges;
+    };
+    for (const Case& c : {Case{"square on its diagonals", 4, 4, 0.0, 1, 4},
+                          Case{"square within rounding of its diagonals", 4, 4, 3e-11, 1, 4},
+                          Case{"rectangle on its bisectors", 8, 4, 0.0, 2, 5},
+                          Case{"rectangle within rounding of its bisectors", 8, 4, 3e-11, 2, 5}}) {
+        const std::string name = std::string("along edges, ") + c.name;
+        const double w = double(c.nx), h = double(c.ny);
+        TemplateDomain domain;
+        const auto vertex = [&](size_t i, size_t j) { return j * (c.nx + 1) + i; };
+        for (size_t j = 0; j <= c.ny; ++j)
+            for (size_t i = 0; i <= c.nx; ++i) {
+                const bool inside = i > 0 && i < c.nx && j > 0 && j < c.ny;
+                const double dy = inside ? ((i + j) % 2 ? c.nudge : -c.nudge) : 0.0;
+                domain.points.push_back({double(i), double(j) + dy});
+                domain.world.push_back({double(i), double(j) + dy, 0.0});
+            }
+        // The diagonal of a square: "/" where i + j is even, "\" where odd.
+        for (size_t j = 0; j < c.ny; ++j)
+            for (size_t i = 0; i < c.nx; ++i) {
+                const size_t a = vertex(i, j), b = vertex(i + 1, j), d = vertex(i, j + 1),
+                             e = vertex(i + 1, j + 1);
+                if ((i + j) % 2 == 0) {
+                    domain.tris.push_back({a, b, e});
+                    domain.tris.push_back({a, e, d});
+                } else {
+                    domain.tris.push_back({a, b, d});
+                    domain.tris.push_back({b, e, d});
+                }
+            }
+        // Sides: bottom, right, top, left; side i ends at the corner it
+        // shares with side i + 1.
+        domain.boundary = {{{0, 0}, {w, 0}}, {{w, 0}, {w, h}}, {{w, h}, {0, h}}, {{0, h}, {0, 0}}};
+        domain.s.assign(4, std::vector<double>(domain.points.size(), 0.0));
+        domain.h.assign(4, std::vector<double>(domain.points.size(), 0.0));
+        for (size_t v = 0; v < domain.points.size(); ++v) {
+            const double x = domain.points[v][0], y = domain.points[v][1];
+            domain.s[0][v] = x / w, domain.h[0][v] = y;
+            domain.s[1][v] = y / h, domain.h[1][v] = w - x;
+            domain.s[2][v] = 1.0 - x / w, domain.h[2][v] = h - y;
+            domain.s[3][v] = 1.0 - y / h, domain.h[3][v] = x;
+        }
+        std::string error;
+        const auto tree = libcdgbs::extractMedialTree(domain, /*euclidean=*/true, &error);
+        check(tree.has_value(), name + ": " + error);
+        if (!tree)
+            continue;
+        size_t branches = 0, corners = 0, spurs = 0;
+        for (const auto& v : tree->vertices) {
+            branches += v.is_corner ? 0 : 1;
+            corners += v.is_corner ? 1 : 0;
+        }
+        double length = 0;
+        for (const auto& e : tree->edges) {
+            spurs += e.spur ? 1 : 0;
+            length += e.length;
+        }
+        check(branches == c.branches && corners == 4 && spurs == 4 &&
+                  tree->edges.size() == c.edges,
+              name + ": the branch points, the corners and the edges");
+        // Four diagonals of the 2 x 2 corner squares, and what is between.
+        checkBelow(std::abs(length - (4.0 * std::sqrt(2.0) * h / 2.0 + (w - h))), 1e-6,
+                   name + ": the length of the bisectors");
+    }
+}
+
 void testSideDistances() {
     TemplateDomain domain;
     if (!polygonDomain(regularPolygon(4, 10.0), 0.8, domain)) {
@@ -4208,6 +4286,7 @@ void testLift() {
 int main() {
     testTriangleCells();
     testRegularPolygons();
+    testBisectorsAlongEdges();
     testSideDistances();
     testEdits();
     testIrregular();
