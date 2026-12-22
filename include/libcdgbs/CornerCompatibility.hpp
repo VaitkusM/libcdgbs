@@ -98,7 +98,9 @@ struct CornerCompatibilityReport {
         double angle = 0.0;
         /// Before the change: how far the end points of the second rows are
         /// from where the first pair of conditions has them, and how far
-        /// the two twists are from each other, each relative to the sizes
+        /// the two twists are from each other (with `derivatives` the twists
+        /// as they are once the end points have been moved, before the
+        /// twists themselves are), each relative to the sizes
         /// of the two vectors compared (0: they agree; 1: opposite, or one
         /// of them missing).
         double derivative_gap = 0.0, twist_gap = 0.0;

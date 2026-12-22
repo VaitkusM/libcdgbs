@@ -23,10 +23,10 @@ namespace libcdgbs {
       bool fixed = false; // outer perimeter: fixed=true
 
       // Similarity transform parameters for holes:
-      // x = s * R(theta) * p + t, with s = exp(ell) > 0
+      // x = s * R(theta) * p + t, with s = sigmoid(u) = 1 / (1 + exp(-u)): between 0 and 1
       double tx = 0.0, ty = 0.0;
       double theta = 0.0; // radians
-      double u = 0.0;   // log-scale
+      double u = 0.0;   // the scale before the sigmoid (0: a scale of 1/2)
     };
 
     struct DistConstraint {
@@ -78,7 +78,8 @@ namespace libcdgbs {
       /// Done when a step is shorter than this (in the units of the
       /// unknowns: the domain's for the shifts).
       double step_tolerance = 1e-9;
-      /// Done when a step lowers the cost by less than this fraction of it.
+      /// Done when a step lowers the cost by less than this fraction of it
+      /// (of 1, for a cost below 1).
       double cost_tolerance = 1e-13;
       /// Residuals relative to the target distances (every distance counts
       /// alike) instead of absolute (long distances count more).

@@ -115,6 +115,15 @@ bool SurfGBS::apply_constraints(std::string* error)
   if (direction_ribbons.empty()) {
     direction_ribbons = ribbons; // the sides as loaded
   }
+  // (The direction blends are read by the loops and sides of `ribbons`: they must be the same.)
+  bool same_shape = direction_ribbons.size() == ribbons.size();
+  for (size_t loop = 0; same_shape && loop < ribbons.size(); ++loop) {
+    same_shape = direction_ribbons[loop].size() == ribbons[loop].size();
+  }
+  if (!same_shape) {
+    setError(error, "the ribbons are not the sides the constraints belong to (load_ribbons starts them afresh)");
+    return false;
+  }
   if (constraints.size() != ribbons.size()) { constraints.resize(ribbons.size()); }
   constraint_reports.assign(ribbons.size(), {});
 

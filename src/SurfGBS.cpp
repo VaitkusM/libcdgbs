@@ -82,7 +82,18 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   const std::vector<std::vector<size_t> >& cross_degrees, const Eigen::Vector3d* central_cp,
   const std::vector<bool>& periodic_loops)
 {
+  // (The number of samples of a side is its length over this: zero, or what is not a number,
+  // has none.)
+  if (!(params.target_length > 0.0) || !std::isfinite(params.target_length)) {
+    std::cerr << "Error: the target edge length must be a positive number" << std::endl;
+    return false;
+  }
   ribbons = ribbon_surfs;
+
+  // What was computed for the ribbons there were before is theirs, not these ones'.
+  blend_functions.clear();
+  displacement_correction.clear();
+  side_base.clear();
 
   // Constrained ribbons start afresh: the ribbons given are the direction
   // blends, without scalar functions (see RibbonConstraints.cpp).
@@ -579,7 +590,19 @@ void SurfGBS::init_data()
       side_segment_res[loop][side].resize(num_segments[loop][side], 100); // default resolution per segment
     }
     if(merge_inner_c1 && loop > 0) {
-      periodic[loop] = true;
+      // (Blended with a C1 basis on the second and the third column of every ribbon: a ribbon
+      // must have them.)
+      bool enough = true;
+      for (const auto& rib : ribbons[loop]) {
+        enough = enough && rib.numControlPoints()[0] >= 3;
+      }
+      if (enough) {
+        periodic[loop] = true;
+      }
+      else {
+        std::cerr << "Warning: merge_inner_c1 needs ribbons of three columns or more; loop " << loop
+                  << " keeps its corners" << std::endl;
+      }
     }
     if(loop < periodic_ribbon.size() && periodic_ribbon[loop]) {
       periodic[loop] = true; // a closed ribbon is periodic by construction
@@ -1706,7 +1729,9 @@ void SurfGBS::projectCurves2LSPlane(
   curves_uv.resize(curves_xyz.size());
   Eigen::Vector3d plane_origin, plane_normal, plane_axis_u, plane_axis_v;
   findPCAPlane(curves_xyz, plane_origin, plane_normal, plane_axis_u, plane_axis_v);
-  std::cout << "PCA Plane origin: " << plane_origin.transpose() << ", normal: " << plane_normal.transpose() << std::endl;
+  // (Printed for every hole on every compute_domain_boundary, whatever debug_outputs said: the
+  // function is static and cannot ask.)
+  // std::cout << "PCA Plane origin: " << plane_origin.transpose() << ", normal: " << plane_normal.transpose() << std::endl;
   for (size_t side = 0; side < curves_xyz.size(); ++side) {
     size_t num_pts = curves_xyz[side].size();
     curves_uv[side].resize(num_pts);
@@ -1728,6 +1753,7 @@ void SurfGBS::scale_perimeter_ribbons(std::vector<std::vector<Ribbon> >& perimet
   for (size_t loop = 0; loop < perimeter_ribbons.size(); ++loop) {
     for (size_t side = 0; side < perimeter_ribbons[loop].size(); ++side) {
       auto& rib = perimeter_ribbons[loop][side];
+      if (rib.numControlPoints()[1] < 2) { continue; } // (a ribbon of one row has no second to scale)
       size_t nc = rib.numControlPoints()[0];
       for (size_t col = 0; col < nc; ++col){
         auto cp0 = rib.controlPoint(col, 0);
