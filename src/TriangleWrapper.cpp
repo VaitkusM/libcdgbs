@@ -73,17 +73,6 @@ namespace libcdgbs {
       // }
     }
 
-    // The corners: where a side of a loop of several sides starts.
-    std::vector<char> corner(pts2D.size(), 0);
-    for (const auto& loop : loops) {
-      if (loop.size() < 2) { continue; }
-      for (const auto& sub : loop) {
-        if (sub.empty()) { continue; }
-        const auto found = index.find({sub.front().x(), sub.front().y()});
-        if (found != index.end()) { corner[std::size_t(found->second)] = 1; }
-      }
-    }
-
     // fill in.pointlist
     in.numberofpoints = int(pts2D.size());
     in.pointlist = (double*)std::malloc(in.numberofpoints * 2 * sizeof(double));
@@ -146,20 +135,10 @@ namespace libcdgbs {
     std::vector<Mesh::VertexHandle> vh;
     vh.reserve(out.numberofpoints);
     for (int i = 0; i < out.numberofpoints; ++i) {
-      // The corners of the loops as they were given, to the last bit: a corner of the mesh is
-      // then the corner of the domain's curves. (Triangle puts the points it was given first.)
-      //
-      // All other points are rounded to single precision, as all points once were. That
-      // rounding is noise of some 1e-8 of the size, and it is kept on purpose: on a domain
-      // with exact symmetries (a square, a regular polygon) it makes sure that no vertex of
-      // the mesh is at exactly the same distance from two sides, which the extraction of the
-      // medial axis (MedialTemplate.cpp) is not written for -- not in the interior, and not
-      // on the boundary (the middle of a side of a square).
-      if (i < int(corner.size()) && corner[std::size_t(i)]) {
-        vh.push_back(mesh.add_vertex({out.pointlist[2 * i], out.pointlist[2 * i + 1], 0.0}));
-      } else {
-        vh.push_back(mesh.add_vertex({float(out.pointlist[2 * i]), float(out.pointlist[2 * i + 1]), 0.0f}));
-      }
+      // In double precision, as Triangle has them: the points of the boundary are the points
+      // that were given, to the last bit, and a corner of the mesh is the corner of the
+      // domain's curves. (They were once rounded to single precision here.)
+      vh.push_back(mesh.add_vertex({out.pointlist[2 * i], out.pointlist[2 * i + 1], 0.0}));
     }
     for (int i = 0; i < out.numberoftriangles; ++i) {
       mesh.add_face({
