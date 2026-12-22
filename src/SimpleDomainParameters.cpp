@@ -987,6 +987,7 @@ void cubicBasis(double x, std::size_t spans, std::size_t& first, std::array<doub
 }
 
 const std::size_t kSplineSpans = 16, kSplineSamples = 64;
+const double kSplineTolerance = 0.02;
 
 // The functions of the sides: see ParameterOptions::reparameterization.
 std::vector<SimpleDomain::SideSpline> splinesOf(const SimpleDomain& domain, const SimpleDomain::ParameterOptions& options) {
@@ -1058,20 +1059,72 @@ std::vector<SimpleDomain::SideSpline> splinesOf(const SimpleDomain& domain, cons
       add(values, first, 4, wanted[k], 1.0);
     }
     for (std::size_t j = 0; j + 2 < count; ++j) { add({1.0, -2.0, 1.0, 0.0}, j, 3, 0.0, 1e-6 * double(kSplineSamples)); }
-    const Eigen::VectorXd c = A.ldlt().solve(b);
+    // The coefficients must rise for g to rise. Where the fit as it is has one below the one
+    // before it, the two are tied (one unknown for both) and the fit is repeated, until none
+    // falls: g is then level over a span rather than falling.
     SimpleDomain::SideSpline& spline = result[i];
-    spline.coefficients.assign(count, 0.0);
-    spline.coefficients.back() = 1.0;
-    bool sound = c.allFinite();
-    for (std::size_t j = 0; j < unknowns && sound; ++j) { spline.coefficients[j + 1] = c[long(j)]; }
-    // (g rises if its coefficients do.)
-    for (std::size_t j = 0; j + 1 < count && sound; ++j) { sound = spline.coefficients[j + 1] >= spline.coefficients[j] - 1e-9; }
+    std::vector<std::size_t> group(count);   // of every coefficient: the unknown it is; the first and the last are known
+    for (std::size_t j = 0; j < count; ++j) { group[j] = j; }
+    bool sound = false;
+    for (std::size_t round = 0; round < count && !sound; ++round) {
+      // The unknowns: the groups other than those of the first and the last coefficient.
+      std::vector<long> column(count, -1);
+      long columns = 0;
+      for (std::size_t j = 0; j < count; ++j) {
+        if (group[j] == group[0] || group[j] == group[count - 1]) { continue; }
+        if (j > 0 && group[j] == group[j - 1]) {
+          column[j] = column[j - 1];
+        } else {
+          column[j] = columns++;
+        }
+      }
+      spline.coefficients.assign(count, 0.0);
+      for (std::size_t j = 0; j < count; ++j) {
+        if (group[j] == group[count - 1]) { spline.coefficients[j] = 1.0; }
+      }
+      if (columns > 0) {
+        // The normal equations with the tied coefficients added up, the known ones on the right.
+        Eigen::MatrixXd R = Eigen::MatrixXd::Zero(columns, columns);
+        Eigen::VectorXd r = Eigen::VectorXd::Zero(columns);
+        for (std::size_t a = 1; a + 1 < count; ++a) {
+          // (Row a - 1 of A c = b is for the coefficient a; a coefficient tied to the last one is 1.)
+          double right_side = b[long(a - 1)];
+          for (std::size_t l = 1; l + 1 < count; ++l) {
+            if (column[l] < 0 && group[l] == group[count - 1]) { right_side -= A(long(a - 1), long(l - 1)); }
+          }
+          if (column[a] < 0) { continue; }
+          r[column[a]] += right_side;
+          for (std::size_t l = 1; l + 1 < count; ++l) {
+            if (column[l] >= 0) { R(column[a], column[l]) += A(long(a - 1), long(l - 1)); }
+          }
+        }
+        const Eigen::VectorXd z = R.ldlt().solve(r);
+        if (!z.allFinite()) { break; }
+        for (std::size_t j = 0; j < count; ++j) {
+          if (column[j] >= 0) { spline.coefficients[j] = z[column[j]]; }
+        }
+      }
+      // Tie what falls; done if nothing does.
+      sound = true;
+      for (std::size_t j = 0; j + 1 < count; ++j) {
+        if (spline.coefficients[j + 1] < spline.coefficients[j]) {
+          sound = false;
+          const std::size_t from = group[j + 1], to = group[j];
+          for (std::size_t l = 0; l < count; ++l) {
+            if (group[l] == from) { group[l] = to; }
+          }
+        }
+      }
+    }
     if (!sound) {
       spline = SimpleDomain::SideSpline();
       continue;
     }
-    spline.applied = true;
     for (std::size_t k = 0; k <= kSplineSamples; ++k) { spline.residual = std::max(spline.residual, std::abs(spline.eval(current[k]) - wanted[k])); }
+    // (A function that does not come near: the s of the side stalls along it, and what is wanted
+    // there is a jump. The side keeps its s; the residual says by how much it was missed.)
+    spline.applied = spline.residual <= kSplineTolerance;
+    if (!spline.applied) { spline.coefficients.clear(); }
   }
   return result;
 }

@@ -1726,6 +1726,26 @@ void testReparameterization() {
                         for (int k = 0; k <= 40; ++k) { options.ribbon_parameter[i].push_back({k / 40.0, (k / 40.0) * (k / 40.0)}); }
                     }
                 }
+                // A side's function is there exactly if the s of the side rises along it -- also for
+                // a parameter with bends in it, which the fit as it is would overshoot at.
+                if (target == Target::Ribbon) {
+                    SimpleDomain::ParameterOptions bent = options;
+                    for (auto& pairs : bent.ribbon_parameter) { pairs = {{0.0, 0.0}, {0.3, 0.02}, {0.35, 0.6}, {0.9, 0.62}, {1.0, 1.0}}; }
+                    const std::vector<SimpleDomain::SideSpline> bent_splines = shape.sideSplines(bent);
+                    const std::vector<SimpleDomain::SideSpline> smooth_splines = shape.sideSplines(options);
+                    // (Bends as sharp as these a spline of 16 spans misses by more than is taken: what
+                    // counts here is that every fit rises, taken or not.)
+                    bool rising = bent_splines.size() == n;
+                    double worst = 0;
+                    for (std::size_t i = 0; i < n && rising; ++i) {
+                        worst = std::max(worst, bent_splines[i].residual);
+                        for (int k = 0; k < 400 && bent_splines[i].applied; ++k) {
+                            rising = rising && bent_splines[i].eval((k + 1) / 400.0) >= bent_splines[i].eval(k / 400.0) - 1e-12;
+                        }
+                        rising = rising && (bent_splines[i].applied == (bent_splines[i].residual <= 0.02) || !smooth_splines[i].applied);
+                    }
+                    check(rising, with + ": a parameter with bends in it: the fits rise, and are taken if they are close (worst " + std::to_string(worst) + ")");
+                }
                 const auto wanted = [&](std::size_t side, double t) {
                     if (target == Target::Parabola) { return t; }
                     if (target == Target::ArcLength) { return shape.sides[side].arcFraction(t); }
@@ -1753,7 +1773,7 @@ void testReparameterization() {
                         rising = rising && s0[0][i] >= before - 1e-12;
                         before = s0[0][i];
                     }
-                    decided = decided && (splines[i].applied == rising || !splines[i].applied);
+                    decided = decided && (rising || !splines[i].applied) && (splines[i].applied || !rising || splines[i].residual > 0.02);
                     if (!splines[i].applied) {
                         // The side keeps its s.
                         for (const Vec3& p : points) {

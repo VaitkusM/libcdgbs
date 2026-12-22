@@ -330,10 +330,13 @@ struct SimpleDomain {
     std::vector<double> coefficients;
     /// Whether the side has one: not if its s does not rise all along the
     /// side from 0 to 1 (then no function of s gives the parameter wanted),
-    /// or if the fitted g does not rise.
+    /// nor if the fit misses the parameter wanted by more than 0.02
+    /// somewhere (the s of the side stalls along it: what is wanted there
+    /// is a jump). (g itself always rises: control values that the fit
+    /// would have fall are tied to their neighbours, and g is level there.)
     bool applied = false;
     /// How far g(s) is, at worst, from the parameter wanted at the samples
-    /// of the side it was fitted to.
+    /// of the side it was fitted to (also of a fit that was not taken).
     double residual = 0.0;
     /// g at @p s (taken within [0, 1]).
     double eval(double s) const;
@@ -416,8 +419,9 @@ struct SimpleDomain {
     /// On the two neighbours s stays 0 and 1 exactly; inside the domain the
     /// lines of constant s are the same lines, with other values. A side
     /// whose s does not rise all along it (the blended s of a side that
-    /// turns far can stall or fall back) has no such function and keeps
-    /// its s: SideSpline::applied says so. None by default.
+    /// turns far can stall or fall back), or whose fit is not close, has
+    /// no such function and keeps its s: SideSpline::applied says so. None
+    /// by default.
     Reparameterization reparameterization = Reparameterization::None;
     /// The functions of the sides for these options, as sideSplines() gives
     /// them. As side_deviation: they belong to the domain; given here they

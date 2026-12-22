@@ -392,9 +392,11 @@ against it. The parameter wanted is
 On the side itself `s` is then that parameter, to within the residual of
 the fit (`SimpleDomain::SideSpline::residual`); on the two neighbours it
 stays 0 and 1 exactly; inside the domain the lines of constant `s` are the
-lines they were, with other values. A side whose `s` does not rise all
-along it -- the blended `s` of a side that turns far can stall and fall
-back -- has no such function and keeps its `s`
+lines they were, with other values. `g` always rises (control values that
+the fit would have fall are tied to their neighbours). A side whose `s`
+does not rise all along it -- the blended `s` of a side that turns far can
+stall and fall back --, or whose fit misses the parameter wanted by more
+than 0.02 somewhere, has no such function and keeps its `s`
 (`SideSpline::applied`; `SurfGBS::implicit_parameter_options().side_spline`
 has the functions of a patch).
 
