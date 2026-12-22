@@ -1032,7 +1032,10 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
         }
       }, curve);
     }
-    step = 1e-6 * (high - low).norm();
+    // (The step: rounding in the distances is divided by it, and the error of
+    // the difference grows with its square. This one keeps both below about
+    // 1e-8 of the direction for distances that are good to 1e-13.)
+    step = 3e-5 * (high - low).norm();
     if (!(step > 0) || !std::isfinite(step)) { return false; }
     for (std::size_t i = 0; i < n; ++i) {
       whole.direction.push_back(onPiece(i, 0.0, 1.0) ? Vec2(Vec2::Zero()) : distanceDirection(p, boundaries[i], options, step));

@@ -370,7 +370,7 @@ struct SimpleDomain {
     ///
     /// The gradients are those of the distances as ParameterOptions measures
     /// them (before the pullback), taken by central differences over a step
-    /// of a millionth of the size of the perimeter: h is then as many times
+    /// of 3e-5 of the size of the perimeter: h is then as many times
     /// differentiable as the distances are, but with the option its
     /// derivatives of the highest order change within that step where
     /// those of the distances jump -- across the end normals of the sides

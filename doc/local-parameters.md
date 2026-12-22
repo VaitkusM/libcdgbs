@@ -415,9 +415,10 @@ a side that faces the point.
   gradient cannot be had.
 - The same weights count in `h` of the holes. `s` does not change.
 - The gradients are those of the distances as the settings measure them,
-  before the pullback, and are taken by central differences over a
-  millionth of the size of the perimeter: five times the distances per
-  point.
+  before the pullback, and are taken by central differences over a step
+  of 3e-5 of the size of the perimeter (long enough for the rounding of
+  the distances not to show, short enough for the difference to be the
+  gradient to about eight digits): five times the distances per point.
 - `h` has in effect one continuous derivative less than without the option,
   where the derivatives of the distances jump (across the end normals of
   the sides and the lines beyond their ends). A blend order higher by one
