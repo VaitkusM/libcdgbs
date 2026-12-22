@@ -342,7 +342,9 @@ struct SimpleDomain {
     ///
     ///     w[j] = C[j] / (d[j-1] d[j]),
     ///     C[j] = 1 - rho[j] (1 - sin^2 (the angle from g[j-1] to g[j])),
-    ///     rho[j] = 1 - (d[j-1]^-2 + d[j]^-2) / (the sum of all d^-2, the holes' too).
+    ///     rho[j] = t[j-1] t[j],   t[k] = S[k] / (1 + S[k]),
+    ///     S[k] = the sum of (d[k] / d[l])^2 over the sides l that are
+    ///            neither k nor one of its two neighbours, and the holes.
     ///
     /// The sine is the factor that the weights of Wachspress's coordinates
     /// have and the formula of h leaves out (there it is the sine of the
@@ -352,12 +354,19 @@ struct SimpleDomain {
     /// a corner its two sides lie in nearly the same direction, and the
     /// corner then counts for little: a side that the point sees from
     /// beyond its end, or across the domain, no longer has the share of a
-    /// side that faces the point. rho brings C back to 1 where the point is
-    /// on one of the corner's two sides: h on the boundary is what it is
-    /// without the option, on a side, at a corner and along the
-    /// neighbours. C is 1 as well where an h-width has cut a side in two
-    /// (not a corner of the perimeter), and where a gradient cannot be had.
-    /// The same weights count in h of the holes. s is not affected.
+    /// side that faces the point. t[k] is 0 on side k and near 1 where
+    /// another part of the boundary is much nearer than the side; rho then
+    /// brings C back to 1 where the point is on one of the corner's two
+    /// sides: h on the boundary is what it is without the option, on a
+    /// side, at a corner and along the neighbours. (The neighbours of a
+    /// side are left out of its S so that t goes to 0 towards the ends of
+    /// the side too, and h keeps its gradient at the corners of the
+    /// perimeter. A perimeter of three sides without holes has no such
+    /// other sides: the option changes nothing there.) C is 1 as well
+    /// where an h-width has cut a side in two (not a corner of the
+    /// perimeter; the pieces count as sides in S), and where a gradient
+    /// cannot be had. The same weights count in h of the holes. s is not
+    /// affected.
     ///
     /// The gradients are those of the distances as ParameterOptions measures
     /// them (before the pullback), taken by central differences over a step

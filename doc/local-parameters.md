@@ -389,7 +389,9 @@ is nearest):
 
     w[j]   = C[j] / (d[j-1] d[j])
     C[j]   = 1 - rho[j] (1 - sin^2 (the angle from g[j-1] to g[j]))
-    rho[j] = 1 - (d[j-1]^-2 + d[j]^-2) / (the sum of all d^-2, the holes' too)
+    rho[j] = t[j-1] t[j],    t[k] = S[k] / (1 + S[k])
+    S[k]   = the sum of (d[k] / d[l])^2 over the sides l that are neither k
+             nor one of its two neighbours, and over the holes
 
 The weights of Wachspress's coordinates, which this `h` is modelled on, have
 the sine of the corner's angle as a factor; the formula above leaves it out.
@@ -401,10 +403,16 @@ direction and the corner counts for little. A side that the point sees from
 beyond its end, or from across the domain, then no longer gets the share of
 a side that faces the point.
 
-- `rho` is 0 on the corner's two sides, so `C` is 1 there and `h` on the
-  boundary is what it is without the option.
+- `t[k]` is 0 on side `k` and near 1 where another part of the boundary is
+  much nearer than the side. So `rho` is 0 on the corner's two sides, `C`
+  is 1 there, and `h` on the boundary is what it is without the option.
+  The neighbours of a side are left out of its `S` so that `t` goes to 0
+  towards the ends of the side too: `h` then keeps its gradient at the
+  corners of the perimeter. (A perimeter of three sides without holes has
+  no other sides to count: the option changes nothing there.)
 - `C` is 1 where an h-width has cut a side in two (that is not a corner of
-  the perimeter), and where a gradient cannot be had.
+  the perimeter; the two pieces count as sides in `S`), and where a
+  gradient cannot be had.
 - The same weights count in `h` of the holes. `s` does not change.
 - The gradients are those of the distances as the settings measure them,
   before the pullback, and are taken by central differences over a

@@ -1616,13 +1616,16 @@ void testAngleWeightedCorners() {
                 }
                 if (!beside || !inside) { continue; }
                 ++tried;
-                double all = 0;
-                for (const double x : d) { all += 1 / (x * x); }
-                std::array<double, 4> w{};
+                // (Of four sides, the one that is not a side nor next to it is the opposite one.)
+                std::array<double, 4> w{}, t{};
+                for (std::size_t k = 0; k < 4; ++k) {
+                    const double ratio = d[k] / d[(k + 2) % 4];
+                    t[k] = ratio * ratio / (1 + ratio * ratio);
+                }
                 double sum = 0;
                 for (std::size_t j = 0; j < 4; ++j) {
                     const std::size_t a = (j + 3) % 4;
-                    const double rho = 1 - (1 / (d[a] * d[a]) + 1 / (d[j] * d[j])) / all;
+                    const double rho = t[a] * t[j];
                     w[j] = (1 - rho * (1 - sine2[j])) / (d[a] * d[j]);
                     sum += w[j];
                 }
@@ -1642,6 +1645,20 @@ void testAngleWeightedCorners() {
         check(tried > 100, "angle-weighted corners, quadrilateral: points beside all sides");
         check(off < 1e-8, "angle-weighted corners, quadrilateral: h is the formula with the sines of the corners (off by " + std::to_string(off) + ")");
         check(changed > 1e-3, "angle-weighted corners, quadrilateral: the option changes h");
+    }
+
+    // A triangle has no side that is not next to every other: nothing changes.
+    {
+        const Vec3 a(0, 0, 0), b(10, 0, 0), c(4, 7, 0);
+        SimpleDomain shape;
+        check(shape.fit({{line(a, b, 8), line(b, c, 8), line(c, a, 8)}}), "angle-weighted corners, triangle: fitted");
+        bool same = true;
+        for (const Vec3& p : {Vec3(4, 2, 0), Vec3(2, 1, 0), Vec3(7, 2.5, 0), Vec3(4.5, 5, 0)}) {
+            Params s0, h0, s1, h1;
+            same = same && shape.computeParameters(p, none, {}, optionsOf(Distance::Radial, Line::Smooth, false), s0, h0) &&
+                   shape.computeParameters(p, none, {}, optionsOf(Distance::Radial, Line::Smooth, true), s1, h1) && h0 == h1 && s0 == s1;
+        }
+        check(same, "angle-weighted corners, triangle: nothing changes");
     }
 
     // A square with a parabolic side and a hole, with and without h-widths,
@@ -1748,6 +1765,39 @@ void testAngleWeightedCorners() {
                             boundary = boundary && ok && h0 == h1 && s0 == s1;
                         }
                         check(boundary, with + ": h on the boundary is what it is without the option");
+
+                        // At the corners of the perimeter h keeps its gradient: towards a corner it
+                        // differs from h without the option by the second order of the distance from
+                        // the corner (the factors of the corner's sides are 1 there to the second
+                        // order, and the weights of the other corners are of the second order).
+                        // Rays into the domain, between the tangents of the two sides at the corner.
+                        double near = 0, nearer = 0;
+                        for (std::size_t side = 0; side < n; ++side) {
+                            const Vec3 corner = shape.sides[side].eval(0.0);
+                            const Vec3 along = (shape.sides[side].eval(1e-4) - corner).normalized();
+                            const Vec3 back = (shape.sides[(side + n - 1) % n].eval(1 - 1e-4) - corner).normalized();
+                            for (const double part : {0.2, 0.35, 0.5, 0.65, 0.8}) {
+                                const Vec3 ray = (along * (1 - part) + back * part).normalized();
+                                for (const double r : {1e-2, 1e-3}) {
+                                    Params s0, h0, s1, h1;
+                                    const Vec3 p = corner + ray * r;
+                                    if (!shape.computeParameters(p, widths, hole_sides, plain, s0, h0) ||
+                                        !shape.computeParameters(p, widths, hole_sides, angled, s1, h1)) {
+                                        boundary = false;
+                                        continue;
+                                    }
+                                    for (std::size_t loop = 0; loop < 2; ++loop) {
+                                        for (std::size_t i = 0; i < h1[loop].size(); ++i) {
+                                            double& worst = r > 5e-3 ? near : nearer;
+                                            worst = std::max(worst, std::abs(h1[loop][i] - h0[loop][i]) / r);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        check(boundary, with + ": parameters next to the corners");
+                        check(near < 5e-3 && nearer < 0.2 * near + 1e-9, with + ": h has its gradient at the corners (off by " +
+                                                                              std::to_string(near) + " and " + std::to_string(nearer) + " of the distance)");
                         check(jump < 1e-5, with + ": h is continuous up to the boundary (jump " + std::to_string(jump) + ")");
 
                         // No jump inside: along a line through the domain, in steps of a thousandth.

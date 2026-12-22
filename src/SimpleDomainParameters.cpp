@@ -571,35 +571,45 @@ struct Corners {
 // as weightShare takes them, of the n pieces and then of the holes.
 //
 //     C[j] = 1 - rho (1 - sin^2 (the angle between the two directions)),
-//     rho = 1 - (the shares of the pieces j - 1 and j in the sum of all d^-2)
+//     rho = t[j-1] t[j],   t[k] = S / (1 + S),
+//     S = the sum of (d[k] / d[l])^2 over the pieces l that are neither k
+//         nor next to k, and over the holes
 //
-// rho is 0 where the point is on one of the two pieces (its share is then
-// all there is; at their corner the two shares are), and C is 1 there. It
-// is 1 as well between two pieces of one side -- the cut of an h-width, not
-// a corner -- and where a direction is not known.
+// t[k] is 0 on piece k and goes to 1 where some other part of the boundary
+// is much nearer than the piece, so rho is 0 -- and C is 1 -- on the two
+// pieces of the corner. The neighbours of a piece are left out of its S so
+// that t[k] goes to 0 towards the ends of piece k too, where a neighbour is
+// as near as the piece is: with them, rho would have no limit at a corner of
+// the perimeter, and h no gradient there. As it is, rho is a smooth function
+// of the distances on the pieces and at their corners. C is 1 as well
+// between two pieces of one side -- the cut of an h-width, not a corner --
+// and where a direction is not known.
 std::vector<double> cornerFactors(const std::vector<double>& d, std::size_t n, const Corners& corners) {
   const std::size_t m = d.size();
-  std::vector<double> factor(n, 1.0), share(m, 0.0);
-  const double least = *std::min_element(d.begin(), d.end());
-  if (!(least > 0)) {
-    // On the boundary: the limit.
-    for (std::size_t j = 0; j < m; ++j) { share[j] = d[j] == 0 ? 1.0 : 0.0; }
-  } else {
-    // (Relative to the least distance: no overflow of a square.)
+  std::vector<double> factor(n, 1.0), nearness(n, 0.0);
+  for (std::size_t k = 0; k < n; ++k) {
+    if (d[k] == 0) { continue; }
+    const std::size_t before = (k + n - 1) % n, after = (k + 1) % n;
     double sum = 0;
-    for (std::size_t j = 0; j < m; ++j) {
-      const double ratio = least / d[j];
-      share[j] = ratio * ratio;
-      sum += share[j];
+    bool on_another = false;
+    for (std::size_t l = 0; l < m; ++l) {
+      if (l == k || (l < n && (l == before || l == after))) { continue; }
+      if (d[l] == 0) {
+        on_another = true;
+        break;
+      }
+      const double ratio = d[k] / d[l];
+      sum += ratio * ratio;
     }
-    for (std::size_t j = 0; j < m; ++j) { share[j] /= sum; }
+    // (A sum that is not finite: another piece is nearer beyond all measure.)
+    nearness[k] = on_another || !std::isfinite(sum) ? 1.0 : sum / (1 + sum);
   }
   for (std::size_t j = 0; j < n; ++j) {
     const std::size_t a = (j + n - 1) % n;
     if (corners.side[a] == corners.side[j]) { continue; }
     const Vec2 &ga = corners.direction[a], &gb = corners.direction[j];
     if (ga.isZero() || gb.isZero()) { continue; }
-    const double rho = 1 - share[a] - share[j];
+    const double rho = nearness[a] * nearness[j];
     if (!(rho > 0)) { continue; }
     const double cross = ga[0] * gb[1] - ga[1] * gb[0];
     factor[j] = 1 - rho * (1 - std::min(1.0, cross * cross));
