@@ -513,9 +513,12 @@ struct ReversedParabola {
     const Vec2 e = X - v0;
     const double A = ap.dot(e), f = A * A + D * bp.dot(e);
     const double g2 = 4 * A * A * apap + 4 * A * D * apbp + D * D * bpbp;
+    const double q = std::abs(f) / std::sqrt(g2);
     const double x = across.dot(X);
-    const double delta = std::max(0.0, low - x) + std::max(0.0, x - high);
-    return std::sqrt(f * f / g2 + delta * delta);
+    // (Between the two lines: the size of f / |grad f| as it is.)
+    if (x < low) { return std::sqrt(q * q + (low - x) * (low - x)); }
+    if (x > high) { return std::sqrt(q * q + (x - high) * (x - high)); }
+    return q;
   }
 
   // The distance on the circle of radius r about v, as a function of the
@@ -640,7 +643,8 @@ double reversedParabolaDistance(const Vec3& p, const Parabola& edge, int order, 
       return {false, h0 * value + h2 * second + h3 * H[2] * L * L + h4 * H[1] * L + h5 * H[0]};
     }
     if (sinus) {
-      const double phi = std::sin(alpha);
+      // (The sine of alpha, by the two sides of its triangle.)
+      const double phi = std::abs(along) / r;
       return {true, curve.at(Vec2(v + r * (std::cos(phi) * n + std::sin(phi) * tangent)))};
     }
     const double w = smoothStep<double>(std::clamp(alpha / (kPi / 2), 0.0, 1.0), order);
