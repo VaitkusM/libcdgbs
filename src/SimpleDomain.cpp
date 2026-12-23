@@ -340,7 +340,16 @@ std::vector<SimpleDomain::Vec3> SimpleDomain::zoneNodes(std::size_t side) const 
   return nodes;
 }
 
-bool SimpleDomain::acceptable(std::size_t side) const {
+bool SimpleDomain::behindNormal(std::size_t side) const {
+  if (side >= sides.size() || !sides[side].reversed(perimeter_inward)) { return false; }
+  const auto& points = sides[side].points;
+  const Vec3 t0 = points[1] - points[0], t1 = points[2] - points[1], chord = points[2] - points[0];
+  return t0.dot(chord) < 0 || t1.dot(chord) < 0;
+}
+
+bool SimpleDomain::acceptable(std::size_t side, bool zone_nodes) const {
+  if (behindNormal(side)) { return false; }
+  if (!zone_nodes) { return true; }
   for (const Vec3& node : zoneNodes(side)) {
     if (contains(node)) { return false; }
   }
@@ -540,12 +549,24 @@ namespace {
 bool sampleAndCheck(std::vector<SimpleDomain::Loop>& loops, std::vector<SimpleDomain::Loop>& simplified,
                     SimpleDomain& fitted, SimpleDomain& shape, std::string* why);
 
+// Whether no zone node of a side is in the domain.
+bool nodesOutside(const SimpleDomain& shape, std::size_t side) {
+  for (const Vec3& node : shape.zoneNodes(side)) {
+    if (shape.contains(node)) { return false; }
+  }
+  return true;
+}
+
 // The repair of simplifyDomain(): every reversed parabola that is not acceptable pulled
 // towards its chord as far as it must be (see SimpleDomain.hpp).
-void repairReversedSides(SimpleDomain& fitted) {
+void repairReversedSides(SimpleDomain& fitted, bool zone_nodes) {
   fitted.repairs.clear();
   for (std::size_t i = 0; i < fitted.sides.size(); ++i) {
-    if (fitted.acceptable(i)) { continue; }
+    if (fitted.acceptable(i, zone_nodes)) { continue; }
+    SimpleDomain::Repair repair;
+    repair.side = i;
+    repair.behind_normal = fitted.behindNormal(i);
+    repair.zone_node = zone_nodes && !nodesOutside(fitted, i);
     SimpleDomain::Side& side = fitted.sides[i];
     const Vec3 chord_middle = (side.points[0] + side.points[2]) / 2;
     const Vec3 arc_middle = (side.points[0] + 2 * side.points[1] + side.points[2]) / 4;
@@ -555,7 +576,7 @@ void repairReversedSides(SimpleDomain& fitted) {
     for (int step = 0; step < 24; ++step) {
       const double mid = (lo + hi) / 2;
       side.points[1] = control(mid);
-      if (fitted.acceptable(i)) {
+      if (fitted.acceptable(i, zone_nodes)) {
         lo = mid;
       } else {
         hi = mid;
@@ -567,7 +588,8 @@ void repairReversedSides(SimpleDomain& fitted) {
       side.parabola = false;
       side.points[1] = chord_middle;
     }
-    fitted.repairs.push_back({i, lo});
+    repair.lambda = lo;
+    fitted.repairs.push_back(repair);
   }
 }
 } // namespace
@@ -577,7 +599,7 @@ bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, SimpleDomain& shape,
   shape = SimpleDomain();
   SimpleDomain fitted;
   if (!fitted.fit(loops, options, why)) { return false; }
-  repairReversedSides(fitted);
+  repairReversedSides(fitted, options.repair_zone_nodes);
   std::vector<SimpleDomain::Loop> simplified = loops;
   return sampleAndCheck(loops, simplified, fitted, shape, why);
 }
@@ -622,7 +644,7 @@ bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, const SimpleDomainGi
     fitted.holes[k].center = center;
     fitted.holes[k].radius = radius;
   }
-  repairReversedSides(fitted);
+  repairReversedSides(fitted, options.repair_zone_nodes);
   return sampleAndCheck(loops, simplified, fitted, shape, why);
 }
 

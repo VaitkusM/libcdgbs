@@ -141,7 +141,8 @@ namespace libcdgbs {
         } else {
             std::cout << "made its chord";
         }
-        std::cout << ": a zone node of its distance was in the domain" << std::endl;
+        std::cout << (repair.behind_normal ? ": it passed behind the normal at one of its ends" : ": a zone node of its distance was in the domain")
+                  << std::endl;
     }
     gbs.compute_domain_mesh();
     gbs.writeOBJ(gbs.meshDomain, filename + ".obj");

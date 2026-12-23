@@ -239,6 +239,8 @@ default is marked.
 | `implicit_distance` | `--implicit euc` \| `alg` \| `rad` | radial | Implicit: how the distance from a parabolic side is measured |
 | `implicit_line_distance` | `--line-distance smooth` \| `segment` | smooth | Implicit: how the distance from a straight side is measured: twice continuously differentiable, or the Euclidean distance from the segment |
 | `implicit_reversed_cap` | `--reversed-cap blend` \| `sinus` | blend | Implicit: the distance from a parabola that bulges out of the domain, beyond its ends: blended into the distance from the end, as for the other sides, or the caps of the note on such parabolas (see [doc/local-parameters.md](doc/local-parameters.md#reversed-parabolas)) |
+| `implicit_reversed_overlap` | `--reversed-overlap normals` \| `quarters` | normals | Implicit: that distance where the caps of the two ends of such a parabola overlap: one blend by the two normals, or the rule of the note, with which a parabola that has a zone node in the domain is pulled towards its chord |
+| `implicit_reversed_delta_power` | `--delta-power <p>` | 4 | Implicit: the power `p` of that distance, `(q^p + delta^p)^(1/p)`: 2 (the note's), 4, 6 or 8 |
 | `implicit_pullback` | `--pullback <x>` | 2 | Implicit: strength of the pullback on sides with an h-width below 1 (0: off) |
 | `implicit_cut_fade` | `--cut-fade <x>` | 0 | Implicit: take the h-widths up gradually between 1 and 1 − x (0: off) |
 | `implicit_angle_weighted_corners` | `--angle-corners` \| `--no-angle-corners` | off | Implicit: in `h`, count a corner of the perimeter by the angle under which the point sees its two sides |

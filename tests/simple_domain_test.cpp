@@ -2212,11 +2212,23 @@ void testReversed() {
             check(raw.contains(nodes[0]) && raw.contains(nodes[1]), "repair: both in the domain");
         }
         check(!raw.acceptable(0) && raw.acceptable(1), "repair: the arc is not acceptable as it is; a straight side is");
+        check(!raw.behindNormal(0) && raw.acceptable(0, false), "repair: ... for its zone nodes: it does not pass behind its own normals");
+        // The zone nodes are repaired on request (for the overlap by quarters): not by default.
+        check(!SimpleDomain::Options().repair_zone_nodes, "repair: zone nodes are not repaired by default");
+        {
+            std::vector<Loop> plain = pentagon();
+            SimpleDomain as_given;
+            check(simplifyDomain(plain, given, as_given) && as_given.repairs.empty() && as_given.sides[0].points[1] == control,
+                  "repair: without the request the arc stays as it is");
+        }
+        SimpleDomain::Options with_nodes;
+        with_nodes.repair_zone_nodes = true;
 
         SimpleDomain shape;
         std::string why;
-        check(simplifyDomain(loops, given, shape, SimpleDomain::Options(), &why), "repair: simplified (" + why + ")");
-        check(shape.repairs.size() == 1 && shape.repairs[0].side == 0, "repair: one side repaired");
+        check(simplifyDomain(loops, given, shape, with_nodes, &why), "repair: simplified (" + why + ")");
+        check(shape.repairs.size() == 1 && shape.repairs[0].side == 0 && shape.repairs[0].zone_node && !shape.repairs[0].behind_normal,
+              "repair: one side repaired, for a zone node");
         if (shape.repairs.size() == 1) {
             const double lambda = shape.repairs[0].lambda;
             check(lambda > 0 && lambda < 1, "repair: pulled towards the chord, not onto it (" + std::to_string(lambda) + ")");
@@ -2240,10 +2252,10 @@ void testReversed() {
             given.sides[0].points = shape.sides[0].points;
             std::vector<Loop> again = pentagon();
             SimpleDomain once_more;
-            check(simplifyDomain(again, given, once_more) && once_more.repairs.empty() && once_more.sides[0].points == shape.sides[0].points && again == loops,
+            check(simplifyDomain(again, given, once_more, with_nodes) && once_more.repairs.empty() && once_more.sides[0].points == shape.sides[0].points && again == loops,
                   "repair: the repaired arc given back needs no repair");
             again = pentagon();
-            check(simplifyDomain(again, once_more) && once_more.repairs.size() == 1 && once_more.repairs[0].side == 0 && once_more.repairs[0].lambda > 0 &&
+            check(simplifyDomain(again, once_more, with_nodes) && once_more.repairs.size() == 1 && once_more.repairs[0].side == 0 && once_more.repairs[0].lambda > 0 &&
                       once_more.repairs[0].lambda < 1 && once_more.acceptable(0),
                   "repair: the fitted arc is repaired too");
         }
@@ -2261,17 +2273,42 @@ void testReversed() {
                                                        line(Vec3(10, 10, 0), Vec3(0, 10, 0), 10), line(Vec3(0, 10, 0), Vec3(0, 0, 0), 10)}}},
                                     {"pentagon", pentagon()}};
     using Cap = SimpleDomain::ReversedCap;
+    using Overlap = SimpleDomain::ReversedOverlap;
     check(SimpleDomain::ParameterOptions().reversed_cap == Cap::Blend && SurfGBS::InputParams().implicit_reversed_cap == Cap::Blend,
           "reversed distance: the caps are blended by default");
+    check(SimpleDomain::ParameterOptions().reversed_overlap == Overlap::Normals && SurfGBS::InputParams().implicit_reversed_overlap == Overlap::Normals,
+          "reversed distance: the overlap is by the normals by default");
+    check(SimpleDomain::ParameterOptions().reversed_delta_power == 4 && SurfGBS::InputParams().implicit_reversed_delta_power == 4,
+          "reversed distance: the power is 4 by default");
+    // The variants: the defaults; the caps of the note; the overlap and the power of the note
+    // (with which the domain is repaired for zone nodes); all three, which is the note's distance.
+    struct Variant {
+        const char* name;
+        Cap cap;
+        Overlap overlap;
+        int power;
+    };
+    const std::vector<Variant> variants{{"", Cap::Blend, Overlap::Normals, 4},
+                                        {", sinus caps", Cap::Sinus, Overlap::Normals, 6},
+                                        {", overlap by quarters, power 2", Cap::Blend, Overlap::Quarters, 2},
+                                        {", as in the note", Cap::Sinus, Overlap::Quarters, 2}};
     for (const Shape& given_shape : shapes) {
-        for (const int pass : {0, 1, 2, 3}) {
+        for (std::size_t pass = 0; pass < 2 * variants.size(); ++pass) {
             const bool clockwise = pass % 2 == 1;
-            const Cap cap = pass < 2 ? Cap::Blend : Cap::Sinus;
-            const std::string name = "reversed distance, " + given_shape.name + (clockwise ? ", clockwise" : "") + (cap == Cap::Sinus ? ", sinus caps" : "");
+            const Variant& variant = variants[pass / 2];
+            const Cap cap = variant.cap;
+            const std::string name = "reversed distance, " + given_shape.name + (clockwise ? ", clockwise" : "") + variant.name;
             std::vector<Loop> loops = given_shape.loops;
             if (clockwise) { loops[0] = reversed(loops[0]); }
             SimpleDomain shape;
-            check(simplifyDomain(loops, shape), name + ": simplified");
+            SimpleDomain::Options domain_options;
+            domain_options.repair_zone_nodes = variant.overlap == Overlap::Quarters;
+            check(simplifyDomain(loops, shape, domain_options), name + ": simplified");
+            // (The pentagon has zone nodes in the domain: repaired for the overlap by quarters,
+            // left as it is for the overlap by the normals, which has no use for them.)
+            if (given_shape.name == "pentagon") {
+                check(shape.repairs.empty() == (variant.overlap == Overlap::Normals), name + ": repaired exactly for the overlap by quarters");
+            }
             const std::size_t n = shape.sides.size(), curved = clockwise ? n - 1 : 0;
             if (n < 4 || !shape.sides[curved].reversed(shape.perimeter_inward)) {
                 check(false, name + ": the reversed side");
@@ -2299,6 +2336,8 @@ void testReversed() {
             };
             SimpleDomain::ParameterOptions radial, algebraic, euclidean;
             radial.reversed_cap = algebraic.reversed_cap = euclidean.reversed_cap = cap;
+            radial.reversed_overlap = algebraic.reversed_overlap = euclidean.reversed_overlap = variant.overlap;
+            radial.reversed_delta_power = algebraic.reversed_delta_power = euclidean.reversed_delta_power = variant.power;
             algebraic.distance = Distance::Algebraic;
             euclidean.distance = Distance::Euclidean;
             check(radial.distance == Distance::Radial, name + ": the radial distance is the default");
@@ -2355,7 +2394,9 @@ void testReversed() {
             // distance is steep: the points near it are left out.)
             double jump = 0, kink = 0;
             const double tiny = 1e-6 * size, small = 1e-4 * size;
-            const std::vector<Vec3> nodes = shape.zoneNodes(curved);
+            // (By the normals there is no such node: nothing is left out, although the nodes
+            // of the pentagon are well inside the domain.)
+            const std::vector<Vec3> nodes = variant.overlap == Overlap::Quarters ? shape.zoneNodes(curved) : std::vector<Vec3>();
             for (const Vec3& p : interior) {
                 const double value = distanceOf(p, radial);
                 if (!(value > 0.02 * size)) { continue; }  // (off the arc, where the distance has its corner)
@@ -2407,6 +2448,8 @@ void testReversed() {
             // of the perimeter are there with h-widths below 1 (pieces of the arc are reversed too).
             SimpleDomain::ParameterOptions foot, confocal, bezier, shepard;
             foot.reversed_cap = confocal.reversed_cap = bezier.reversed_cap = shepard.reversed_cap = cap;
+            foot.reversed_overlap = confocal.reversed_overlap = bezier.reversed_overlap = shepard.reversed_overlap = variant.overlap;
+            foot.reversed_delta_power = confocal.reversed_delta_power = bezier.reversed_delta_power = shepard.reversed_delta_power = variant.power;
             foot.side_parameter = Side::Foot;
             confocal.side_parameter = Side::Confocal;
             bezier.side_parameter = Side::ConfocalBezier;
@@ -2438,6 +2481,319 @@ void testReversed() {
             }
             check(on_side, name + ": on the side h is 0 and s runs from 0 to 1");
         }
+    }
+}
+
+// The variants of the distance from a reversed parabola: the overlap of its two caps by the
+// normals or by quarters, the power of its false-zero term, and arcs that pass behind the
+// normal at one of their own ends.
+void testReversedVariants() {
+    using Cap = SimpleDomain::ReversedCap;
+    using Overlap = SimpleDomain::ReversedOverlap;
+    const std::vector<SimpleDomain::HWidth> none;
+    // A domain of straight sides with side 0 the arc from a to b with the control point given.
+    const auto domainOf = [](const std::vector<Vec3>& corners, const Vec3& control) {
+        SimpleDomain shape;
+        shape.perimeter_inward = 1.0;
+        shape.sides.resize(corners.size());
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            const Vec3& from = corners[i];
+            const Vec3& to = corners[(i + 1) % corners.size()];
+            shape.sides[i].points = {from, (from + to) / 2, to};
+        }
+        shape.sides[0].parabola = true;
+        shape.sides[0].points[1] = control;
+        return shape;
+    };
+    const auto distanceOf = [&](const SimpleDomain& shape, const Vec3& p, const SimpleDomain::ParameterOptions& options) {
+        Params s, h;
+        SimpleDomain::ParameterDetails details;
+        return shape.computeParameters(p, none, {}, options, s, h, nullptr, &details) && details.distance.size() == shape.sides.size()
+                   ? details.distance[0]
+                   : std::numeric_limits<double>::quiet_NaN();
+    };
+    // The largest change of the distance over a step of 1e-6 of the size, per unit, and the
+    // largest second difference over 1e-4 of the size, over the points of a grid that are in
+    // the domain and off the arc.
+    const auto roughness = [&](const SimpleDomain& shape, const SimpleDomain::ParameterOptions& options, double x0, double x1, double y0, double y1) {
+        const double size = std::hypot(x1 - x0, y1 - y0), tiny = 1e-6 * size, small = 1e-4 * size;
+        std::array<double, 2> worst{0.0, 0.0};
+        for (int i = 1; i < 90; ++i) {
+            for (int j = 1; j < 90; ++j) {
+                const Vec3 p(x0 + (x1 - x0) * i / 90.0, y0 + (y1 - y0) * j / 90.0, 0);
+                if (!shape.contains(p)) { continue; }
+                const double value = distanceOf(shape, p, options);
+                if (!(value > 0.02 * size)) { continue; }
+                for (const Vec3& u : {Vec3(1, 0, 0), Vec3(0, 1, 0), Vec3(0.6, 0.8, 0), Vec3(-0.8, 0.6, 0)}) {
+                    worst[0] = std::max(worst[0], std::abs(distanceOf(shape, p + tiny * u, options) - value) / tiny);
+                    worst[1] = std::max(worst[1], std::abs(distanceOf(shape, p + small * u, options) - 2 * value + distanceOf(shape, p - small * u, options)) /
+                                                      (small * small) * size);
+                }
+            }
+        }
+        return worst;
+    };
+
+    // The overlap. The pentagon of testReversed as it is, NOT repaired: both its zone nodes are
+    // in the domain. By quarters the distance jumps along the normals beyond them; by the
+    // normals it has no jump, nor has its slope.
+    const std::vector<Vec3> pentagon{Vec3(0, 0, 0), Vec3(10, 0, 0), Vec3(30, 5, 0), Vec3(30, 30, 0), Vec3(-20, 30, 0)};
+    {
+        const SimpleDomain shape = domainOf(pentagon, Vec3(2, -6, 0));
+        check(!shape.acceptable(0, true) && shape.acceptable(0, false), "overlap: the pentagon has zone nodes in the domain, and no other fault");
+        for (const Cap cap : {Cap::Blend, Cap::Sinus}) {
+            const std::string name = std::string("overlap, ") + (cap == Cap::Blend ? "blended caps" : "sinus caps");
+            SimpleDomain::ParameterOptions normals, quarters;
+            normals.reversed_cap = quarters.reversed_cap = cap;
+            quarters.reversed_overlap = Overlap::Quarters;
+            const auto smooth = roughness(shape, normals, -20, 30, -3, 30);
+            check(smooth[0] < 10 && smooth[1] < 1e3,
+                  name + ": by the normals no jump of the distance or of its slope (" + std::to_string(smooth[0]) + ", " + std::to_string(smooth[1]) + ")");
+            // Across the normal at the start of the arc, beyond the zone node on it (18, 6), at
+            // (23.4, 7.8) and (27, 9), both in the domain: the two sides of the normal.
+            const auto& arc = shape.sides[0].points;
+            const Vec3 t0 = arc[1] - arc[0], t1 = arc[2] - arc[1];
+            double step_normals = 0, step_quarters = 0;
+            for (const double beyond : {1.3, 1.5}) {
+                const Vec3 on_normal = beyond * Vec3(18, 6, 0), aside = 1e-7 * t0.normalized();
+                check(shape.contains(on_normal), name + ": a point of the normal beyond the node, in the domain");
+                step_normals = std::max(step_normals, std::abs(distanceOf(shape, on_normal + aside, normals) - distanceOf(shape, on_normal - aside, normals)));
+                step_quarters = std::max(step_quarters, std::abs(distanceOf(shape, on_normal + aside, quarters) - distanceOf(shape, on_normal - aside, quarters)));
+            }
+            check(step_normals < 1e-5, name + ": by the normals the distance does not jump across the normal beyond the zone node (" + std::to_string(step_normals) + ")");
+            check(step_quarters > 0.1, name + ": by quarters, not repaired, it does (" + std::to_string(step_quarters) + ")");
+            // The two are one distance wherever the point is not beyond both ends of the arc.
+            double apart = 0, apart_in_overlap = 0;
+            for (int i = 0; i < 60; ++i) {
+                for (int j = 0; j < 60; ++j) {
+                    const Vec3 p(-20 + 50 * (i + 0.5) / 60.0, -3 + 33 * (j + 0.5) / 60.0, 0);
+                    const double difference = std::abs(distanceOf(shape, p, normals) - distanceOf(shape, p, quarters));
+                    const bool both = (p - arc[0]).dot(t0) < 0 && (p - arc[2]).dot(t1) > 0;
+                    (both ? apart_in_overlap : apart) = std::max(both ? apart_in_overlap : apart, difference);
+                }
+            }
+            check(apart == 0 && apart_in_overlap > 1e-3, name + ": the two differ where the caps overlap, and nowhere else");
+        }
+    }
+
+    // The power. Across the line through an end of the arc along the axis of the parabola,
+    // where delta sets in: with the power 2 the second derivative of the distance jumps, with
+    // 4 it does not. (The arc of the pentagon: that line runs into the domain.) Inside the
+    // strip between the two lines the power changes nothing.
+    {
+        const SimpleDomain shape = domainOf(pentagon, Vec3(4, -5, 0));
+        check(shape.acceptable(0, false), "power: an arc that does not pass behind its normals");
+        const auto& arc = shape.sides[0].points;
+        const Vec3 axis = (arc[0] - 2 * arc[1] + arc[2]).normalized(), across(-axis[1], axis[0], 0);
+        for (const Cap cap : {Cap::Blend, Cap::Sinus}) {
+            const std::string name = std::string("power, ") + (cap == Cap::Blend ? "blended caps" : "sinus caps");
+            // (For the sinus cap: the place where the point that the cap evaluates crosses the line.)
+            std::array<double, 3> jump{0.0, 0.0, 0.0};
+            const int powers[3] = {2, 4, 6};
+            for (int k = 0; k < 3; ++k) {
+                SimpleDomain::ParameterOptions options;
+                options.reversed_cap = cap;
+                options.reversed_delta_power = powers[k];
+                for (const double along : {6.0, 9.0, 12.0}) {
+                    for (const int end : {0, 2}) {
+                        // Scan across the line, finely, for the largest change of the second difference from
+                        // one place to the next: a jump of the second derivative shows in full, what
+                        // it does otherwise by the third derivative times the step.
+                        const Vec3 on_line = arc[std::size_t(end)] + along * axis;
+                        const double step = 2e-3;
+                        std::vector<double> second;
+                        for (int i = -300; i <= 300; ++i) {
+                            const Vec3 q = on_line + (i * 0.004) * across;
+                            second.push_back((distanceOf(shape, q + step * across, options) - 2 * distanceOf(shape, q, options) +
+                                              distanceOf(shape, q - step * across, options)) / (step * step));
+                        }
+                        for (std::size_t i = 0; i + 1 < second.size(); ++i) { jump[std::size_t(k)] = std::max(jump[std::size_t(k)], std::abs(second[i + 1] - second[i])); }
+                    }
+                }
+            }
+            check(jump[0] > 5 * jump[1] && jump[0] > 0.02, name + ": the second derivative jumps with 2, not with 4 (" + std::to_string(jump[0]) + ", " +
+                                                             std::to_string(jump[1]) + ", with 6 " + std::to_string(jump[2]) + ")");
+            SimpleDomain::ParameterOptions two, four;
+            two.reversed_cap = four.reversed_cap = cap;
+            two.reversed_delta_power = 2;
+            double inside = 0, outside = 0;
+            const double low = std::min(across.dot(arc[0]), across.dot(arc[2])), high = std::max(across.dot(arc[0]), across.dot(arc[2]));
+            const Vec3 t0 = arc[1] - arc[0], t1 = arc[2] - arc[1];
+            for (int i = 0; i < 50; ++i) {
+                for (int j = 0; j < 50; ++j) {
+                    const Vec3 p(-20 + 50 * (i + 0.5) / 50.0, -3 + 33 * (j + 0.5) / 50.0, 0);
+                    const double difference = std::abs(distanceOf(shape, p, two) - distanceOf(shape, p, four));
+                    // (Between the normals at the two ends and in the strip: the distance of the arc itself.)
+                    const bool between = (p - arc[0]).dot(t0) >= 0 && (p - arc[2]).dot(t1) <= 0 && across.dot(p) >= low && across.dot(p) <= high;
+                    (between ? inside : outside) = std::max(between ? inside : outside, difference);
+                }
+            }
+            check(inside == 0 && outside > 1e-3, name + ": the power changes nothing between the normals, in the strip of the arc");
+        }
+        // Other values of the power count as the nearest of 2, 4, 6, 8 (an odd one as the even one above it).
+        const Vec3 p(-6, 14, 0);
+        const auto with = [&](int power) {
+            SimpleDomain::ParameterOptions options;
+            options.reversed_delta_power = power;
+            return distanceOf(shape, p, options);
+        };
+        check(with(4) != with(2) && with(6) != with(4) && with(8) != with(6), "power: 2, 4, 6 and 8 are four distances");
+        check(with(1) == with(2) && with(-3) == with(2) && with(3) == with(4) && with(5) == with(6) && with(7) == with(8) && with(20) == with(8),
+              "power: other values count as the nearest of them");
+    }
+
+    // An arc that passes behind the normal at one of its own ends: the arc from (0, 0) to
+    // (10, 0) with the control point (-3, -6) starts out to the left, and its far part is
+    // beyond the normal line at its start.
+    {
+        const std::vector<Vec3> square{Vec3(0, 0, 0), Vec3(10, 0, 0), Vec3(10, 10, 0), Vec3(0, 10, 0)};
+        const SimpleDomain shape = domainOf(square, Vec3(-3, -6, 0));
+        check(shape.sides[0].reversed(1.0) && shape.behindNormal(0) && !shape.acceptable(0, false) && !shape.acceptable(0, true),
+              "behind its normal: found, and not acceptable either way");
+        check(!shape.behindNormal(1) && !domainOf(square, Vec3(5, -4, 0)).behindNormal(0) && !domainOf(square, Vec3(5, 3, 0)).behindNormal(0),
+              "behind its normal: not a straight side, a tamer arc or one that bulges in");
+        // As it is (no simplifyDomain()), its distance is the one between the normals, without
+        // caps: 0 on all of the arc, above 0 off it, whichever variant is chosen.
+        for (const Cap cap : {Cap::Blend, Cap::Sinus}) {
+            for (const Overlap overlap : {Overlap::Normals, Overlap::Quarters}) {
+                SimpleDomain::ParameterOptions options;
+                options.reversed_cap = cap;
+                options.reversed_overlap = overlap;
+                double on_arc = 0, least = std::numeric_limits<double>::infinity();
+                for (int k = 1; k < 40; ++k) { on_arc = std::max(on_arc, std::abs(distanceOf(shape, shape.sides[0].eval(k / 40.0), options))); }
+                for (int i = 0; i < 40; ++i) {
+                    for (int j = 0; j < 40; ++j) {
+                        const Vec3 p(-12 + 34 * (i + 0.5) / 40.0, -12 + 34 * (j + 0.5) / 40.0, 0);
+                        double off = std::numeric_limits<double>::infinity();
+                        for (int k = 0; k <= 200; ++k) { off = std::min(off, (p - shape.sides[0].eval(k / 200.0)).norm()); }
+                        if (off > 0.5) { least = std::min(least, distanceOf(shape, p, options)); }
+                    }
+                }
+                check(on_arc < 1e-12 && least > 1e-3, "behind its normal: 0 on all of the arc and only there (" + std::to_string(on_arc) + ", " + std::to_string(least) + ")");
+            }
+        }
+        // simplifyDomain() pulls it towards its chord until it no longer does, whatever is
+        // asked of the zone nodes; fitted or given.
+        std::vector<Loop> loops = {{bezier(square[0], Vec3(-3, -6, 0), square[1], 24), line(square[1], square[2], 8), line(square[2], square[3], 8),
+                                    line(square[3], square[0], 8)}};
+        libcdgbs::SimpleDomainGiven given;
+        for (const auto& side : shape.sides) { given.sides.push_back({side.parabola, side.points}); }
+        for (const bool nodes : {false, true}) {
+            SimpleDomain::Options options;
+            options.repair_zone_nodes = nodes;
+            std::vector<Loop> sampled = loops;
+            SimpleDomain repaired;
+            std::string why;
+            check(simplifyDomain(sampled, given, repaired, options, &why), "behind its normal: simplified (" + why + ")");
+            check(repaired.repairs.size() == 1 && repaired.repairs[0].side == 0 && repaired.repairs[0].behind_normal && repaired.repairs[0].lambda > 0 &&
+                      repaired.repairs[0].lambda < 1,
+                  "behind its normal: the side is pulled towards its chord, and the reason told");
+            check(repaired.sides[0].reversed(1.0) && !repaired.behindNormal(0) && repaired.acceptable(0, nodes), "behind its normal: no longer, after the repair");
+            if (!nodes && repaired.repairs.size() == 1) {
+                // As far as it must be and no farther: the start tangent is across the chord.
+                const auto& arc = repaired.sides[0].points;
+                const Vec3 t0 = arc[1] - arc[0], chord = arc[2] - arc[0];
+                checkNear(t0.dot(chord) / (t0.norm() * chord.norm()), 0.0, 1e-6, "behind its normal: pulled in just as far as it must be");
+                // Given back, it is left alone.
+                libcdgbs::SimpleDomainGiven again;
+                for (const auto& side : repaired.sides) { again.sides.push_back({side.parabola, side.points}); }
+                std::vector<Loop> resampled = loops;
+                SimpleDomain once_more;
+                check(simplifyDomain(resampled, again, once_more, options) && once_more.repairs.empty() && once_more.sides[0].points == repaired.sides[0].points,
+                      "behind its normal: the repaired arc given back needs no repair");
+            }
+            sampled = loops;
+            check(simplifyDomain(sampled, repaired, options) && repaired.repairs.size() == 1 && repaired.repairs[0].behind_normal && !repaired.behindNormal(0),
+                  "behind its normal: the fitted arc is repaired too");
+        }
+    }
+
+    // A piece that an h-width cuts off a deep arc can pass behind its own normal although the
+    // arc does not. The square whose side 0 is the arc with the control point (5, -30): for
+    // side 1 its neighbour, side 0, is cut at 0.3, and the piece from there to its end starts
+    // more than a quarter turn from its chord. Next to the arc the distance of the piece the
+    // point is beside is the distance from the arc all the same.
+    {
+        const std::vector<Vec3> square{Vec3(0, 0, 0), Vec3(10, 0, 0), Vec3(10, 10, 0), Vec3(0, 10, 0)};
+        const SimpleDomain shape = domainOf(square, Vec3(5, -30, 0));
+        check(shape.sides[0].reversed(1.0) && !shape.behindNormal(0), "piece: the arc itself does not pass behind its normals");
+        const SimpleDomain::Side& arc = shape.sides[0];
+        const auto tangent = [&](double u) { return Vec3(2 * (1 - u) * (arc.points[1] - arc.points[0]) + 2 * u * (arc.points[2] - arc.points[1])); };
+        check(tangent(0.3).dot(arc.eval(1.0) - arc.eval(0.3)) < 0, "piece: the piece from 0.3 to the end does");
+        const std::vector<SimpleDomain::HWidth> widths(4, SimpleDomain::HWidth{0.7, 0.7});
+        for (const Cap cap : {Cap::Blend, Cap::Sinus}) {
+            SimpleDomain::ParameterOptions options;
+            options.reversed_cap = cap;
+            double worst = 0;
+            bool found = true, finite = true;
+            for (const double u : {0.4, 0.6, 0.8, 0.9, 0.97}) {
+                const Vec3 v = tangent(u);
+                const double eps = 1e-3;
+                const Vec3 p = arc.eval(u) + eps * Vec3(-v[1], v[0], 0).normalized();
+                Params s, h;
+                SimpleDomain::ParameterDetails details;
+                finite = finite && shape.computeParameters(p, widths, {}, options, s, h, nullptr, &details) && details.views.size() == 1 && details.views[0].size() == 4;
+                if (!finite) { break; }
+                bool here = false;
+                for (const auto& entry : details.views[0][1]) {  // (the view of side 1)
+                    if (entry.loop == 0 && entry.side == 0 && entry.from <= u && u <= entry.to) {
+                        here = true;
+                        worst = std::max(worst, std::abs(entry.distance / eps - 1));
+                    }
+                }
+                found = found && here;
+                for (std::size_t side = 0; side < 4; ++side) { finite = finite && h[0][side] >= 0 && h[0][side] <= 1 && s[0][side] >= 0 && s[0][side] <= 1; }
+            }
+            check(finite && found, "piece: parameters with the cut, and the piece in the view of the side");
+            check(worst < 0.02, "piece: next to the arc its distance is the distance from the arc (off by " + std::to_string(worst) + ")");
+        }
+    }
+
+    // Arcs at random, not behind their normals: every variant is finite and above 0 off the arc.
+    {
+        const std::vector<Vec3> square{Vec3(0, 0, 0), Vec3(10, 0, 0), Vec3(10, 10, 0), Vec3(0, 10, 0)};
+        unsigned state = 12345u;
+        const auto random = [&state] {
+            state = state * 1664525u + 1013904223u;
+            return double(state >> 8) / double(1u << 24);
+        };
+        std::size_t arcs = 0, bad = 0;
+        double least = std::numeric_limits<double>::infinity();
+        while (arcs < 40) {
+            const SimpleDomain shape = domainOf(square, Vec3(-4 + 18 * random(), -0.3 - 25 * random(), 0));
+            if (shape.behindNormal(0)) { continue; }
+            ++arcs;
+            for (const Cap cap : {Cap::Blend, Cap::Sinus}) {
+                for (const Overlap overlap : {Overlap::Normals, Overlap::Quarters}) {
+                    for (const int power : {2, 4, 8}) {
+                        SimpleDomain::ParameterOptions options;
+                        options.reversed_cap = cap;
+                        options.reversed_overlap = overlap;
+                        options.reversed_delta_power = power;
+                        for (int i = 0; i < 24; ++i) {
+                            for (int j = 0; j < 24; ++j) {
+                                const Vec3 p(-25 + 60 * (i + 0.37) / 24.0, -35 + 80 * (j + 0.61) / 24.0, 0);
+                                // (The distance from the arc, as a polygon of 400 chords.)
+                                double off = std::numeric_limits<double>::infinity();
+                                for (int k = 0; k < 400; ++k) {
+                                    const Vec3 from = shape.sides[0].eval(k / 400.0), along = shape.sides[0].eval((k + 1) / 400.0) - from;
+                                    const double u = std::clamp((p - from).dot(along) / along.squaredNorm(), 0.0, 1.0);
+                                    off = std::min(off, (p - (from + u * along)).norm());
+                                }
+                                const double value = distanceOf(shape, p, options);
+                                if (!std::isfinite(value) || !(value > 0)) {
+                                    ++bad;
+                                } else {
+                                    least = std::min(least, value / off);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        check(bad == 0, "at random: finite and above 0 everywhere off the arc (" + std::to_string(bad) + " are not)");
+        check(least > 0.05, "at random: and not small against the distance from the arc (at least " + std::to_string(least) + " of it)");
     }
 }
 
@@ -3491,6 +3847,7 @@ int main() {
     testRefused();
     testGiven();
     testReversed();
+    testReversedVariants();
     testExamples();
     testParameters();
     testFootParameter();

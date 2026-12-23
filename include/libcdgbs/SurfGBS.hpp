@@ -215,6 +215,13 @@ namespace libcdgbs {
         SimpleDomain::LineDistance implicit_line_distance = SimpleDomain::LineDistance::Smooth;
         /// See SimpleDomain::ReversedCap.
         SimpleDomain::ReversedCap implicit_reversed_cap = SimpleDomain::ReversedCap::Blend;
+        /// See SimpleDomain::ReversedOverlap. With Quarters the simplified
+        /// domain is repaired for zone nodes as well
+        /// (SimpleDomain::Options::repair_zone_nodes), whatever the local
+        /// parameters are.
+        SimpleDomain::ReversedOverlap implicit_reversed_overlap = SimpleDomain::ReversedOverlap::Normals;
+        /// See SimpleDomain::ParameterOptions::reversed_delta_power.
+        int implicit_reversed_delta_power = 4;
         /// See SimpleDomain::ParameterOptions::pullback (not the drawback
         /// of the blends).
         double implicit_pullback = 2.0;
@@ -440,6 +447,8 @@ namespace libcdgbs {
     SimpleDomain::Distance implicit_distance = SimpleDomain::Distance::Radial;
     SimpleDomain::LineDistance implicit_line_distance = SimpleDomain::LineDistance::Smooth;
     SimpleDomain::ReversedCap implicit_reversed_cap = SimpleDomain::ReversedCap::Blend;
+    SimpleDomain::ReversedOverlap implicit_reversed_overlap = SimpleDomain::ReversedOverlap::Normals;
+    int implicit_reversed_delta_power = 4;
     double implicit_pullback = 2.0;
     SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;
     double implicit_foot_softness = 0.5;

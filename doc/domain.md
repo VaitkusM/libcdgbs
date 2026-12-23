@@ -188,31 +188,45 @@ A parabola that bulges out of the domain is *reversed*
 tangents at its ends, `T0 x T1 >= 0` where the domain is to the left of the
 side. The implicit local parameters measure the distance from such a side
 [in their own way](local-parameters.md#reversed-parabolas), and that
-distance has a condition (after the note *Fordított parabola élek*, v1.3,
-2026):
+distance asks two things of the arc (the second after the note *Fordított
+parabola élek*, v1.3, 2026):
 
-- **Zone nodes.** Let `N0`, `N1` be the rays from the two ends of the side
-  along its normals into the domain, and `T0`, `T1` the rays from its ends
-  along its tangents, away from the side. Where `N0` meets `T1`, and where
-  `N1` meets `T0`, the distance has two different values prescribed
-  (`SimpleDomain::zoneNodes`). An arc that is symmetric, or moderately
-  curved, has these points far away or not at all.
-- **Acceptance.** A reversed side is *acceptable* if neither point is in the
-  domain (`SimpleDomain::acceptable`; in the domain: inside the perimeter of
-  the simplified domain and outside its circles, `SimpleDomain::contains`).
-- **Repair.** A side that is not acceptable is pulled towards its chord: the
-  middle point `M` of its arc goes to `C + lambda (M - C)`, `C` the middle
-  of the chord, with the largest `lambda` in [0, 1] for which the side is
-  acceptable. It is found by 24 steps of bisection, each with the domain as
-  the side then leaves it; several sides are repaired one after another,
-  each with what was repaired before. The side stays a reversed parabola
-  (with `lambda = 0` it is the straight chord, which is always acceptable).
+- **Not behind its own normals.** With `h` the chord, `T0 . h >= 0` and
+  `T1 . h >= 0`: the arc turns by at most a quarter turn between an end and
+  its chord. Otherwise part of the arc is past the normal line at that end,
+  where the distance takes it to be beyond the end of the arc
+  (`SimpleDomain::behindNormal`).
+- **No zone node in the domain**, for the overlap of the note
+  (`ReversedOverlap::Quarters`) only. Let `N0`, `N1` be the rays from the
+  two ends of the side along its normals into the domain, and `T0`, `T1` the
+  rays from its ends along its tangents, away from the side. Where `N0`
+  meets `T1`, and where `N1` meets `T0`, that distance has two different
+  values prescribed (`SimpleDomain::zoneNodes`), so neither point may be in
+  the domain (inside the perimeter of the simplified domain and outside its
+  circles: `SimpleDomain::contains`). An arc that is symmetric, or
+  moderately curved, has these points far away or not at all. The default
+  overlap, `ReversedOverlap::Normals`, has no such nodes.
 
-`simplifyDomain` always repairs, fitted curves and given ones alike, before
-the samples are placed. `SimpleDomain::repairs` (of `SurfGBS::simple_domain_shape`) lists the sides
-and their `lambda`; the example program reports them. The pieces
-that an h-width cuts off a reversed side are reversed parabolas of their
-own, with zone nodes of their own, which are not checked.
+`SimpleDomain::acceptable(side, zone_nodes)` tells whether a side passes,
+with or without the second.
+
+**Repair.** A side that is not acceptable is pulled towards its chord: the
+middle point `M` of its arc goes to `C + lambda (M - C)`, `C` the middle of
+the chord, with the largest `lambda` in [0, 1] for which the side is
+acceptable. It is found by 24 steps of bisection, each with the domain as the
+side then leaves it; several sides are repaired one after another, each with
+what was repaired before. The side stays a reversed parabola (with
+`lambda = 0` it is the straight chord, which is always acceptable).
+
+`simplifyDomain` always repairs a side that passes behind its normals, and
+one with a zone node in the domain if `Options::repair_zone_nodes` is set
+(`SurfGBS` sets it with `implicit_reversed_overlap = Quarters`); fitted
+curves and given ones alike, before the samples are placed.
+`SimpleDomain::repairs` (of `SurfGBS::simple_domain_shape`) lists the sides,
+their `lambda` and the reason; the example program reports them. The pieces
+that an h-width cuts off a reversed side are reversed parabolas of their own:
+one that passes behind its own normal has the distance without caps, and
+zone nodes of pieces are not checked.
 
 ### Fitting the parabola
 

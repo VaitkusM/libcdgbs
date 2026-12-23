@@ -228,15 +228,30 @@ and the program it describes; `Euclidean` stays the Euclidean distance):
 
 - **Between the normals at its two ends**:
 
-      d = sqrt((f / |grad f|)^2 + delta^2)
+      d = (q^p + delta^p)^(1/p),    q = f / |grad f|
 
   `f(X) = (a_perp . e)^2 + D (b_perp . e)` with `e = X - v0`,
   `D = a_perp . b` is the implicit equation of the arc `v0 + b t + a t^2`.
-  `f / |grad f|` is the distance to the first order next to the arc, so no
-  scale is fitted, and the gradient vanishes nowhere. `delta` is how far the
-  point is, across the axis of the parabola, beyond the strip between the
-  two ends of the arc (0 between the normals, on the side of the domain): it keeps the distance from
-  vanishing on the parabola continued.
+  `q` is the distance to the first order next to the arc, so no scale is
+  fitted, and the gradient vanishes nowhere. `delta` is how far the point
+  is, across the axis of the parabola, beyond the strip between the two
+  ends of the arc (0 between the normals, on the side of the domain): it
+  keeps the distance from vanishing on the parabola continued, where
+  `d = delta` whatever `p` is. `p` is `implicit_reversed_delta_power`
+  (`--delta-power`): 2, 4 (the default), 6 or 8; other values count as the
+  nearest of these, an odd one as the even one above it. With 2, the note's
+  `sqrt(q^2 + delta^2)`, the second derivative of the distance jumps across
+  the two lines along the axis through the ends of the arc, where `delta`
+  sets in -- and these lines run through the caps below. With `p` the
+  distance is `p - 1` times continuously differentiable there; an even `p`
+  keeps it smooth through the parabola continued (`q^p` is a power of
+  `f^2`). The price is in the shape of the level lines off the strip, which
+  are rounder with 2: with 4 the values there lie between 0.84 and 1 times
+  the note's. On `DoubleVB.gbs` this lets the blended `s` of the U-shaped
+  side between two reversed parabolas stall a little more (its deviation is
+  0.149 with 4, 0.142 with 2), enough for the
+  [re-parameterization](#re-parameterizing-s) of that side to miss its
+  tolerance with 4 where it meets it with 2.
 - **Beyond an end `v`** (past the normal there: the *cap* of `v`), with `r`
   the distance from `v` and `alpha` the angle from the normal into the
   domain towards the tangent that leaves the arc. `implicit_reversed_cap`
@@ -265,27 +280,48 @@ and the program it describes; `Euclidean` stays the Euclidean distance):
   reversed parabolas, the deviation of the U-shaped side between them
   ([delta](#the-side-parameter)) is 0.142 with `Blend` and 0.232 with
   `Sinus` (0.168 with the two as straight lines).
-- **Beyond both ends** (the caps overlap beyond the point where the two
-  normals meet): where the point is within a quarter turn of both normals,
-  `(1 - w) e0 + w e1` of the two cap values, `w = S(A1 / (A0 + A1))`,
-  `A_k = s_k u_k`, with `s_k = |(X - v_k) . T_k|` from the normal of `v_k`
-  (`T_k` the tangent as it is, not of unit length) and `u_k` the distance
-  from its tangent; within a quarter turn of one normal only, the value of
-  that cap; beyond a quarter turn of both, the same blend with
-  `A0 = s0 u1`, `A1 = s1 u0`.
+- **Beyond both ends.** The caps overlap beyond the point where the two
+  normals meet, and there the distance is `(1 - w) e0 + w e1` of the two
+  cap values. `implicit_reversed_overlap` (`--reversed-overlap
+  normals|quarters`, `SimpleDomain::ReversedOverlap`) selects how:
+
+  | Value | The weight |
+  |---|---|
+  | `Normals` (default) | `w = S(a1 / (a0 + a1))` all over the overlap, with `a_k` the distance past the normal line of `v_k` |
+  | `Quarters` (the note's) | Within a quarter turn of both normals: `w = S(A1 / (A0 + A1))`, `A_k = s_k u_k`, with `s_k = |(X - v_k) . T_k|` from the normal of `v_k` (`T_k` the tangent as it is, not of unit length) and `u_k` the distance from its tangent. Within a quarter turn of one normal only: the value of that cap alone. Beyond a quarter turn of both: the blend with `A0 = s0 u1`, `A1 = s1 u0` |
+
+  On the normal of one end, what is beside the overlap is the cap of the
+  *other* end, so that is what the overlap must have there. `Normals` has it
+  all along both normals. `Quarters` has it only up to where the normal
+  crosses the tangent of the other end; beyond that crossing it has the
+  cap's own value, and the distance jumps across the rest of the normal.
+  These crossings are the *zone nodes* of the note, and with `Quarters` they
+  must not be in the domain: `simplifyDomain` then
+  [repairs](domain.md#reversed-parabolas) the sides that have one there
+  (`SurfGBS` asks for it with this choice), which leaves the node on the
+  boundary of the domain, with a steep distance next to it. `Normals` needs
+  neither. (The tangents were in the rule from when the outer quarter of a
+  cap did not join the inner one smoothly. With the Hermite interpolant each
+  cap is one twice differentiable function over its half plane, and a blend
+  of two of them by the normals alone is another. Where the two normals meet
+  the weight has no limit, but both caps are `d` there to the second order.)
 
 `S`, here and in the `Blend` cap, is the step of
 `implicit_parabola_blend_order` (2, the quintic, is the note's).
 
-The distance is twice continuously differentiable off the arc, with two
-exceptions. Across the two lines through the ends of the arc along the axis
-of the parabola the second derivative jumps where `delta` sets in (the note
-has it so). And along the normal ray of one end beyond its crossing with the
-tangent ray of the other, the cap of the one end and the outer quarter of
-the other do not agree: these crossings are the zone nodes, and
-`simplifyDomain` [repairs](domain.md#reversed-parabolas) every reversed side
-until none of them is in the domain. A side that was repaired has a node on
-the boundary of the domain, next to which the distance is steep.
+With the defaults the distance is twice continuously differentiable off the
+arc. The note's own distance is `Sinus`, `Quarters` and the power 2.
+
+**Arcs that pass behind their own normals.** All of this takes what is past
+the normal line of an end as beyond that end of the arc. An arc that turns by
+more than a quarter turn between an end and its chord (`T_k . h < 0` with `h`
+the chord; `SimpleDomain::behindNormal`) has part of itself past the normal
+line at that end, where a cap does not vanish: with caps, the distance would
+not be 0 on that part of the arc. `simplifyDomain` therefore pulls such a
+side towards its chord until it no longer does, as for a zone node. A piece
+that an h-width cuts off a deep arc can pass behind its own normal although
+the arc does not; such a piece has the distance `d` above everywhere, without
+caps, which is 0 on the piece and nowhere else.
 
 The `s` of a reversed side is always the blended `s`, whichever side
 parameter is chosen: the parameters along such a side (foot point,

@@ -106,6 +106,15 @@ void printUsage(const char* prog) {
         << "                          its ends: blended into the distance from the\n"
         << "                          end, as for the other sides, or the caps of the\n"
         << "                          note on such parabolas [blend]\n"
+        << "  --reversed-overlap normals | quarters\n"
+        << "                          ... where the caps of its two ends overlap: one\n"
+        << "                          blend by the two normals, or the rule of the\n"
+        << "                          note, by quarters, with which a parabola that\n"
+        << "                          has a zone node in the domain is pulled towards\n"
+        << "                          its chord [normals]\n"
+        << "  --delta-power <p>       ... and the power p of its distance\n"
+        << "                          (q^p + delta^p)^(1/p): 2 (the note's), 4, 6 or\n"
+        << "                          8 [4]\n"
         << "  --pullback <x>          with --implicit and h-widths: bring the far\n"
         << "                          sides nearer with the distance from a side\n"
         << "                          (not the drawback of the blends) [2]\n"
@@ -326,7 +335,7 @@ int main(int argc, char* argv[]) {
     // (Whole numbers, read as the other values and converted below.)
     double fit_iterations = double(params.hole_fit.max_iterations);
     double line_order = double(params.implicit_line_blend_order), parabola_order = double(params.implicit_parabola_blend_order),
-           cut_fade_order = double(params.implicit_cut_fade_order);
+           cut_fade_order = double(params.implicit_cut_fade_order), delta_power = double(params.implicit_reversed_delta_power);
     double fit_diameter_stride = double(params.hole_fit.diameter_stride);
     const Value values[] = {
         {"--target-length", &params.target_length},
@@ -345,6 +354,7 @@ int main(int argc, char* argv[]) {
         {"--line-order", &line_order},
         {"--parabola-order", &parabola_order},
         {"--cut-fade-order", &cut_fade_order},
+        {"--delta-power", &delta_power},
         {"--merge-angle", &params.merge_angle_tolerance},
         {"--min-bulge", &params.simple_domain_min_bulge},
         {"--min-reverse-bulge", &params.simple_domain_min_reverse_bulge},
@@ -548,6 +558,18 @@ int main(int argc, char* argv[]) {
             ++i;
             continue;
         }
+        if (arg == "--reversed-overlap") {
+            const std::string value = i + 1 < argc ? argv[i + 1] : "";
+            using ReversedOverlap = libcdgbs::SimpleDomain::ReversedOverlap;
+            if (value == "normals") { params.implicit_reversed_overlap = ReversedOverlap::Normals; }
+            else if (value == "quarters") { params.implicit_reversed_overlap = ReversedOverlap::Quarters; }
+            else {
+                std::cerr << "Error: --reversed-overlap needs normals or quarters" << std::endl;
+                return 1;
+            }
+            ++i;
+            continue;
+        }
         if (arg == "--reversed-cap") {
             const std::string value = i + 1 < argc ? argv[i + 1] : "";
             using ReversedCap = libcdgbs::SimpleDomain::ReversedCap;
@@ -650,6 +672,7 @@ int main(int argc, char* argv[]) {
     params.implicit_line_blend_order = int(line_order);
     params.implicit_parabola_blend_order = int(parabola_order);
     params.implicit_cut_fade_order = int(cut_fade_order);
+    params.implicit_reversed_delta_power = int(delta_power);
     params.hole_fit.diameter_stride = size_t(fit_diameter_stride);
 
     std::cout << "Example: " << filename << "\n"

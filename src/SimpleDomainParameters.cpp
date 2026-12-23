@@ -477,22 +477,32 @@ bool isReversed(const Parabola& edge) {
 
 inline Vec2 perp(const Vec2& a) { return Vec2(-a[1], a[0]); }
 
+// The even power p that ParameterOptions::reversed_delta_power stands for.
+int deltaPower(int power) {
+  const int p = std::clamp(power, 2, 8);
+  return p + p % 2;
+}
+
 // The distance of a reversed parabola as it is between the normals at its
 // two ends (zone 0), a function of the whole plane:
 //
-//     d = sqrt((f / |grad f|)^2 + delta^2)
+//     d = (q^p + delta^p)^(1 / p),    q = f / |grad f|
 //
 // f(X) = (a_perp . e)^2 + D (b_perp . e), e = X - v0, D = a_perp . b is the
 // implicit equation of the arc v0 + b t + a t^2; f / |grad f| is the
 // distance to the first order next to the arc (so no scale is fitted), and
 // the gradient vanishes nowhere. delta is how far X is, across the axis of
 // the parabola, beyond the strip between the two ends of the arc: it is
-// what keeps the distance from vanishing on the parabola continued.
+// what keeps the distance from vanishing on the parabola continued, where
+// d = delta whatever p is. p = 2 is the note's; with an even p the distance
+// is smooth through the parabola continued (q^p is a power of f^2) and
+// p - 1 times continuously differentiable where delta sets in.
 struct ReversedParabola {
   Vec2 v0, ap, bp, across;
   double D, apap, apbp, bpbp, low, high;
+  int power;  // p: 2, 4, 6 or 8
 
-  explicit ReversedParabola(const Parabola& edge) {
+  ReversedParabola(const Parabola& edge, int delta_power) : power(deltaPower(delta_power)) {
     v0 = edge[0].head<2>();
     const Vec2 v1 = edge[2].head<2>(), p1 = edge[1].head<2>();
     const Vec2 a = v0 - 2.0 * p1 + v1, b = 2.0 * (p1 - v0);
@@ -516,9 +526,10 @@ struct ReversedParabola {
     const double q = std::abs(f) / std::sqrt(g2);
     const double x = across.dot(X);
     // (Between the two lines: the size of f / |grad f| as it is.)
-    if (x < low) { return std::sqrt(q * q + (low - x) * (low - x)); }
-    if (x > high) { return std::sqrt(q * q + (x - high) * (x - high)); }
-    return q;
+    const double delta = x < low ? low - x : x > high ? x - high : 0.0;
+    if (!(delta > 0)) { return q; }
+    if (power == 2) { return std::sqrt(q * q + delta * delta); }
+    return std::pow(std::pow(q, power) + std::pow(delta, power), 1.0 / power);
   }
 
   // The distance on the circle of radius r about v, as a function of the
@@ -550,10 +561,21 @@ struct ReversedParabola {
       delta1 = x1;
       delta2 = x2;
     }
-    const double E = Q + delta * delta, E1 = Q1 + 2 * delta * delta1, E2 = Q2 + 2 * delta1 * delta1 + 2 * delta * delta2;
-    const double d = std::sqrt(E);
-    if (!(d > 0)) { return {0.0, 0.0, 0.0}; }
-    return {d, E1 / (2 * d), E2 / (2 * d) - E1 * E1 / (4 * d * d * d)};
+    if (power == 2 || !(delta > 0)) {
+      const double E = Q + delta * delta, E1 = Q1 + 2 * delta * delta1, E2 = Q2 + 2 * delta1 * delta1 + 2 * delta * delta2;
+      const double d = std::sqrt(E);
+      if (!(d > 0)) { return {0.0, 0.0, 0.0}; }
+      return {d, E1 / (2 * d), E2 / (2 * d) - E1 * E1 / (4 * d * d * d)};
+    }
+    // E = Q^k + delta^p, k = p / 2 (Q = q^2), and d = E^(1 / p).
+    const int k = power / 2;
+    const double Qk2 = std::pow(Q, k - 2), Qk1 = Qk2 * Q;
+    const double P = Qk1 * Q, P1 = k * Qk1 * Q1, P2 = k * (k - 1) * Qk2 * Q1 * Q1 + k * Qk1 * Q2;
+    const double dp2 = std::pow(delta, power - 2), dp1 = dp2 * delta;
+    const double R = dp1 * delta, R1 = power * dp1 * delta1, R2 = power * (power - 1) * dp2 * delta1 * delta1 + power * dp1 * delta2;
+    const double E = P + R, E1 = P1 + R1, E2 = P2 + R2;
+    const double d = std::pow(E, 1.0 / power), inverse = 1.0 / power;
+    return {d, d * inverse * E1 / E, d * (inverse * E2 / E + inverse * (inverse - 1) * E1 * E1 / (E * E))};
   }
 };
 
@@ -581,36 +603,45 @@ struct ReversedParabola {
 //    unless the order of S is 1 -- and at() itself at 180 degrees, which is
 //    what there is beyond: value, slope and second derivative. The
 //    derivatives are exact (the note has central differences);
-//  - where the caps of both ends overlap: in both inner quarters,
-//    (1 - w) e0 + w e1 of the two values, w = S(A1 / (A0 + A1)),
-//    A_k = s_k u_k, with s_k = |(p - v_k) . T_k| (T_k as it is, not of unit
-//    length) from the normal of v_k and u_k the distance from its tangent;
-//    in one inner quarter only, the value of that cap; in both outer
-//    quarters the same blend with A0 = s0 u1, A1 = s1 u0. S: the step of
-//    `order` (ParameterOptions::parabola_blend_order; 2, the quintic, is
-//    the note's).
+//  - where the caps of both ends overlap -- beyond the point where the two
+//    normals meet --, (1 - w) e0 + w e1 of the values of the two caps.
+//    ReversedOverlap::Normals: w = S(a1 / (a0 + a1)) with a_k the distance
+//    past the normal line of v_k, all over the overlap: on the normal of
+//    either end the value of the other cap, which is what there is beside
+//    it. Each cap is one twice differentiable function over its half
+//    plane, so this is one too; where the normals meet w has no limit, but
+//    both caps are the distance between the normals there to the second
+//    order.
+//    ReversedOverlap::Quarters (the note's): in both inner quarters
+//    w = S(A1 / (A0 + A1)), A_k = s_k u_k, with s_k = |(p - v_k) . T_k|
+//    (T_k as it is, not of unit length) from the normal of v_k and u_k the
+//    distance from its tangent; in one inner quarter only, the value of
+//    that cap; in both outer quarters the same blend with A0 = s0 u1,
+//    A1 = s1 u0. Along the normal ray of one end, beyond where it meets
+//    the tangent ray of the other, this is the cap's own value and not
+//    what is beside it: SimpleDomain::acceptable, which simplifyDomain()
+//    sees to on request.
+//    S: the step of `order` (ParameterOptions::parabola_blend_order; 2,
+//    the quintic, is the note's).
 //
-// Where the normal ray of one end meets the tangent ray of the other, two
-// different values are prescribed: SimpleDomain::acceptable, which
-// simplifyDomain() sees to.
-double reversedParabolaDistance(const Vec3& p, const Parabola& edge, int order, bool sinus) {
-  const ReversedParabola curve(edge);
+// All this takes what is past the normal line of an end as beyond that end
+// of the arc. An arc that passes behind the normal at one of its own ends
+// (T_k . h < 0 with h the chord: SimpleDomain::behindNormal) has part of
+// itself there, where a cap does not vanish; it has the distance between
+// the normals everywhere, without caps. (simplifyDomain() leaves no side
+// like that; a piece that an h-width cuts off a side can be one.)
+double reversedParabolaDistance(const Vec3& p, const Parabola& edge, int order, bool sinus, bool by_normals, int delta_power) {
+  const ReversedParabola curve(edge, delta_power);
   const Vec2 X = p.head<2>(), v0 = edge[0].head<2>(), p1 = edge[1].head<2>(), v1 = edge[2].head<2>();
   const Vec2 T0 = p1 - v0, T1 = v1 - p1;
-  const bool past_start = (X - v0).dot(T0) < 0, past_end = (X - v1).dot(T1) > 0;
-  if (!past_start && !past_end) { return curve.at(X); }
+  const Vec2 h = v1 - v0;
+  if (T0.dot(h) < 0 || T1.dot(h) < 0) { return curve.at(X); }
+  const bool in_start = (X - v0).dot(T0) < 0, in_end = (X - v1).dot(T1) > 0;
+  if (!in_start && !in_end) { return curve.at(X); }
 
   const double T0l = T0.norm(), T1l = T1.norm();
   const Vec2 N0 = perp(T0) / T0l, N1 = perp(T1) / T1l, t0 = -T0 / T0l, t1 = T1 / T1l;
-  // Not in the cap of an end where the arc turns by more than a quarter turn
-  // from it: the part of its outer quarter that is beside the other branch.
-  const Vec2 h = v1 - v0;
-  const auto side = [&](const Vec2& q) { return h[0] * (q[1] - v0[1]) - h[1] * (q[0] - v0[0]); };
-  const bool on_p1_side = side(X) * side(p1) > 0;
   const double dn0 = (X - v0).dot(N0), dn1 = (X - v1).dot(N1);
-  const bool in_start = past_start && !(on_p1_side && dn0 < 0 && T0.dot(h) < 0);
-  const bool in_end = past_end && !(on_p1_side && dn1 < 0 && T1.dot(h) < 0);
-  if (!in_start && !in_end) { return curve.at(X); }
 
   struct Cap {
     bool inner;
@@ -653,6 +684,11 @@ double reversedParabolaDistance(const Vec3& p, const Parabola& edge, int order, 
   if (!(in_start && in_end)) { return in_start ? cap(v0, t0, N0).value : cap(v1, t1, N1).value; }
 
   const Cap e0 = cap(v0, t0, N0), e1 = cap(v1, t1, N1);
+  if (by_normals) {
+    const double a0 = (X - v0).dot(t0), a1 = (X - v1).dot(t1);
+    const double w = smoothStep<double>(a0 + a1 > 0 ? a1 / (a0 + a1) : 0.5, order);
+    return (1 - w) * e0.value + w * e1.value;
+  }
   if (e0.inner != e1.inner) { return e0.inner ? e0.value : e1.value; }
   const double s0 = std::abs((X - v0).dot(T0)), s1 = std::abs((X - v1).dot(T1));
   const double u0 = std::abs(dn0), u1 = std::abs(dn1);
@@ -687,7 +723,8 @@ double sideDistance(const Vec3& p, const EdgeCurve& curve, const SimpleDomain::P
   if (distance == SimpleDomain::Distance::Euclidean) { return eucParabolaDistance(p, parabola, false); }
   // (A parabola that bulges out of the domain has a distance of its own, whichever of the two is chosen.)
   if (isReversed(parabola)) {
-    return reversedParabolaDistance(p, parabola, options.parabola_blend_order, options.reversed_cap == SimpleDomain::ReversedCap::Sinus);
+    return reversedParabolaDistance(p, parabola, options.parabola_blend_order, options.reversed_cap == SimpleDomain::ReversedCap::Sinus,
+                                    options.reversed_overlap == SimpleDomain::ReversedOverlap::Normals, options.reversed_delta_power);
   }
   return tomiParabolaDistance(p, parabola, distance == SimpleDomain::Distance::Radial, options.parabola_blend_order);
 }

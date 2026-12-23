@@ -96,6 +96,11 @@ struct SimpleDomain {
     /// the domain. Small by default: such a side is a straight line only if
     /// it is very nearly straight. (Infinity: never a reversed parabola.)
     double min_reverse_bulge = 0.01;
+    /// Whether simplifyDomain() also repairs the reversed parabolas that have
+    /// a zone node in the domain (see acceptable()): needed for the distance
+    /// of ReversedOverlap::Quarters, the note's; not for
+    /// ReversedOverlap::Normals, which has no such nodes.
+    bool repair_zone_nodes = false;
     /// How the middle control point of a parabola is fitted.
     enum class Fit {
       /// By least squares with every sample of the side at a parameter
@@ -134,6 +139,9 @@ struct SimpleDomain {
   struct Repair {
     std::size_t side = 0;
     double lambda = 1.0;
+    /// Why, of the side as it was: behindNormal(), a zone node in the domain.
+    bool behind_normal = false;
+    bool zone_node = false;
   };
   /// What simplifyDomain() repaired, in the order of the sides; empty if
   /// nothing.
@@ -153,10 +161,24 @@ struct SimpleDomain {
   /// two different values prescribed. Empty for any other side.
   std::vector<Vec3> zoneNodes(std::size_t side) const;
 
-  /// The acceptance criterion of that note: no zone node of the side is in
-  /// the domain (contains()). True for a side that is not a reversed
-  /// parabola. simplifyDomain() makes every side acceptable.
-  bool acceptable(std::size_t side) const;
+  /// Whether a reversed parabolic side passes behind the normal at one of
+  /// its own ends: with h the chord, T0 . h < 0 or T1 . h < 0 -- the arc
+  /// turns by more than a quarter turn between that end and its chord, and
+  /// its far part lies beyond the normal line there. The distance of the
+  /// implicit parameters from a reversed parabola takes what is beyond that
+  /// line as beyond the end of the arc, so such a side cannot have it (a
+  /// piece that an h-width cuts off a side and that does this has the
+  /// distance without its caps: see doc/local-parameters.md). False for any
+  /// other side.
+  bool behindNormal(std::size_t side) const;
+
+  /// Whether a side can be used as it is: it does not pass behind its own
+  /// normals (behindNormal()) and, with @p zone_nodes -- the acceptance
+  /// criterion of the note --, no zone node of it is in the domain
+  /// (contains()). True for a side that is not a reversed parabola.
+  /// simplifyDomain() makes every side acceptable, with zone_nodes as
+  /// Options::repair_zone_nodes says.
+  bool acceptable(std::size_t side, bool zone_nodes = true) const;
 
   /// The parameter, on side @p side of the perimeter, of sample @p i of
   /// @p n + 1 (i = 0 and i = n are the ends): i / n, or with
@@ -370,6 +392,23 @@ struct SimpleDomain {
     Sinus
   };
 
+  /// What the distance from a reversed parabola is where the caps of its two
+  /// ends overlap: beyond the point where the normals at the two ends meet.
+  enum class ReversedOverlap {
+    /// (1 - w) e0 + w e1 of the values of the two caps all over the overlap,
+    /// w = S(a1 / (a0 + a1)), with a_k the distance past the normal line of
+    /// end k: the value of the other cap on either normal, and no line or
+    /// point in the domain at which two values are prescribed.
+    Normals,
+    /// The rule of the note "Forditott parabola elek" and its program, by
+    /// the quarters of the two caps (see doc/local-parameters.md). Along the
+    /// normal of one end beyond its crossing with the tangent of the other
+    /// it does not have the value of what is beside it: those crossings, the
+    /// zone nodes, must not be in the domain (SimpleDomain::acceptable;
+    /// Options::repair_zone_nodes).
+    Quarters
+  };
+
   /// What s of a side is brought to on the side itself by
   /// ParameterOptions::reparameterization.
   enum class Reparameterization {
@@ -410,6 +449,16 @@ struct SimpleDomain {
     Distance distance = Distance::Radial;
     LineDistance line_distance = LineDistance::Smooth;
     ReversedCap reversed_cap = ReversedCap::Blend;
+    ReversedOverlap reversed_overlap = ReversedOverlap::Normals;
+    /// The distance from a reversed parabola is (q^p + delta^p)^(1 / p),
+    /// with q the implicit equation over the length of its gradient and
+    /// delta how far the point is beyond the strip between the two ends of
+    /// the arc, across the axis of the parabola: this is p. Even, from 2 to
+    /// 8 (other values: the nearest of these, an odd one the even one above
+    /// it). 2 is the note's, whose second derivative jumps where delta sets
+    /// in; with p the distance is p - 1 times continuously differentiable
+    /// there. On the parabola continued it is delta whatever p is.
+    int reversed_delta_power = 4;
     SideParameter side_parameter = SideParameter::Blended;
     /// See SideParameter::Foot; 0 or more (0: t is clamped, which leaves a
     /// bend in s along the end normals of the sides).
@@ -691,7 +740,8 @@ bool isValidDomain(const std::vector<SimpleDomain::Loop>& loops, std::string* wh
 /// are, @p shape is empty and @p why tells the reason.
 ///
 /// The repair: a reversed parabola that is not acceptable
-/// (SimpleDomain::acceptable) is pulled towards its chord -- the middle
+/// (SimpleDomain::acceptable, with zone nodes if
+/// Options::repair_zone_nodes) is pulled towards its chord -- the middle
 /// point M of its arc to C + lambda (M - C), C the middle of the chord --
 /// by the largest lambda in [0, 1] with which it is acceptable, found by 24
 /// steps of bisection, each with the domain as the side then leaves it; the
