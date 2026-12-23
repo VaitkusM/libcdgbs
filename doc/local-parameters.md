@@ -549,7 +549,7 @@ the side itself `s - t = (1 - w)(sA - t)`: since `w` is at most 1/2 there,
 the deviation of the blended `s` is reduced, to between a half and all of
 what it was, not removed. Foot softness, arc length and blend power are not
 used by this form. Of the examples none has a side above 0.2 (the largest
-are 0.17 and 0.19, the U-shaped sides of `DoubleVB.gbs` and `Pocket.cgb`);
+are 0.13 and 0.12, the U-shaped sides of `DoubleVB.gbs` and `Pocket.cgb`);
 `SurfGBS::implicit_parameter_options()` gives the deviations of a patch
 while one of the two confocal forms that use them is chosen
 (`simple_domain_shape.sideDeviations(options)` at any time).
