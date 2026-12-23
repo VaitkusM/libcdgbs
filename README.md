@@ -222,6 +222,7 @@ default is marked.
 | `mesh_area_factor` | `--mesh-area <x>` | 1 | Largest triangle area, as a multiple of the equilateral triangle of edge `target_length` |
 | `simple_domain` | `--simple-domain` \| `--no-simple-domain` | off | Replace the domain by straight lines, parabolas and circles (always done with `implicit_parameters`) |
 | `simple_domain_min_bulge` | `--min-bulge <x>` | 0.1 | Simplified domain: how far the middle control point of the fitted parabola must lie from the chord, towards the domain, as a fraction of the chord length, for the side to become a parabola |
+| `simple_domain_min_reverse_bulge` | `--min-reverse-bulge <x>` | 0.01 | Simplified domain: the same for a side that curves out of the domain, which becomes a reversed parabola (see [doc/domain.md](doc/domain.md#reversed-parabolas)) |
 | `simple_domain_fit` | `--fit-by-distance` \| `--fit-by-parameter` | by parameter | Simplified domain: fit the parabolas to the shape of the sides, or to samples at given parameters |
 | `simple_domain_fit_iterations` | – | 200 | Simplified domain: most rounds of the fit by distance |
 | `simple_domain_arc_samples` | `--arc-samples` \| `--no-arc-samples` | off | Simplified domain: place the samples of a parabolic side at equal arc lengths |
@@ -237,6 +238,7 @@ default is marked.
 | `implicit_parameters` | `--implicit <d>` | off | Implicit parameters on the simplified domain instead of the harmonic ones |
 | `implicit_distance` | `--implicit euc` \| `alg` \| `rad` | radial | Implicit: how the distance from a parabolic side is measured |
 | `implicit_line_distance` | `--line-distance smooth` \| `segment` | smooth | Implicit: how the distance from a straight side is measured: twice continuously differentiable, or the Euclidean distance from the segment |
+| `implicit_reversed_cap` | `--reversed-cap blend` \| `sinus` | blend | Implicit: the distance from a parabola that bulges out of the domain, beyond its ends: blended into the distance from the end, as for the other sides, or the caps of the note on such parabolas (see [doc/local-parameters.md](doc/local-parameters.md#reversed-parabolas)) |
 | `implicit_pullback` | `--pullback <x>` | 2 | Implicit: strength of the pullback on sides with an h-width below 1 (0: off) |
 | `implicit_cut_fade` | `--cut-fade <x>` | 0 | Implicit: take the h-widths up gradually between 1 and 1 − x (0: off) |
 | `implicit_angle_weighted_corners` | `--angle-corners` \| `--no-angle-corners` | off | Implicit: in `h`, count a corner of the perimeter by the angle under which the point sees its two sides |

@@ -135,15 +135,18 @@ are approximated by straight lines and conic sections before the domain is
 meshed:
 
 - A side of the perimeter becomes the **straight line** between its end
-  points or, if it curves into the domain far enough, a **parabolic arc**
-  between them: a quadratic Bézier curve whose middle control point is
-  fitted to the samples of the side.
+  points or, if it curves far enough, a **parabolic arc** between them: a
+  quadratic Bézier curve whose middle control point is fitted to the samples
+  of the side. A side that curves out of the domain becomes a **reversed
+  parabola**, one that has the domain in its hollow; it is a straight line
+  only if it is very nearly straight.
 - A hole becomes a **circle**. Its centre is the mean of the samples of the
   loop, its radius their mean distance from the centre.
 
 | Field | Option | Default | Meaning |
 |---|---|---|---|
-| `simple_domain_min_bulge` | `--min-bulge <x>` | 0.1 | A side becomes a parabola if the fitted middle control point lies at least this far from the chord, on the domain's side of it, as a fraction of the chord length. (The arc itself departs half as far from the chord.) A side that curves away from the domain is always straightened. The value must not be negative (the simplification is then refused) |
+| `simple_domain_min_bulge` | `--min-bulge <x>` | 0.1 | A side becomes a parabola if the fitted middle control point lies at least this far from the chord, on the domain's side of it, as a fraction of the chord length. (The arc itself departs half as far from the chord.) The value must not be negative (the simplification is then refused) |
+| `simple_domain_min_reverse_bulge` | `--min-reverse-bulge <x>` | 0.01 | The same for a side that curves out of the domain: it becomes a reversed parabola if the control point lies at least this far from the chord, on the side away from the domain. Infinity: such sides are always straightened. Not negative |
 | `simple_domain_fit` | `--fit-by-parameter` \| `--fit-by-distance` | by parameter | How the middle control point is fitted, see below |
 | `simple_domain_fit_iterations` | – | 200 | Most rounds of the fit by distance |
 | `simple_domain_arc_samples` | `--no-arc-samples` \| `--arc-samples` | off | Samples of a parabolic side at equal arc lengths along it instead of at uniform parameters of the parabola |
@@ -169,13 +172,47 @@ and `simple_domain_min_bulge` then decide nothing, `simple_domain_arc_samples`
 still does.
 
 What is given must have the sides and the holes of the patch; every side
-must have a length and end exactly where the next begins; the middle
-control point of a parabola must lie on the domain's side of its chord, as
-that of a fitted parabola does (a side that would curve away from the domain
-is given as a line); a radius must be positive; and the result must pass the
-checks of [Validity](#validity). Otherwise the domain is not simplified and
-`simple_domain_problem` says why. `simplifyDomain(loops, given, shape,
-options, &why)` is the function behind it.
+must have a length and end exactly where the next begins; a radius must be
+positive; and the result must pass the checks of [Validity](#validity).
+Otherwise the domain is not simplified and `simple_domain_problem` says why.
+A parabola may bulge either way; one whose middle control point is on its
+chord is taken as the straight line. Reversed parabolas are
+[repaired](#reversed-parabolas) as fitted ones are, so the curves in use
+need not be the given ones. `simplifyDomain(loops, given, shape, options,
+&why)` is the function behind it.
+
+### Reversed parabolas
+
+A parabola that bulges out of the domain is *reversed*
+(`SimpleDomain::Side::reversed`): with `T0 = P1 - P0` and `T1 = P2 - P1` the
+tangents at its ends, `T0 x T1 >= 0` where the domain is to the left of the
+side. The implicit local parameters measure the distance from such a side
+[in their own way](local-parameters.md#reversed-parabolas), and that
+distance has a condition (after the note *Fordított parabola élek*, v1.3,
+2026):
+
+- **Zone nodes.** Let `N0`, `N1` be the rays from the two ends of the side
+  along its normals into the domain, and `T0`, `T1` the rays from its ends
+  along its tangents, away from the side. Where `N0` meets `T1`, and where
+  `N1` meets `T0`, the distance has two different values prescribed
+  (`SimpleDomain::zoneNodes`). An arc that is symmetric, or moderately
+  curved, has these points far away or not at all.
+- **Acceptance.** A reversed side is *acceptable* if neither point is in the
+  domain (`SimpleDomain::acceptable`; in the domain: inside the perimeter of
+  the simplified domain and outside its circles, `SimpleDomain::contains`).
+- **Repair.** A side that is not acceptable is pulled towards its chord: the
+  middle point `M` of its arc goes to `C + lambda (M - C)`, `C` the middle
+  of the chord, with the largest `lambda` in [0, 1] for which the side is
+  acceptable. It is found by 24 steps of bisection, each with the domain as
+  the side then leaves it; several sides are repaired one after another,
+  each with what was repaired before. The side stays a reversed parabola
+  (with `lambda = 0` it is the straight chord, which is always acceptable).
+
+`simplifyDomain` always repairs, fitted curves and given ones alike, before
+the samples are placed. `SimpleDomain::repairs` (of `SurfGBS::simple_domain_shape`) lists the sides
+and their `lambda`; the example program reports them. The pieces
+that an h-width cuts off a reversed side are reversed parabolas of their
+own, with zone nodes of their own, which are not checked.
 
 ### Fitting the parabola
 

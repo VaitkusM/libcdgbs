@@ -157,6 +157,8 @@ namespace libcdgbs {
         bool simple_domain = false;
         /// See SimpleDomain::Options::min_bulge.
         double simple_domain_min_bulge = 0.1;
+        /// See SimpleDomain::Options::min_reverse_bulge.
+        double simple_domain_min_reverse_bulge = 0.01;
         /// See SimpleDomain::Options::fit, fit_iterations and
         /// arc_length_samples: the parabolas of the simplified domain
         /// fitted to the shape of the sides, and the samples of the
@@ -211,6 +213,8 @@ namespace libcdgbs {
         /// from the segment, which leaves the curvature of the patch with a
         /// jump along the perpendiculars through the ends of the side.
         SimpleDomain::LineDistance implicit_line_distance = SimpleDomain::LineDistance::Smooth;
+        /// See SimpleDomain::ReversedCap.
+        SimpleDomain::ReversedCap implicit_reversed_cap = SimpleDomain::ReversedCap::Blend;
         /// See SimpleDomain::ParameterOptions::pullback (not the drawback
         /// of the blends).
         double implicit_pullback = 2.0;
@@ -389,6 +393,8 @@ namespace libcdgbs {
     bool simple_domain = false;
     /// SimpleDomain::Options::min_bulge of the simplified domain.
     double simple_domain_min_bulge = 0.1;
+    /// SimpleDomain::Options::min_reverse_bulge of the simplified domain.
+    double simple_domain_min_reverse_bulge = 0.01;
     /// The curves of the simplified domain, if domain_boundary_curves are
     /// the samples of one (simple_domain_applied); empty otherwise.
     SimpleDomain simple_domain_shape;
@@ -433,6 +439,7 @@ namespace libcdgbs {
     bool implicit_parameters = false;
     SimpleDomain::Distance implicit_distance = SimpleDomain::Distance::Radial;
     SimpleDomain::LineDistance implicit_line_distance = SimpleDomain::LineDistance::Smooth;
+    SimpleDomain::ReversedCap implicit_reversed_cap = SimpleDomain::ReversedCap::Blend;
     double implicit_pullback = 2.0;
     SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;
     double implicit_foot_softness = 0.5;

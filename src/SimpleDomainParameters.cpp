@@ -459,6 +459,204 @@ double tomiParabolaDistance(const Vec3 &p, const Parabola &edge, bool radial, in
   return std::abs(F(p[0], p[1]));
 }
 
+// ---- Reversed parabolas ----------------------------------------------------
+//
+// A parabola that bulges out of the domain, so that the domain is in its
+// hollow (SimpleDomain::Side::reversed): after the note "Forditott parabola
+// elek" (v1.3, 2026) and the function distToEdgeAlgebraic0 of ContourExplorer
+// v5.67 that it describes. The distances above are not made for such an arc:
+// the pole of the radial one is in the domain, and the continuation of the
+// parabola beyond its ends, where the implicit equation vanishes as well,
+// curves into the domain.
+
+// With the domain to the left: T0 x T1 >= 0.
+bool isReversed(const Parabola& edge) {
+  const Vec3 t0 = edge[1] - edge[0], t1 = edge[2] - edge[1];
+  return t0[0] * t1[1] - t0[1] * t1[0] >= 0;
+}
+
+inline Vec2 perp(const Vec2& a) { return Vec2(-a[1], a[0]); }
+
+// The distance of a reversed parabola as it is between the normals at its
+// two ends (zone 0), a function of the whole plane:
+//
+//     d = sqrt((f / |grad f|)^2 + delta^2)
+//
+// f(X) = (a_perp . e)^2 + D (b_perp . e), e = X - v0, D = a_perp . b is the
+// implicit equation of the arc v0 + b t + a t^2; f / |grad f| is the
+// distance to the first order next to the arc (so no scale is fitted), and
+// the gradient vanishes nowhere. delta is how far X is, across the axis of
+// the parabola, beyond the strip between the two ends of the arc: it is
+// what keeps the distance from vanishing on the parabola continued.
+struct ReversedParabola {
+  Vec2 v0, ap, bp, across;
+  double D, apap, apbp, bpbp, low, high;
+
+  explicit ReversedParabola(const Parabola& edge) {
+    v0 = edge[0].head<2>();
+    const Vec2 v1 = edge[2].head<2>(), p1 = edge[1].head<2>();
+    const Vec2 a = v0 - 2.0 * p1 + v1, b = 2.0 * (p1 - v0);
+    ap = perp(a);
+    bp = perp(b);
+    D = ap.dot(b);
+    apap = ap.squaredNorm();
+    apbp = ap.dot(bp);
+    bpbp = bp.squaredNorm();
+    // (Across the axis, whose direction is a: the coordinate is linear in the parameter of the arc.)
+    across = ap / std::sqrt(apap);
+    const double x0 = across.dot(v0), x1 = across.dot(v1);
+    low = std::min(x0, x1);
+    high = std::max(x0, x1);
+  }
+
+  double at(const Vec2& X) const {
+    const Vec2 e = X - v0;
+    const double A = ap.dot(e), f = A * A + D * bp.dot(e);
+    const double g2 = 4 * A * A * apap + 4 * A * D * apbp + D * D * bpbp;
+    const double x = across.dot(X);
+    const double delta = std::max(0.0, low - x) + std::max(0.0, x - high);
+    return std::sqrt(f * f / g2 + delta * delta);
+  }
+
+  // The distance on the circle of radius r about v, as a function of the
+  // angle: of at(v + r (cos(angle) n + sin(angle) t)), the value and the
+  // first and second derivatives by the angle.
+  std::array<double, 3> around(const Vec2& v, const Vec2& n, const Vec2& t, double r, double angle) const {
+    const double c = std::cos(angle), s = std::sin(angle);
+    const Vec2 offset = r * (c * n + s * t);          // P - v
+    const Vec2 first = r * (-s * n + c * t);          // P'
+    const Vec2 second = -offset;                      // P''
+    const Vec2 e = v + offset - v0;
+    const double A = ap.dot(e), A1 = ap.dot(first), A2 = ap.dot(second);
+    const double B = bp.dot(e), B1 = bp.dot(first), B2 = bp.dot(second);
+    const double f = A * A + D * B, f1 = 2 * A * A1 + D * B1, f2 = 2 * A1 * A1 + 2 * A * A2 + D * B2;
+    const double g = 4 * A * A * apap + 4 * A * D * apbp + D * D * bpbp;
+    const double g1 = 8 * A * A1 * apap + 4 * A1 * D * apbp;
+    const double g2 = 8 * (A1 * A1 + A * A2) * apap + 4 * A2 * D * apbp;
+    // Q = f^2 / g
+    const double u = f * f, u1 = 2 * f * f1, u2 = 2 * f1 * f1 + 2 * f * f2;
+    const double Q = u / g, Q1 = (u1 - Q * g1) / g, Q2 = (u2 - 2 * Q1 * g1 - Q * g2) / g;
+    const double x = across.dot(v + offset), x1 = across.dot(first), x2 = across.dot(second);
+    double delta = 0, delta1 = 0, delta2 = 0;
+    if (x < low) {
+      delta = low - x;
+      delta1 = -x1;
+      delta2 = -x2;
+    } else if (x > high) {
+      delta = x - high;
+      delta1 = x1;
+      delta2 = x2;
+    }
+    const double E = Q + delta * delta, E1 = Q1 + 2 * delta * delta1, E2 = Q2 + 2 * delta1 * delta1 + 2 * delta * delta2;
+    const double d = std::sqrt(E);
+    if (!(d > 0)) { return {0.0, 0.0, 0.0}; }
+    return {d, E1 / (2 * d), E2 / (2 * d) - E1 * E1 / (4 * d * d * d)};
+  }
+};
+
+// The distance of p from a reversed parabola (the domain to the left).
+//
+// Between the normals at the two ends: ReversedParabola::at. Beyond an end
+// v -- in the half plane past the normal there, the "cap" of v -- with r the
+// distance from v and alpha the angle from the normal N into the domain
+// towards the tangent t away from the arc:
+//
+//  - the inner quarter, alpha in [0, 90 degrees].
+//    ReversedCap::Sinus (the note's): the value of at() at the point of the
+//    same circle about v at the angle sin(alpha). At the normal that is the
+//    point itself, to the second order.
+//    ReversedCap::Blend (as computeCapDistance, the cap of the other
+//    parabolas): d (1 - w) + d_R w (1 - w) + r w^2, w = S(alpha / 90
+//    degrees), with d = at() of the point and d_R = at() of the point of
+//    the circle on the normal: the distance from the end, r, on the tangent;
+//  - the outer quarter, alpha in [90, 180 degrees], which is in the domain
+//    as well where the corner at v is reflex: the quintic Hermite
+//    interpolant, in alpha, between the inner quarter at 90 degrees --
+//    Sinus: value G(1), slope 0, second derivative -G'(1), with G(phi) the
+//    value of at() at the angle phi; Blend: value r, slope 0, second
+//    derivative S''(1) (2 r - d - d_R) per quarter turn squared, which is 0
+//    unless the order of S is 1 -- and at() itself at 180 degrees, which is
+//    what there is beyond: value, slope and second derivative. The
+//    derivatives are exact (the note has central differences);
+//  - where the caps of both ends overlap: in both inner quarters,
+//    (1 - w) e0 + w e1 of the two values, w = S(A1 / (A0 + A1)),
+//    A_k = s_k u_k, with s_k = |(p - v_k) . T_k| (T_k as it is, not of unit
+//    length) from the normal of v_k and u_k the distance from its tangent;
+//    in one inner quarter only, the value of that cap; in both outer
+//    quarters the same blend with A0 = s0 u1, A1 = s1 u0. S: the step of
+//    `order` (ParameterOptions::parabola_blend_order; 2, the quintic, is
+//    the note's).
+//
+// Where the normal ray of one end meets the tangent ray of the other, two
+// different values are prescribed: SimpleDomain::acceptable, which
+// simplifyDomain() sees to.
+double reversedParabolaDistance(const Vec3& p, const Parabola& edge, int order, bool sinus) {
+  const ReversedParabola curve(edge);
+  const Vec2 X = p.head<2>(), v0 = edge[0].head<2>(), p1 = edge[1].head<2>(), v1 = edge[2].head<2>();
+  const Vec2 T0 = p1 - v0, T1 = v1 - p1;
+  const bool past_start = (X - v0).dot(T0) < 0, past_end = (X - v1).dot(T1) > 0;
+  if (!past_start && !past_end) { return curve.at(X); }
+
+  const double T0l = T0.norm(), T1l = T1.norm();
+  const Vec2 N0 = perp(T0) / T0l, N1 = perp(T1) / T1l, t0 = -T0 / T0l, t1 = T1 / T1l;
+  // Not in the cap of an end where the arc turns by more than a quarter turn
+  // from it: the part of its outer quarter that is beside the other branch.
+  const Vec2 h = v1 - v0;
+  const auto side = [&](const Vec2& q) { return h[0] * (q[1] - v0[1]) - h[1] * (q[0] - v0[0]); };
+  const bool on_p1_side = side(X) * side(p1) > 0;
+  const double dn0 = (X - v0).dot(N0), dn1 = (X - v1).dot(N1);
+  const bool in_start = past_start && !(on_p1_side && dn0 < 0 && T0.dot(h) < 0);
+  const bool in_end = past_end && !(on_p1_side && dn1 < 0 && T1.dot(h) < 0);
+  if (!in_start && !in_end) { return curve.at(X); }
+
+  struct Cap {
+    bool inner;
+    double value;
+  };
+  const auto cap = [&](const Vec2& v, const Vec2& t, const Vec2& n) -> Cap {
+    const Vec2 dq = X - v;
+    const double r = dq.norm();
+    if (!(r > 0)) { return {true, 0.0}; }
+    const double dn = dq.dot(n), along = dq.dot(t);
+    const Vec2 tangent = along >= 0 ? t : Vec2(-t);
+    const double alpha = std::atan2(std::abs(along), dn);
+    if (dn < 0) {
+      // The inner quarter where it ends, at the tangent: its value, and its second derivative
+      // by alpha times L^2 (its slope is 0).
+      const double L = kPi / 2;
+      double value = r, second = 0.0;
+      if (sinus) {
+        const std::array<double, 3> G = curve.around(v, n, tangent, r, 1.0);
+        value = G[0];
+        second = -G[1] * L * L;
+      } else if (blendOrder(order) == 1) {
+        // (The second derivative of the step of order 1 at its end: -6; of the others: 0.)
+        second = -6.0 * (2 * r - curve.at(Vec2(v + r * tangent)) - curve.at(Vec2(v + r * n)));
+      }
+      const std::array<double, 3> H = curve.around(v, n, tangent, r, kPi);
+      const double x = std::clamp((alpha - L) / L, 0.0, 1.0), x2 = x * x, x3 = x2 * x, x4 = x3 * x, x5 = x4 * x;
+      const double h0 = 1 - 10 * x3 + 15 * x4 - 6 * x5, h2 = 0.5 * x2 - 1.5 * x3 + 1.5 * x4 - 0.5 * x5,
+                   h3 = 0.5 * x3 - x4 + 0.5 * x5, h4 = -4 * x3 + 7 * x4 - 3 * x5, h5 = 10 * x3 - 15 * x4 + 6 * x5;
+      return {false, h0 * value + h2 * second + h3 * H[2] * L * L + h4 * H[1] * L + h5 * H[0]};
+    }
+    if (sinus) {
+      const double phi = std::sin(alpha);
+      return {true, curve.at(Vec2(v + r * (std::cos(phi) * n + std::sin(phi) * tangent)))};
+    }
+    const double w = smoothStep<double>(std::clamp(alpha / (kPi / 2), 0.0, 1.0), order);
+    return {true, curve.at(X) * (1 - w) + curve.at(Vec2(v + r * n)) * w * (1 - w) + r * w * w};
+  };
+  if (!(in_start && in_end)) { return in_start ? cap(v0, t0, N0).value : cap(v1, t1, N1).value; }
+
+  const Cap e0 = cap(v0, t0, N0), e1 = cap(v1, t1, N1);
+  if (e0.inner != e1.inner) { return e0.inner ? e0.value : e1.value; }
+  const double s0 = std::abs((X - v0).dot(T0)), s1 = std::abs((X - v1).dot(T1));
+  const double u0 = std::abs(dn0), u1 = std::abs(dn1);
+  const double A0 = e0.inner ? s0 * u0 : s0 * u1, A1 = e0.inner ? s1 * u1 : s1 * u0;
+  const double w = smoothStep<double>(A0 + A1 > 0 ? A1 / (A0 + A1) : 0.5, order);
+  return (1 - w) * e0.value + w * e1.value;
+}
+
 std::pair<EdgeCurve, EdgeCurve> divideEdge(const EdgeCurve &e, double t) {
   if (std::holds_alternative<Segment>(e)) {
     auto s = std::get<Segment>(e);
@@ -483,6 +681,10 @@ double sideDistance(const Vec3& p, const EdgeCurve& curve, const SimpleDomain::P
   }
   const Parabola& parabola = std::get<Parabola>(curve);
   if (distance == SimpleDomain::Distance::Euclidean) { return eucParabolaDistance(p, parabola, false); }
+  // (A parabola that bulges out of the domain has a distance of its own, whichever of the two is chosen.)
+  if (isReversed(parabola)) {
+    return reversedParabolaDistance(p, parabola, options.parabola_blend_order, options.reversed_cap == SimpleDomain::ReversedCap::Sinus);
+  }
   return tomiParabolaDistance(p, parabola, distance == SimpleDomain::Distance::Radial, options.parabola_blend_order);
 }
 
@@ -1361,6 +1563,12 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   for (std::size_t i = 0; i < n; ++i) {
     const std::size_t im = (i + n - 1) % n, ip = (i + 1) % n;
     const double blended = d[im] == 0 && d[ip] == 0 ? 0.5 : d[im] / (d[im] + d[ip]);
+    // A reversed parabola keeps the blended s, whatever is chosen: the parameters along it
+    // (foot point, confocal) jump on its axis, which runs through the domain.
+    if (sides[i].reversed(perimeter_inward)) {
+      s[0].push_back(blended);
+      continue;
+    }
     if (bezier) {
       double value = blended;
       if (deviation[i] > options.deviation_threshold) {

@@ -214,6 +214,85 @@ own. In the examples these jumps are of the order of the curvature itself
 | `Algebraic` | `--implicit alg` | The implicit equation of the parabola, scaled to about 1 at unit distance from the arc, beside the arc. Beyond an end of the arc it is blended into the distance from the end point; behind the arc a distance from the chord is used |
 | `Radial` (default) | `--implicit rad` | As algebraic, with the implicit equation replaced by a distance measured along a line towards the centre of the arc's osculating circle. It is not defined everywhere |
 
+#### Reversed parabolas
+
+A parabola that bulges out of the domain
+([reversed](domain.md#reversed-parabolas)) has the domain in its hollow.
+There the Euclidean distance has a ridge along the axis of the parabola
+beyond the centre of curvature of its apex, the pole of the radial distance
+(the focus) lies in the domain, and the continuation of the parabola beyond
+its ends, where the implicit equation vanishes too, curves into the domain.
+With `Algebraic` and with `Radial` alike, such a side therefore has a
+distance of its own (after the note *Fordított parabola élek*, v1.3, 2026,
+and the program it describes; `Euclidean` stays the Euclidean distance):
+
+- **Between the normals at its two ends**:
+
+      d = sqrt((f / |grad f|)^2 + delta^2)
+
+  `f(X) = (a_perp . e)^2 + D (b_perp . e)` with `e = X - v0`,
+  `D = a_perp . b` is the implicit equation of the arc `v0 + b t + a t^2`.
+  `f / |grad f|` is the distance to the first order next to the arc, so no
+  scale is fitted, and the gradient vanishes nowhere. `delta` is how far the
+  point is, across the axis of the parabola, beyond the strip between the
+  two ends of the arc (0 between the normals, on the side of the domain): it keeps the distance from
+  vanishing on the parabola continued.
+- **Beyond an end `v`** (past the normal there: the *cap* of `v`), with `r`
+  the distance from `v` and `alpha` the angle from the normal into the
+  domain towards the tangent that leaves the arc. `implicit_reversed_cap`
+  (`--reversed-cap blend|sinus`, `SimpleDomain::ReversedCap`) selects one of
+  two:
+
+  | Value | `alpha` up to a quarter turn | On the tangent beyond the end |
+  |---|---|---|
+  | `Blend` (default) | `d (1 - w) + d_R w (1 - w) + r w^2`, `w = S(alpha / (pi / 2))`: `d` at the point blended into the distance from the end, with `d_R` the value of `d` at the point of the same circle on the normal. The cap of the other parabolas, with `d` in place of their distance | `r` |
+  | `Sinus` | The value of `d` at the point of the same circle about `v` at the angle `sin(alpha)` in place of `alpha` (the note's cap) | `d` at one radian from the normal: about `0.54 r` for a flat arc |
+
+  At the normal both are `d` itself to the second order. For `alpha` from a
+  quarter to a half turn -- behind the tangent, which is in the domain as
+  well where the corner at `v` is reflex -- both are the quintic Hermite
+  interpolant, in `alpha`, between the value, slope (0) and second
+  derivative of the first quarter at a quarter turn and those of `d` itself
+  at a half turn, which is what lies beyond. (The derivatives along the
+  circle are exact; the program of the note takes central differences.)
+
+  The two differ in what they do to the *other* sides. Every other distance
+  of the library -- from a line, from a parabola that bulges in -- is the
+  distance from the end on the tangent beyond it, and `Blend` is too. With
+  `Sinus` a reversed side counts as nearer there than its neighbours do,
+  and the blended `s` of the sides next to it stalls more: on
+  `DoubleVB.gbs`, whose two nearly straight sides that curve out are
+  reversed parabolas, the deviation of the U-shaped side between them
+  ([delta](#the-side-parameter)) is 0.142 with `Blend` and 0.232 with
+  `Sinus` (0.168 with the two as straight lines).
+- **Beyond both ends** (the caps overlap beyond the point where the two
+  normals meet): where the point is within a quarter turn of both normals,
+  `(1 - w) e0 + w e1` of the two cap values, `w = S(A1 / (A0 + A1))`,
+  `A_k = s_k u_k`, with `s_k = |(X - v_k) . T_k|` from the normal of `v_k`
+  (`T_k` the tangent as it is, not of unit length) and `u_k` the distance
+  from its tangent; within a quarter turn of one normal only, the value of
+  that cap; beyond a quarter turn of both, the same blend with
+  `A0 = s0 u1`, `A1 = s1 u0`.
+
+`S`, here and in the `Blend` cap, is the step of
+`implicit_parabola_blend_order` (2, the quintic, is the note's).
+
+The distance is twice continuously differentiable off the arc, with two
+exceptions. Across the two lines through the ends of the arc along the axis
+of the parabola the second derivative jumps where `delta` sets in (the note
+has it so). And along the normal ray of one end beyond its crossing with the
+tangent ray of the other, the cap of the one end and the outer quarter of
+the other do not agree: these crossings are the zone nodes, and
+`simplifyDomain` [repairs](domain.md#reversed-parabolas) every reversed side
+until none of them is in the domain. A side that was repaired has a node on
+the boundary of the domain, next to which the distance is steep.
+
+The `s` of a reversed side is always the blended `s`, whichever side
+parameter is chosen: the parameters along such a side (foot point,
+confocal) jump on the axis of the parabola, which runs through the domain.
+The [re-parameterization](#re-parameterizing-s) applies to it as to any
+side.
+
 ### Smoothness orders
 
 Three of the formulas go over from one expression into another with a step
@@ -232,7 +311,8 @@ the blend starts and ends (and as smooth as its two parts in between). A
 higher order is smoother at the ends and steeper in the middle: the largest
 slope of `S_k` is 1.5, 1.875, 2.19, 2.46, 2.71 and 2.93 for `k` = 1 to 6.
 Each blend has its own order, from 1 to 6 (a value outside counts as the
-nearer of the two):
+nearer of the two; a [reversed parabola](#reversed-parabolas) has the
+second of them in its `Blend` cap and where its two caps overlap):
 
 | Field | Option | Default | The blend |
 |---|---|---|---|

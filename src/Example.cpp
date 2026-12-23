@@ -134,6 +134,15 @@ namespace libcdgbs {
     }
     std::cout << std::endl;
     gbs.compute_domain_boundary();
+    for (const SimpleDomain::Repair& repair : gbs.simple_domain_shape.repairs) {
+        std::cout << "Note: side " << repair.side << " of the simplified domain, a parabola that bulges out of the domain, was ";
+        if (repair.lambda > 0) {
+            std::cout << "pulled towards its chord (lambda = " << repair.lambda << ")";
+        } else {
+            std::cout << "made its chord";
+        }
+        std::cout << ": a zone node of its distance was in the domain" << std::endl;
+    }
     gbs.compute_domain_mesh();
     gbs.writeOBJ(gbs.meshDomain, filename + ".obj");
     gbs.compute_local_parameters();

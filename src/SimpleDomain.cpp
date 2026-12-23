@@ -220,7 +220,7 @@ void refitByDistance(SimpleDomain::Side& side, const Edge& e, std::size_t iterat
 
 // The straight line or parabola of a side of the perimeter; `inward` is +1 if
 // the domain is to the left of the side's direction, -1 if to the right.
-SimpleDomain::Side fitSide(const Edge& e, double inward, double min_bulge) {
+SimpleDomain::Side fitSide(const Edge& e, double inward, double min_bulge, double min_reverse_bulge) {
   const Vec3 p0 = e.front(), p2 = e.back();
   SimpleDomain::Side line;
   line.points = {p0, (p0 + p2) / 2, p2};
@@ -248,11 +248,13 @@ SimpleDomain::Side fitSide(const Edge& e, double inward, double min_bulge) {
   Vec3 p1(Atx / AtA, Aty / AtA, 0);
   if (!p1.allFinite()) { return line; }
 
-  // A straight line if the control point is close to the chord, or on the
-  // side of it that is away from the domain.
+  // A straight line if the control point is close to the chord: on the
+  // domain's side of it nearer than min_bulge, on the other side (a reversed
+  // parabola) nearer than min_reverse_bulge.
   Vec3 d = (p2 - p0).normalized(), n(-d[1], d[0], 0);
   double signed_distance = inward * (p1 - p0).dot(n);
-  if (signed_distance < (p2 - p0).norm() * min_bulge) { return line; }
+  const double chord = (p2 - p0).norm();
+  if (signed_distance < chord * min_bulge && !(signed_distance < 0 && -signed_distance >= chord * min_reverse_bulge)) { return line; }
   SimpleDomain::Side parabola;
   parabola.parabola = true;
   parabola.points = {p0, p1, p2};
@@ -287,6 +289,62 @@ SimpleDomain::Circle fitCircle(const Loop& loop, double turn) {
 SimpleDomain::Vec3 SimpleDomain::Side::eval(double u) const {
   if (!parabola) { return points[0] * (1 - u) + points[2] * u; }
   return points[0] * (1 - u) * (1 - u) + points[1] * 2 * (1 - u) * u + points[2] * u * u;
+}
+
+bool SimpleDomain::Side::reversed(double inward) const {
+  if (!parabola) { return false; }
+  const Vec3 t0 = points[1] - points[0], t1 = points[2] - points[1];
+  return (inward < 0 ? -1.0 : 1.0) * (t0[0] * t1[1] - t0[1] * t1[0]) >= 0;
+}
+
+bool SimpleDomain::contains(const Vec3& point) const {
+  const Eigen::Vector2d p(point[0], point[1]);
+  for (const Circle& hole : holes) {
+    if (!((p - Eigen::Vector2d(hole.center[0], hole.center[1])).norm() > hole.radius)) { return false; }
+  }
+  std::vector<Eigen::Vector2d> polygon;
+  for (const Side& side : sides) {
+    const int steps = side.parabola ? 64 : 1;
+    for (int k = 0; k < steps; ++k) {
+      const Vec3 q = side.eval(double(k) / steps);
+      polygon.emplace_back(q[0], q[1]);
+    }
+  }
+  return polygon.size() >= 3 && inside(polygon, p);
+}
+
+std::vector<SimpleDomain::Vec3> SimpleDomain::zoneNodes(std::size_t side) const {
+  std::vector<Vec3> nodes;
+  if (side >= sides.size() || !sides[side].reversed(perimeter_inward)) { return nodes; }
+  using Vec2 = Eigen::Vector2d;
+  const auto& points = sides[side].points;
+  const Vec2 v0(points[0][0], points[0][1]), p1(points[1][0], points[1][1]), v1(points[2][0], points[2][1]);
+  const Vec2 t0 = p1 - v0, t1 = v1 - p1;
+  if (!(t0.norm() > 0) || !(t1.norm() > 0)) { return nodes; }
+  const double inward = perimeter_inward < 0 ? -1.0 : 1.0;
+  // The normals into the domain; the tangents away from the side.
+  const Vec2 n0 = inward * Vec2(-t0[1], t0[0]), n1 = inward * Vec2(-t1[1], t1[0]);
+  // Where the ray from a along u meets the ray from b along w, if it does.
+  const auto meet = [&](const Vec2& a, const Vec2& u, const Vec2& b, const Vec2& w) {
+    const double det = u[0] * (-w[1]) - u[1] * (-w[0]);
+    if (det == 0 || !std::isfinite(det)) { return; }
+    const Vec2 r = b - a;
+    const double s = (r[0] * (-w[1]) - r[1] * (-w[0])) / det;
+    const double t = (u[0] * r[1] - u[1] * r[0]) / det;
+    if (!(s >= 0) || !(t >= 0) || !std::isfinite(s) || !std::isfinite(t)) { return; }
+    const Vec2 at = a + s * u;
+    nodes.emplace_back(at[0], at[1], 0.0);
+  };
+  meet(v0, n0, v1, t1);
+  meet(v1, n1, v0, Vec2(-t0));
+  return nodes;
+}
+
+bool SimpleDomain::acceptable(std::size_t side) const {
+  for (const Vec3& node : zoneNodes(side)) {
+    if (contains(node)) { return false; }
+  }
+  return true;
 }
 
 double SimpleDomain::Side::arcFraction(double u) const {
@@ -345,6 +403,7 @@ bool SimpleDomain::fit(const std::vector<Loop>& loops, const Options& options, s
   holes.clear();
   if (!wellFormed(loops, why)) { return false; }
   if (!(options.min_bulge >= 0)) { return fail(why, "the smallest bulge of a parabola must not be negative"); }
+  if (!(options.min_reverse_bulge >= 0)) { return fail(why, "the smallest bulge of a reversed parabola must not be negative"); }
 
   std::vector<Side> fitted_sides;
   std::vector<Circle> fitted_holes;
@@ -372,7 +431,7 @@ bool SimpleDomain::fit(const std::vector<Loop>& loops, const Options& options, s
         if (!((edge.back() - edge.front()).norm() > 0)) {
           return fail(why, "side " + std::to_string(side) + " of the perimeter is closed");
         }
-        fitted_sides.push_back(fitSide(edge, inward, options.min_bulge));
+        fitted_sides.push_back(fitSide(edge, inward, options.min_bulge, options.min_reverse_bulge));
         if (options.fit == Options::Fit::Distance) { refitByDistance(fitted_sides.back(), edge, options.fit_iterations); }
       }
     } else {
@@ -384,6 +443,7 @@ bool SimpleDomain::fit(const std::vector<Loop>& loops, const Options& options, s
   }
   sides = std::move(fitted_sides);
   holes = std::move(fitted_holes);
+  repairs.clear();
   perimeter_inward = signedArea(polygonOf(loops[0])) > 0 ? 1.0 : -1.0;
   arc_length_samples = options.arc_length_samples;
   return true;
@@ -479,6 +539,37 @@ namespace {
 // curves have them) put on the curves of `fitted`, and checked: the end of simplifyDomain().
 bool sampleAndCheck(std::vector<SimpleDomain::Loop>& loops, std::vector<SimpleDomain::Loop>& simplified,
                     SimpleDomain& fitted, SimpleDomain& shape, std::string* why);
+
+// The repair of simplifyDomain(): every reversed parabola that is not acceptable pulled
+// towards its chord as far as it must be (see SimpleDomain.hpp).
+void repairReversedSides(SimpleDomain& fitted) {
+  fitted.repairs.clear();
+  for (std::size_t i = 0; i < fitted.sides.size(); ++i) {
+    if (fitted.acceptable(i)) { continue; }
+    SimpleDomain::Side& side = fitted.sides[i];
+    const Vec3 chord_middle = (side.points[0] + side.points[2]) / 2;
+    const Vec3 arc_middle = (side.points[0] + 2 * side.points[1] + side.points[2]) / 4;
+    // (The control point of the arc whose middle point is C + lambda (M - C).)
+    const auto control = [&](double lambda) { return Vec3(chord_middle + 2 * lambda * (arc_middle - chord_middle)); };
+    double lo = 0.0, hi = 1.0;
+    for (int step = 0; step < 24; ++step) {
+      const double mid = (lo + hi) / 2;
+      side.points[1] = control(mid);
+      if (fitted.acceptable(i)) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    if (lo > 0) {
+      side.points[1] = control(lo);
+    } else {
+      side.parabola = false;
+      side.points[1] = chord_middle;
+    }
+    fitted.repairs.push_back({i, lo});
+  }
+}
 } // namespace
 
 bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, SimpleDomain& shape,
@@ -486,6 +577,7 @@ bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, SimpleDomain& shape,
   shape = SimpleDomain();
   SimpleDomain fitted;
   if (!fitted.fit(loops, options, why)) { return false; }
+  repairReversedSides(fitted);
   std::vector<SimpleDomain::Loop> simplified = loops;
   return sampleAndCheck(loops, simplified, fitted, shape, why);
 }
@@ -511,16 +603,11 @@ bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, const SimpleDomainGi
     if (!p0.allFinite() || !p2.allFinite() || (side.parabola && !p1.allFinite())) { return fail(why, name + " is not finite"); }
     if (!((p2 - p0).norm() > 0)) { return fail(why, name + " has no length"); }
     if (p2 != flat(given.sides[(i + 1) % n].points[0])) { return fail(why, name + " does not end where the next side begins"); }
-    if (side.parabola) {
-      // (As fitSide() has it: on the side of the chord where the domain is.)
-      const Vec3 d = (p2 - p0).normalized(), normal(-d[1], d[0], 0);
-      if (!(fitted.perimeter_inward * (p1 - p0).dot(normal) > 0)) {
-        return fail(why, name + " is a parabola whose middle control point is not on the domain's side of its chord");
-      }
-    } else {
-      p1 = (p0 + p2) / 2;
-    }
-    fitted.sides[i].parabola = side.parabola;
+    // (A parabola without a bulge is the straight line.)
+    const Vec3 d = (p2 - p0).normalized(), normal(-d[1], d[0], 0);
+    const bool parabola = side.parabola && std::abs((p1 - p0).dot(normal)) > 1e-12 * (p2 - p0).norm();
+    if (!parabola) { p1 = (p0 + p2) / 2; }
+    fitted.sides[i].parabola = parabola;
     fitted.sides[i].points = {p0, p1, p2};
     // (sample() leaves the ends of the sides where they are: they go where the curves end.)
     simplified[0][i].front() = p0;
@@ -535,6 +622,7 @@ bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, const SimpleDomainGi
     fitted.holes[k].center = center;
     fitted.holes[k].radius = radius;
   }
+  repairReversedSides(fitted);
   return sampleAndCheck(loops, simplified, fitted, shape, why);
 }
 

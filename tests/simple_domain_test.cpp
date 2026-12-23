@@ -152,8 +152,17 @@ void testSides() {
         }
     }
 
-    // Away from the domain, or by less than the threshold: a straight line.
-    for (const double bulge : {-4.0, 0.9}) {
+    // Out of the domain by enough: a reversed parabola (testReversed has more).
+    {
+        std::vector<Loop> loops = square(-4.0);
+        SimpleDomain shape;
+        check(simplifyDomain(loops, shape) && shape.sides.size() == 4 && shape.sides[0].parabola && shape.sides[0].reversed(shape.perimeter_inward) &&
+                  shape.repairs.empty(),
+              "square with bulge -4: the side is a reversed parabola, as it is");
+        checkNear((shape.sides[0].points[1] - Vec3(5, -4, 0)).norm(), 0.0, 0.1, "... with the control point of the side, as the fit gives it");
+    }
+    // Into the domain by less than the threshold, or out of it by very little: a straight line.
+    for (const double bulge : {-0.05, 0.9}) {
         std::vector<Loop> loops = square(bulge);
         SimpleDomain shape;
         check(simplifyDomain(loops, shape), "square with bulge " + std::to_string(bulge) + ": simplified");
@@ -236,7 +245,10 @@ void testRefused() {
         shape.sides.resize(3);
         std::string why;
         check(isValidDomain(loops), "the lens is a valid domain");
-        check(!simplifyDomain(loops, shape, SimpleDomain::Options(), &why), "the lens of two chords is refused");
+        // (Without reversed parabolas. With them it is two of those: testReversed.)
+        SimpleDomain::Options straight;
+        straight.min_reverse_bulge = std::numeric_limits<double>::infinity();
+        check(!simplifyDomain(loops, shape, straight, &why), "the lens of two chords is refused");
         check(!why.empty(), "... with a reason");
         check(loops == before, "... and the loops are left as they were");
         check(shape.sides.empty() && shape.holes.empty(), "... with an empty shape");
@@ -336,13 +348,16 @@ void testExamples() {
         const char* name;
         bool simplified;      // false: the simplified loops would intersect
         std::size_t parabolas;
+        std::size_t reversed;  // of them: bulging out of the domain
         std::size_t holes;
     };
+    // (Every example is simplified: Palack_V3, whose sides would cross as straight lines,
+    // with two reversed parabolas.)
     const Example examples[] = {
-        {"DoubleVB.gbs", true, 4, 0},      {"H1_CBP_MLP71.mgbs", true, 2, 1}, {"Palack_V3.mgbs", false, 0, 0},
-        {"Pocket.cgb", true, 3, 0},        {"Pocket6.gbp", true, 3, 0},       {"VShape.ngbs", true, 1, 0},
-        {"VShape_hole.mgbs", true, 1, 1},  {"patch-1.mgbs", true, 0, 0},      {"pd-pocket.mgbs", true, 1, 0},
-        {"threeloops.mlp", true, 0, 2},
+        {"DoubleVB.gbs", true, 7, 3, 0},      {"H1_CBP_MLP71.mgbs", true, 3, 1, 1}, {"Palack_V3.mgbs", true, 3, 2, 1},
+        {"Pocket.cgb", true, 4, 1, 0},        {"Pocket6.gbp", true, 3, 0, 0},       {"VShape.ngbs", true, 4, 3, 0},
+        {"VShape_hole.mgbs", true, 4, 3, 1},  {"patch-1.mgbs", true, 4, 4, 0},      {"pd-pocket.mgbs", true, 6, 5, 0},
+        {"threeloops.mlp", true, 0, 0, 2},
     };
     for (const Example& example : examples) {
         const std::string name = example.name;
@@ -366,9 +381,15 @@ void testExamples() {
             continue;
         }
         const SimpleDomain& shape = simple.simple_domain_shape;
-        std::size_t parabolas = 0;
-        for (const auto& side : shape.sides) { parabolas += side.parabola ? 1 : 0; }
-        check(shape.sides.size() == simple.num_sides[0] && parabolas == example.parabolas, name + ": lines and parabolas");
+        std::size_t parabolas = 0, turned = 0;
+        for (const auto& side : shape.sides) {
+            parabolas += side.parabola ? 1 : 0;
+            turned += side.reversed(shape.perimeter_inward) ? 1 : 0;
+        }
+        check(shape.sides.size() == simple.num_sides[0] && parabolas == example.parabolas && turned == example.reversed,
+              name + ": lines and parabolas (" + std::to_string(parabolas) + ", " + std::to_string(turned) + " reversed)");
+        check(shape.repairs.empty(), name + ": no reversed parabola needs a repair");
+        for (std::size_t side = 0; side < shape.sides.size(); ++side) { check(shape.acceptable(side), name + ": every side is acceptable"); }
         check(shape.holes.size() == example.holes && shape.holes.size() + 1 == simple.num_loops, name + ": circles");
         check(after.size() == before.size(), name + ": number of loops");
         check(isValidDomain(after), name + ": the simplified domain is valid");
@@ -1981,6 +2002,29 @@ void testGiven() {
         check(loops[0][0].size() == 21 && loops[0][1].size() == 11 && loops[1][0].size() == 9, with + "the numbers of samples stay");
     }
 
+    // A parabola given may bulge out of the domain (a reversed one); one whose middle control
+    // point is on its chord is the straight line.
+    {
+        SimpleDomainGiven given = givenOf(fitted);
+        given.sides[0].points[1] = Vec3(5, -2, 0);
+        std::vector<Loop> loops = original();
+        SimpleDomain shape;
+        std::string why;
+        check(simplifyDomain(loops, given, shape, SimpleDomain::Options(), &why) && shape.sides[0].parabola &&
+                  shape.sides[0].reversed(shape.perimeter_inward) && shape.sides[0].points[1] == Vec3(5, -2, 0) && shape.repairs.empty(),
+              "given, a parabola bulging outwards: taken as it is, reversed (" + why + ")");
+        double off = 0;
+        for (std::size_t i = 0; i < loops[0][0].size(); ++i) {
+            off = std::max(off, (loops[0][0][i] - shape.sides[0].eval(double(i) / double(loops[0][0].size() - 1))).norm());
+        }
+        check(off < 1e-12, "given, a parabola bulging outwards: the samples are on it");
+        given.sides[0].points[1] = Vec3(3, 0, 0);
+        loops = original();
+        check(simplifyDomain(loops, given, shape, SimpleDomain::Options(), &why) && !shape.sides[0].parabola &&
+                  shape.sides[0].points[1] == Vec3(5, 0, 0),
+              "given, a parabola with its middle point on the chord: the straight line (" + why + ")");
+    }
+
     // Refused, with the loops left as they were and an empty shape.
     {
         struct Case {
@@ -1992,9 +2036,6 @@ void testGiven() {
             {"a side too few", [](SimpleDomainGiven& g) { g.sides.pop_back(); }, "sides and holes"},
             {"a hole too many", [](SimpleDomainGiven& g) { g.holes.push_back({Vec3(2, 8, 0), 0.5}); }, "sides and holes"},
             {"a corner in two places", [](SimpleDomainGiven& g) { g.sides[1].points[0] += Vec3(0, 1e-9, 0); }, "does not end where"},
-            {"a parabola bulging outwards", [](SimpleDomainGiven& g) { g.sides[0].points[1] = Vec3(5, -2, 0); }, "domain's side"},
-            {"a parabola with its middle point on the chord",
-             [](SimpleDomainGiven& g) { g.sides[0].points[1] = (g.sides[0].points[0] + g.sides[0].points[2]) / 2; }, "domain's side"},
             {"a side without length",
              [](SimpleDomainGiven& g) { g.sides[0].points[2] = g.sides[0].points[0]; g.sides[1].points[0] = g.sides[0].points[0]; }, "no length"},
             {"a point that is not a number", [](SimpleDomainGiven& g) { g.sides[0].points[1][0] = std::nan(""); }, "not finite"},
@@ -2102,6 +2143,304 @@ void testGiven() {
 
 // ParameterOptions::cut_fade: the h-widths taken up gradually, so that h
 // does not jump when a width drops below 1.
+// Reversed parabolas: sides that bulge out of the domain (after the note
+// "Forditott parabola elek", v1.3).
+void testReversed() {
+    using Side = SimpleDomain::SideParameter;
+    const std::vector<SimpleDomain::HWidth> none;
+    // Which sides are reversed: by the fit, both ways around, with the threshold an option.
+    for (const bool clockwise : {false, true}) {
+        const std::string name = std::string("reversed") + (clockwise ? ", clockwise" : "");
+        std::vector<Loop> loops = square(-4.0);
+        if (clockwise) { loops[0] = reversed(loops[0]); }
+        const std::size_t curved = clockwise ? 3 : 0;
+        SimpleDomain shape;
+        check(simplifyDomain(loops, shape) && shape.sides[curved].parabola && shape.sides[curved].reversed(shape.perimeter_inward),
+              name + ": a side that bulges out is a reversed parabola");
+        for (std::size_t i = 0; i < 4; ++i) {
+            check(i == curved || !shape.sides[i].reversed(shape.perimeter_inward), name + ": a straight side is not reversed");
+        }
+        check(shape.zoneNodes(curved).empty() && shape.acceptable(curved) && shape.repairs.empty(),
+              name + ": a symmetric arc has no zone node, and is acceptable");
+        check(shape.contains(Vec3(5, 5, 0)) && shape.contains(Vec3(5, -1.5, 0)) && !shape.contains(Vec3(5, -2.5, 0)) && !shape.contains(Vec3(11, 5, 0)),
+              name + ": what the domain contains");
+        loops = square(-4.0);
+        if (clockwise) { loops[0] = reversed(loops[0]); }
+        SimpleDomain::Options options;
+        options.min_reverse_bulge = 0.5;
+        check(simplifyDomain(loops, shape, options) && !shape.sides[curved].parabola, name + ": a line under a threshold of 0.5");
+        options.min_reverse_bulge = -1.0;
+        std::string why;
+        check(!simplifyDomain(loops, shape, options, &why) && !why.empty(), name + ": a negative threshold is refused");
+    }
+    // A parabola that bulges into the domain is not reversed.
+    {
+        std::vector<Loop> loops = square(3.0);
+        SimpleDomain shape;
+        check(simplifyDomain(loops, shape) && shape.sides[0].parabola && !shape.sides[0].reversed(shape.perimeter_inward) && shape.zoneNodes(0).empty(),
+              "reversed: not a parabola that bulges into the domain");
+    }
+    // The lens of two arcs: two reversed parabolas.
+    {
+        const Vec3 a(0, 0, 0), b(10, 0, 0);
+        std::vector<Loop> loops = {{bezier(a, Vec3(5, -6, 0), b, 16), bezier(b, Vec3(5, 6, 0), a, 16)}};
+        SimpleDomain shape;
+        check(simplifyDomain(loops, shape) && shape.sides.size() == 2 && shape.sides[0].reversed(1.0) && shape.sides[1].reversed(1.0),
+              "reversed: the lens is two reversed parabolas");
+    }
+
+    // The acceptance criterion and the repair. A pentagon whose side 0, from (0, 0) to (10, 0),
+    // is the arc with the control point (2, -6): its normal at the one end meets its tangent at
+    // the other in (18, 6) and in (-8, 24), both in the domain.
+    const Vec3 a(0, 0, 0), b(10, 0, 0), c(30, 5, 0), d(30, 30, 0), e(-20, 30, 0), control(2, -6, 0);
+    const auto pentagon = [&] {
+        return std::vector<Loop>{{bezier(a, control, b, 24), line(b, c, 8), line(c, d, 8), line(d, e, 8), line(e, a, 8)}};
+    };
+    {
+        SimpleDomain raw;
+        std::vector<Loop> loops = pentagon();
+        check(raw.fit(loops) && raw.sides[0].reversed(1.0), "repair: the arc is reversed");
+        // (The arc itself, not what the fit makes of its samples.)
+        raw.sides[0].points[1] = control;
+        libcdgbs::SimpleDomainGiven given;
+        for (const auto& side : raw.sides) { given.sides.push_back({side.parabola, side.points}); }
+        const std::vector<Vec3> nodes = raw.zoneNodes(0);
+        check(nodes.size() == 2, "repair: two zone nodes");
+        if (nodes.size() == 2) {
+            checkNear((nodes[0] - Vec3(18, 6, 0)).norm(), 0.0, 1e-9, "repair: where the normal at the start meets the tangent at the end");
+            checkNear((nodes[1] - Vec3(-8, 24, 0)).norm(), 0.0, 1e-9, "repair: where the normal at the end meets the tangent at the start");
+            check(raw.contains(nodes[0]) && raw.contains(nodes[1]), "repair: both in the domain");
+        }
+        check(!raw.acceptable(0) && raw.acceptable(1), "repair: the arc is not acceptable as it is; a straight side is");
+
+        SimpleDomain shape;
+        std::string why;
+        check(simplifyDomain(loops, given, shape, SimpleDomain::Options(), &why), "repair: simplified (" + why + ")");
+        check(shape.repairs.size() == 1 && shape.repairs[0].side == 0, "repair: one side repaired");
+        if (shape.repairs.size() == 1) {
+            const double lambda = shape.repairs[0].lambda;
+            check(lambda > 0 && lambda < 1, "repair: pulled towards the chord, not onto it (" + std::to_string(lambda) + ")");
+            check(shape.sides[0].parabola && shape.sides[0].reversed(1.0) && shape.acceptable(0), "repair: a reversed parabola still, and acceptable");
+            // The middle of the arc went to C + lambda (M - C).
+            const Vec3 chord_middle = (a + b) / 2, arc_middle = (a + 2 * control + b) / 4;
+            checkNear((shape.sides[0].eval(0.5) - (chord_middle + lambda * (arc_middle - chord_middle))).norm(), 0.0, 1e-12, "repair: the middle of the arc");
+            check(shape.sides[0].points[0] == a && shape.sides[0].points[2] == b, "repair: the ends stay");
+            // The largest such lambda, to the 24 steps: a little more is not acceptable.
+            SimpleDomain more = shape;
+            more.sides[0].points[1] = chord_middle + 2 * (lambda + 1e-6) * (arc_middle - chord_middle);
+            check(!more.acceptable(0), "repair: a little less pull is not acceptable");
+            // The samples are on the arc as repaired.
+            double off = 0;
+            for (std::size_t i = 0; i < loops[0][0].size(); ++i) {
+                off = std::max(off, (loops[0][0][i] - shape.sides[0].eval(double(i) / double(loops[0][0].size() - 1))).norm());
+            }
+            check(off < 1e-12, "repair: the samples are on the repaired arc");
+
+            // The repaired arc given back is left alone; and the fitted arc is repaired as well.
+            given.sides[0].points = shape.sides[0].points;
+            std::vector<Loop> again = pentagon();
+            SimpleDomain once_more;
+            check(simplifyDomain(again, given, once_more) && once_more.repairs.empty() && once_more.sides[0].points == shape.sides[0].points && again == loops,
+                  "repair: the repaired arc given back needs no repair");
+            again = pentagon();
+            check(simplifyDomain(again, once_more) && once_more.repairs.size() == 1 && once_more.repairs[0].side == 0 && once_more.repairs[0].lambda > 0 &&
+                      once_more.repairs[0].lambda < 1 && once_more.acceptable(0),
+                  "repair: the fitted arc is repaired too");
+        }
+    }
+
+    // The distance and the parameters. The square whose side 0 bulges out, symmetric (no zone
+    // node) and not; and the pentagon as repaired, whose corners at the arc are reflex -- so
+    // that the outer quarters beyond the ends of the arc are in the domain.
+    struct Shape {
+        std::string name;
+        std::vector<Loop> loops;
+    };
+    const std::vector<Shape> shapes{{"square, symmetric", square(-4.0)},
+                                    {"square, skew", {{bezier(Vec3(0, 0, 0), Vec3(4, -3, 0), Vec3(10, 0, 0), 20), line(Vec3(10, 0, 0), Vec3(10, 10, 0), 10),
+                                                       line(Vec3(10, 10, 0), Vec3(0, 10, 0), 10), line(Vec3(0, 10, 0), Vec3(0, 0, 0), 10)}}},
+                                    {"pentagon", pentagon()}};
+    using Cap = SimpleDomain::ReversedCap;
+    check(SimpleDomain::ParameterOptions().reversed_cap == Cap::Blend && SurfGBS::InputParams().implicit_reversed_cap == Cap::Blend,
+          "reversed distance: the caps are blended by default");
+    for (const Shape& given_shape : shapes) {
+        for (const int pass : {0, 1, 2, 3}) {
+            const bool clockwise = pass % 2 == 1;
+            const Cap cap = pass < 2 ? Cap::Blend : Cap::Sinus;
+            const std::string name = "reversed distance, " + given_shape.name + (clockwise ? ", clockwise" : "") + (cap == Cap::Sinus ? ", sinus caps" : "");
+            std::vector<Loop> loops = given_shape.loops;
+            if (clockwise) { loops[0] = reversed(loops[0]); }
+            SimpleDomain shape;
+            check(simplifyDomain(loops, shape), name + ": simplified");
+            const std::size_t n = shape.sides.size(), curved = clockwise ? n - 1 : 0;
+            if (n < 4 || !shape.sides[curved].reversed(shape.perimeter_inward)) {
+                check(false, name + ": the reversed side");
+                continue;
+            }
+            const SimpleDomain::Side& arc = shape.sides[curved];
+            const auto inward = [&](double t) {
+                const Vec3 v = 2 * (1 - t) * (arc.points[1] - arc.points[0]) + 2 * t * (arc.points[2] - arc.points[1]);
+                return Vec3((Vec3(-v[1], v[0], 0) * shape.perimeter_inward).normalized());
+            };
+            Vec3 low = arc.points[0], high = arc.points[0];
+            for (const Edge& edge : loops[0]) {
+                for (const Vec3& q : edge) {
+                    low = low.cwiseMin(q);
+                    high = high.cwiseMax(q);
+                }
+            }
+            const double size = (high - low).norm();
+            const auto distanceOf = [&](const Vec3& p, const SimpleDomain::ParameterOptions& options, bool* ok = nullptr) {
+                Params s, h;
+                SimpleDomain::ParameterDetails details;
+                const bool fine = shape.computeParameters(p, none, {}, options, s, h, nullptr, &details) && details.distance.size() == n;
+                if (ok) { *ok = fine; }
+                return fine ? details.distance[curved] : std::numeric_limits<double>::quiet_NaN();
+            };
+            SimpleDomain::ParameterOptions radial, algebraic, euclidean;
+            radial.reversed_cap = algebraic.reversed_cap = euclidean.reversed_cap = cap;
+            algebraic.distance = Distance::Algebraic;
+            euclidean.distance = Distance::Euclidean;
+            check(radial.distance == Distance::Radial, name + ": the radial distance is the default");
+
+            // On the arc the distance is 0; next to it, the distance: f / |grad f| to the first order.
+            double on_arc = 0, near_error = 0;
+            for (int k = 1; k < 20; ++k) {
+                const double t = k / 20.0;
+                on_arc = std::max(on_arc, std::abs(distanceOf(arc.eval(t), radial)));
+                const double eps = 1e-4 * size;
+                near_error = std::max(near_error, std::abs(distanceOf(arc.eval(t) + eps * inward(t), radial) / eps - 1));
+            }
+            check(on_arc < 1e-12 * size, name + ": 0 on the arc");
+            check(near_error < 1e-3, name + ": the distance, next to the arc (off by " + std::to_string(near_error) + ")");
+
+            // Over the domain: finite and above 0 off the arc; the same with the algebraic and
+            // the radial distance chosen (another with the Euclidean one); and the parameters
+            // are there, s and h in [0, 1].
+            double least = std::numeric_limits<double>::infinity(), apart = 0, from_euclidean = 0;
+            bool all = true, in_range = true;
+            std::size_t inside = 0;
+            std::vector<Vec3> interior;
+            for (int i = 1; i < 60; ++i) {
+                for (int j = 1; j < 60; ++j) {
+                    const Vec3 p(low[0] + (high[0] - low[0]) * i / 60.0, low[1] + (high[1] - low[1]) * j / 60.0, 0);
+                    if (!shape.contains(p)) { continue; }
+                    ++inside;
+                    interior.push_back(p);
+                    bool ok = false;
+                    const double value = distanceOf(p, radial, &ok);
+                    all = all && ok && std::isfinite(value);
+                    least = std::min(least, value);
+                    apart = std::max(apart, std::abs(value - distanceOf(p, algebraic)));
+                    from_euclidean = std::max(from_euclidean, std::abs(value - distanceOf(p, euclidean)));
+                    Params s, h;
+                    if (shape.computeParameters(p, none, {}, radial, s, h)) {
+                        for (std::size_t side = 0; side < n; ++side) {
+                            in_range = in_range && s[0][side] >= 0 && s[0][side] <= 1 && h[0][side] >= 0 && h[0][side] <= 1;
+                        }
+                    }
+                }
+            }
+            check(inside > 500 && all, name + ": finite all over the domain (" + std::to_string(inside) + " points)");
+            check(least > 0, name + ": above 0 off the arc");
+            check(apart == 0, name + ": the same with the algebraic distance chosen");
+            check(from_euclidean > 1e-3 * size, name + ": the Euclidean distance is another");
+            check(in_range, name + ": s and h in [0, 1]");
+
+            // No jump in the domain: over a step of 1e-6 of the size the distance changes by a
+            // step's worth (its slope is of the order of 1), along the axes and both diagonals;
+            // nor a jump of its slope: the second difference over 1e-4 of the size is bounded.
+            // (An acceptable side: there is no zone node in the domain to break it. One that
+            // was repaired has a node ON the boundary of the domain, and next to that the
+            // distance is steep: the points near it are left out.)
+            double jump = 0, kink = 0;
+            const double tiny = 1e-6 * size, small = 1e-4 * size;
+            const std::vector<Vec3> nodes = shape.zoneNodes(curved);
+            for (const Vec3& p : interior) {
+                const double value = distanceOf(p, radial);
+                if (!(value > 0.02 * size)) { continue; }  // (off the arc, where the distance has its corner)
+                bool at_node = false;
+                for (const Vec3& node : nodes) { at_node = at_node || (p - node).norm() < 0.1 * size; }
+                if (at_node) { continue; }
+                for (const Vec3& u : {Vec3(1, 0, 0), Vec3(0, 1, 0), Vec3(0.6, 0.8, 0), Vec3(-0.8, 0.6, 0)}) {
+                    jump = std::max(jump, std::abs(distanceOf(p + tiny * u, radial) - value) / tiny);
+                    kink = std::max(kink, std::abs(distanceOf(p + small * u, radial) - 2 * value + distanceOf(p - small * u, radial)) / (small * small) * size);
+                }
+            }
+            check(jump < 10, name + ": no jump of the distance in the domain (" + std::to_string(jump) + ")");
+            check(kink < 1e3, name + ": no jump of its slope in the domain (" + std::to_string(kink) + ")");
+
+            // Beyond an end of the arc, on the circle about the end: at the normal into the
+            // domain the value is that of the distance between the normals, and at the far
+            // end of the outer quarter too -- in value and slope (differences across the two
+            // lines; an agreement to the second order shows as a difference of the third).
+            for (const int end : {0, 2}) {
+                const Vec3 v = arc.points[std::size_t(end)];
+                const Vec3 normal = inward(end == 0 ? 0.0 : 1.0);
+                Vec3 tangent = (end == 0 ? Vec3(arc.points[0] - arc.points[1]) : Vec3(arc.points[2] - arc.points[1])).normalized();
+                const double r = 0.07 * size;
+                const auto at = [&](double alpha) { return distanceOf(v + r * (std::cos(alpha) * normal + std::sin(alpha) * tangent), radial); };
+                for (const double border : {0.0, kPi}) {
+                    const double step = 1e-3;
+                    const double before = at(border - 2 * step) - 2 * at(border - step) + at(border);
+                    const double after = at(border) - 2 * at(border + step) + at(border + 2 * step);
+                    checkNear((after - before) / (step * step) / r, 0.0, 0.05,
+                              name + ": the cap of end " + std::to_string(end / 2) + " meets what is beside it smoothly at " + (border == 0 ? "the normal" : "the far side"));
+                }
+                // ... and across the tangent, between the inner and the outer quarter.
+                const double step = 1e-3, border = kPi / 2;
+                const double before = at(border - 2 * step) - 2 * at(border - step) + at(border);
+                const double after = at(border) - 2 * at(border + step) + at(border + 2 * step);
+                checkNear((after - before) / (step * step) / r, 0.0, 0.05, name + ": the two quarters of the cap of end " + std::to_string(end / 2) + " meet smoothly");
+                // On the tangent beyond the end: the distance from the end with the blended
+                // cap, as for every other side; with the sinus cap the distance of the arc at
+                // one radian from the normal, which is less.
+                if (cap == Cap::Blend) {
+                    checkNear(at(kPi / 2) / r, 1.0, 1e-12, name + ": on the tangent beyond end " + std::to_string(end / 2) + " the distance from the end");
+                } else {
+                    check(at(kPi / 2) > 0.3 * r && at(kPi / 2) < 0.9 * r,
+                          name + ": on the tangent beyond end " + std::to_string(end / 2) + " less than the distance from the end (" + std::to_string(at(kPi / 2) / r) + ")");
+                }
+            }
+
+            // s of the reversed side is the blended s, whatever is chosen; and the parameters
+            // of the perimeter are there with h-widths below 1 (pieces of the arc are reversed too).
+            SimpleDomain::ParameterOptions foot, confocal, bezier, shepard;
+            foot.reversed_cap = confocal.reversed_cap = bezier.reversed_cap = shepard.reversed_cap = cap;
+            foot.side_parameter = Side::Foot;
+            confocal.side_parameter = Side::Confocal;
+            bezier.side_parameter = Side::ConfocalBezier;
+            shepard.side_parameter = Side::ConfocalShepard;
+            bezier.deviation_threshold = shepard.deviation_threshold = 0.0;
+            bool blended_s = true, cut = true;
+            const std::vector<SimpleDomain::HWidth> narrow(n, SimpleDomain::HWidth{0.6, 0.7});
+            for (std::size_t k = 0; k < interior.size(); k += 7) {
+                Params s, h, other, other_h;
+                if (!shape.computeParameters(interior[k], none, {}, radial, s, h)) { continue; }
+                for (const auto* options : {&foot, &confocal, &bezier, &shepard}) {
+                    blended_s = blended_s && shape.computeParameters(interior[k], none, {}, *options, other, other_h) && other[0][curved] == s[0][curved];
+                }
+                cut = cut && shape.computeParameters(interior[k], narrow, {}, radial, other, other_h);
+                for (std::size_t side = 0; cut && side < n; ++side) { cut = other_h[0][side] >= 0 && other_h[0][side] <= 1; }
+            }
+            check(blended_s, name + ": s of the reversed side is the blended s with every side parameter");
+            check(cut, name + ": parameters with h-widths below 1");
+            // On the boundary: h is 0 on the side and s runs from 0 to 1 along it.
+            Params s, h;
+            bool on_side = true;
+            double previous = -1;
+            for (int k = 0; k <= 20; ++k) {
+                const SimpleDomain::On on{0, curved, k / 20.0};
+                on_side = on_side && shape.computeParameters(arc.eval(k / 20.0), none, {}, radial, s, h, &on) && h[0][curved] == 0.0 && s[0][curved] >= previous;
+                if (on_side) { previous = s[0][curved]; }
+                if (k == 0) { on_side = on_side && s[0][curved] == 0.0; }
+                if (k == 20) { on_side = on_side && s[0][curved] == 1.0; }
+            }
+            check(on_side, name + ": on the side h is 0 and s runs from 0 to 1");
+        }
+    }
+}
+
 void testCutFade() {
     check(SimpleDomain::ParameterOptions().cut_fade == 0.0 && SurfGBS::InputParams().implicit_cut_fade == 0.0,
           "cut fade: off by default");
@@ -2590,11 +2929,10 @@ void testImplicitExamples() {
         const char* name;
         bool implicit;  // false: the harmonic parameters are used instead
     };
-    // Not implicit: Palack_V3 (its domain is not simplified). (The holes of
-    // threeloops are four ribbons each that join smoothly: merged into one
-    // closed ribbon, they have no corners.)
+    // (The holes of threeloops are four ribbons each that join smoothly:
+    // merged into one closed ribbon, they have no corners.)
     const Example examples[] = {
-        {"DoubleVB.gbs", true}, {"H1_CBP_MLP71.mgbs", true}, {"Palack_V3.mgbs", false}, {"Pocket.cgb", true},
+        {"DoubleVB.gbs", true}, {"H1_CBP_MLP71.mgbs", true}, {"Palack_V3.mgbs", true}, {"Pocket.cgb", true},
         {"Pocket6.gbp", true},  {"VShape.ngbs", true},       {"VShape_hole.mgbs", true}, {"patch-1.mgbs", true},
         {"pd-pocket.mgbs", true}, {"threeloops.mlp", true},
     };
@@ -2740,7 +3078,8 @@ void testImplicitExamples() {
                             // (By arc length: the fraction of the side's length up to
                             // it; the samples of a parabola are then at equal
                             // fractions, up to the rounding of the inversion.)
-                            if (foot && loop == 0) {
+                            // (Not on a reversed parabola, which keeps the blended s.)
+                            if (foot && loop == 0 && !surf.simple_domain_shape.sides[side].reversed(surf.simple_domain_shape.perimeter_inward)) {
                                 const double u = double(i) / double(on_side.size() - 1);
                                 if (!by_arc) {
                                     at_places = at_places && surf.s_coords[v][0][side] == u;
@@ -3151,6 +3490,7 @@ int main() {
     testHoles();
     testRefused();
     testGiven();
+    testReversed();
     testExamples();
     testParameters();
     testFootParameter();

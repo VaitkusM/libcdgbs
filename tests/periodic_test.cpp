@@ -1038,7 +1038,7 @@ void testDomainOptions() {
                   p.hole_fit.cost_tolerance == 1e-13 && p.hole_fit.relative && !p.hole_fit.rotate &&
                   p.hole_fit.diameter_stride == 5,
               "domain options: the defaults of the fit");
-        check(p.arclength_sampling && p.global_inner_loop_scale == 1.0 && p.simple_domain_min_bulge == 0.1,
+        check(p.arclength_sampling && p.global_inner_loop_scale == 1.0 && p.simple_domain_min_bulge == 0.1 && p.simple_domain_min_reverse_bulge == 0.01,
               "domain options: the defaults of the rest");
     }
     const auto arcs = arcLoop(false, {});

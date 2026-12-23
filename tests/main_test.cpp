@@ -45,6 +45,8 @@ void printUsage(const char* prog) {
         << "  --min-bulge <x>         simplified domain: how far a side must curve\n"
         << "                          into the domain, as a fraction of its chord,\n"
         << "                          to become a parabola [0.1]\n"
+        << "  --min-reverse-bulge <x> ... and how far out of the domain, to become a\n"
+        << "                          reversed parabola [0.01]\n"
         << "  --cross-degree <n>      Bezier degree of the blend functions in the\n"
         << "                          cross (h) direction; 0 uses the cross-degree\n"
         << "                          of the input [0]\n"
@@ -98,6 +100,12 @@ void printUsage(const char* prog) {
         << "                          from its end beyond the end (twice continuously\n"
         << "                          differentiable), or the Euclidean distance from\n"
         << "                          the segment [smooth]\n"
+        << "  --reversed-cap blend | sinus\n"
+        << "                          with --implicit alg or rad: the distance from a\n"
+        << "                          parabola that bulges out of the domain, beyond\n"
+        << "                          its ends: blended into the distance from the\n"
+        << "                          end, as for the other sides, or the caps of the\n"
+        << "                          note on such parabolas [blend]\n"
         << "  --pullback <x>          with --implicit and h-widths: bring the far\n"
         << "                          sides nearer with the distance from a side\n"
         << "                          (not the drawback of the blends) [2]\n"
@@ -339,6 +347,7 @@ int main(int argc, char* argv[]) {
         {"--cut-fade-order", &cut_fade_order},
         {"--merge-angle", &params.merge_angle_tolerance},
         {"--min-bulge", &params.simple_domain_min_bulge},
+        {"--min-reverse-bulge", &params.simple_domain_min_reverse_bulge},
         {"--mesh-angle", &params.mesh_min_angle},
         {"--mesh-area", &params.mesh_area_factor},
         {"--fit-damping", &params.hole_fit.damping},
@@ -539,6 +548,18 @@ int main(int argc, char* argv[]) {
             ++i;
             continue;
         }
+        if (arg == "--reversed-cap") {
+            const std::string value = i + 1 < argc ? argv[i + 1] : "";
+            using ReversedCap = libcdgbs::SimpleDomain::ReversedCap;
+            if (value == "blend") { params.implicit_reversed_cap = ReversedCap::Blend; }
+            else if (value == "sinus") { params.implicit_reversed_cap = ReversedCap::Sinus; }
+            else {
+                std::cerr << "Error: --reversed-cap needs blend or sinus" << std::endl;
+                return 1;
+            }
+            ++i;
+            continue;
+        }
         if (arg == "--implicit") {
             const std::string value = i + 1 < argc ? argv[i + 1] : "";
             using Distance = libcdgbs::SimpleDomain::Distance;
@@ -658,7 +679,7 @@ int main(int argc, char* argv[]) {
               << ", tolerances " << params.hole_fit.step_tolerance << " / " << params.hole_fit.cost_tolerance
               << ", relative " << params.hole_fit.relative << ", rotate " << params.hole_fit.rotate
               << ", diameter stride " << params.hole_fit.diameter_stride << "\n"
-              << "  min bulge      " << params.simple_domain_min_bulge << "\n"
+              << "  min bulge      " << params.simple_domain_min_bulge << " (out of the domain: " << params.simple_domain_min_reverse_bulge << ")\n"
               << "  parabola fit   " << (params.simple_domain_fit == libcdgbs::SimpleDomain::Options::Fit::Distance ? "by distance" : "by parameter")
               << ", samples " << (params.simple_domain_arc_samples ? "by arc length" : "at uniform parameters") << "\n"
               << "  side parameter " << (params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::Foot ? "foot"

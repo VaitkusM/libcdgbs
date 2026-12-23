@@ -60,6 +60,13 @@ struct SimpleDomain {
     /// The parameter at which that fraction is @p fraction (within [0, 1]):
     /// the inverse of arcFraction, by iteration.
     double parameterAtArc(double fraction) const;
+    /// A REVERSED parabola: one that bulges out of the domain, so that the
+    /// domain is in its hollow -- with T0 = P1 - P0 and T1 = P2 - P1,
+    /// T0 x T1 >= 0 where the domain is to the left of the side
+    /// (@p inward = +1; -1: to the right, the sign the other way). False for
+    /// a straight line. See SimpleDomain::Distance for what it means for the
+    /// implicit parameters.
+    bool reversed(double inward) const;
   };
 
   /// A hole.
@@ -83,6 +90,12 @@ struct SimpleDomain {
     /// inside of the domain, as a fraction of the length of the chord. (The
     /// arc itself then departs half as far from the chord.)
     double min_bulge = 0.1;
+    /// The same for a side that curves the other way, out of the domain: it
+    /// becomes a reversed parabola (Side::reversed) if the middle control
+    /// point lies at least this far from the chord, away from the inside of
+    /// the domain. Small by default: such a side is a straight line only if
+    /// it is very nearly straight. (Infinity: never a reversed parabola.)
+    double min_reverse_bulge = 0.01;
     /// How the middle control point of a parabola is fitted.
     enum class Fit {
       /// By least squares with every sample of the side at a parameter
@@ -113,6 +126,37 @@ struct SimpleDomain {
   /// How sample() places the samples of the parabolic sides: see
   /// Options::arc_length_samples. Set by fit().
   bool arc_length_samples = false;
+
+  /// A reversed parabola that simplifyDomain() has pulled towards its chord
+  /// (see acceptable()): the arc's middle point M went to C + lambda (M - C),
+  /// C the middle of the chord; with lambda = 0 the side has become the
+  /// straight chord.
+  struct Repair {
+    std::size_t side = 0;
+    double lambda = 1.0;
+  };
+  /// What simplifyDomain() repaired, in the order of the sides; empty if
+  /// nothing.
+  std::vector<Repair> repairs;
+
+  /// Whether @p point is in the domain these curves bound: inside the
+  /// perimeter (its parabolas taken as polygons of 64 chords) and outside
+  /// every circle.
+  bool contains(const Vec3& point) const;
+
+  /// The zone nodes of a reversed parabolic side that matter (after the note
+  /// "Forditott parabola elek", v1.3, 2026): with N0, N1 the rays from the
+  /// two ends of the side along its normals into the domain, and T0, T1 the
+  /// rays from its ends along its tangents away from the side, the points
+  /// where N0 meets T1 and where N1 meets T0, as far as they exist. At these
+  /// the distance of the implicit parameters from the side (Distance) has
+  /// two different values prescribed. Empty for any other side.
+  std::vector<Vec3> zoneNodes(std::size_t side) const;
+
+  /// The acceptance criterion of that note: no zone node of the side is in
+  /// the domain (contains()). True for a side that is not a reversed
+  /// parabola. simplifyDomain() makes every side acceptable.
+  bool acceptable(std::size_t side) const;
 
   /// The parameter, on side @p side of the perimeter, of sample @p i of
   /// @p n + 1 (i = 0 and i = n are the ends): i / n, or with
@@ -306,6 +350,26 @@ struct SimpleDomain {
     Smooth
   };
 
+  /// What the distance from a REVERSED parabola (Side::reversed), with
+  /// Distance::Algebraic or Radial, is beyond an end of the arc -- in the
+  /// half plane past the normal there. See doc/local-parameters.md.
+  enum class ReversedCap {
+    /// As beyond the ends of the other sides: the distance of the arc
+    /// blended into the distance from the end over the quarter turn from
+    /// the normal to the tangent, with the step of
+    /// ParameterOptions::parabola_blend_order; and over the next quarter
+    /// turn, which a reflex corner has in the domain too, back into the
+    /// distance of the arc by a quintic Hermite interpolant.
+    Blend,
+    /// The caps of the note "Forditott parabola elek" (v1.3, 2026): over
+    /// the first quarter turn the distance of the arc at the point of the
+    /// same circle about the end at the angle sin(alpha) instead of alpha;
+    /// over the next, the quintic Hermite interpolant from there. On the
+    /// tangent beyond the end this is about 0.54 of the distance from the
+    /// end, where Blend and every other side have that distance itself.
+    Sinus
+  };
+
   /// What s of a side is brought to on the side itself by
   /// ParameterOptions::reparameterization.
   enum class Reparameterization {
@@ -345,6 +409,7 @@ struct SimpleDomain {
   struct ParameterOptions {
     Distance distance = Distance::Radial;
     LineDistance line_distance = LineDistance::Smooth;
+    ReversedCap reversed_cap = ReversedCap::Blend;
     SideParameter side_parameter = SideParameter::Blended;
     /// See SideParameter::Foot; 0 or more (0: t is clamped, which leaves a
     /// bend in s along the end normals of the sides).
@@ -619,11 +684,19 @@ struct SimpleDomain {
 /// loop 0 and outside every other hole. If not, @p why tells what is wrong.
 bool isValidDomain(const std::vector<SimpleDomain::Loop>& loops, std::string* why = nullptr);
 
-/// Replaces @p loops by their simplified domain: fit, sample, and a check
-/// that the result is still a valid domain whose loops run as before
+/// Replaces @p loops by their simplified domain: fit, repair, sample, and a
+/// check that the result is still a valid domain whose loops run as before
 /// (straightening the sides can make them cross, as can a circle that is
 /// wider than the hole it replaces). On failure the loops are left as they
 /// are, @p shape is empty and @p why tells the reason.
+///
+/// The repair: a reversed parabola that is not acceptable
+/// (SimpleDomain::acceptable) is pulled towards its chord -- the middle
+/// point M of its arc to C + lambda (M - C), C the middle of the chord --
+/// by the largest lambda in [0, 1] with which it is acceptable, found by 24
+/// steps of bisection, each with the domain as the side then leaves it; the
+/// sides one after another, each with what was repaired before it.
+/// @p shape.repairs lists what was done.
 bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, SimpleDomain& shape,
                     const SimpleDomain::Options& options = SimpleDomain::Options(),
                     std::string* why = nullptr);
@@ -651,13 +724,14 @@ struct SimpleDomainGiven {
 /// perimeter go where the given sides have them; a hole keeps the direction
 /// of its first sample and the way it runs). What is given must have the
 /// sides and holes of @p loops and be finite; every side must have a length
-/// and end exactly where the next one begins; the middle control point of a
-/// parabola must lie on the domain's side of its chord, as that of a fitted
-/// one does (the distances of the implicit parameters are made for such
-/// arcs); a radius must be positive; and the result must be a valid domain
-/// whose loops run as before. Otherwise the loops are left as they are,
-/// @p shape is empty and @p why tells the reason. Of @p options only
-/// arc_length_samples has a say.
+/// and end exactly where the next one begins; a radius must be positive;
+/// and the result must be a valid domain whose loops run as before.
+/// Otherwise the loops are left as they are, @p shape is empty and @p why
+/// tells the reason. A parabola may bulge either way (out of the domain: a
+/// reversed one); one whose middle control point is on its chord is taken as
+/// the straight line. Reversed parabolas are repaired as fitted ones are, so
+/// the curves of @p shape need not be the given ones: @p shape.repairs tells.
+/// Of @p options only arc_length_samples has a say.
 bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, const SimpleDomainGiven& given, SimpleDomain& shape,
                     const SimpleDomain::Options& options = SimpleDomain::Options(),
                     std::string* why = nullptr);
