@@ -224,7 +224,7 @@ namespace libcdgbs {
         /// SimpleDomain::ParameterOptions::reversed_band (degrees) and
         /// reversed_delta_power.
         SimpleDomain::ReversedSeam implicit_reversed_seam = SimpleDomain::ReversedSeam::Band;
-        double implicit_reversed_band = 15.0;
+        double implicit_reversed_band = 6.0;
         int implicit_reversed_delta_power = 4;
         /// See SimpleDomain::ParameterOptions::pullback (not the drawback
         /// of the blends).
@@ -453,7 +453,7 @@ namespace libcdgbs {
     SimpleDomain::ReversedCap implicit_reversed_cap = SimpleDomain::ReversedCap::Blend;
     SimpleDomain::ReversedOverlap implicit_reversed_overlap = SimpleDomain::ReversedOverlap::Normals;
     SimpleDomain::ReversedSeam implicit_reversed_seam = SimpleDomain::ReversedSeam::Band;
-    double implicit_reversed_band = 15.0;
+    double implicit_reversed_band = 6.0;
     int implicit_reversed_delta_power = 4;
     double implicit_pullback = 2.0;
     SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;

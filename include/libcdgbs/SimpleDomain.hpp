@@ -408,7 +408,8 @@ struct SimpleDomain {
     /// ParameterOptions::parabola_blend_order. Smooth where delta sets in
     /// (the order of S plus two times differentiable), as differentiable
     /// as the order of S where the band ends, and the note's distance
-    /// beyond.
+    /// beyond. The band must be narrow: a wide one does what a power does
+    /// (see Power).
     Band,
     /// d = (q^p + delta^p)^(1 / p) with p of
     /// ParameterOptions::reversed_delta_power. 2 is the note's. With an
@@ -483,7 +484,7 @@ struct SimpleDomain {
     ReversedSeam reversed_seam = ReversedSeam::Band;
     /// ReversedSeam::Band: the angle of the band, in degrees; from 1 to 90
     /// (other values: the nearer of the two).
-    double reversed_band = 15.0;
+    double reversed_band = 6.0;
     /// ReversedSeam::Power: p. Even, from 2 to 8 (other values: the nearest
     /// of these, an odd one the even one above it). 2 is the note's.
     int reversed_delta_power = 4;

@@ -246,7 +246,7 @@ and the program it describes; `Euclidean` stays the Euclidean distance):
 
   | Value | Distance off the strip |
   |---|---|
-  | `Band` (default) | `rho`, but next to the two lines `q + (rho - q) S(theta / band)` for `theta = atan2(delta, q)` below `band` = `implicit_reversed_band` (`--seam-band`, 15 degrees; 1 to 90). Flat where `delta` sets in (the order of `S` plus two times continuously differentiable), as smooth as the order of `S` where the band ends, the note's `rho` beyond |
+  | `Band` (default) | `rho`, but next to the two lines `q + (rho - q) S(theta / band)` for `theta = atan2(delta, q)` below `band` = `implicit_reversed_band` (`--seam-band`, 6 degrees; 1 to 90). Flat where `delta` sets in (the order of `S` plus two times continuously differentiable), as smooth as the order of `S` where the band ends, the note's `rho` beyond |
   | `Power` | `(q^p + delta^p)^(1/p)` with `p` = `implicit_reversed_delta_power` (`--delta-power`: 2, 4, 6 or 8; 4 by default; other values count as the nearest of these, an odd one as the even one above). 2 is `rho`. An even `p` above it is `p - 1` times continuously differentiable where `delta` sets in, and smooth through the parabola continued |
 
   Both remove the jump; they differ in how far from the lines they change
@@ -254,13 +254,23 @@ and the program it describes; `Euclidean` stays the Euclidean distance):
   the smaller of `q` and `delta` *anywhere* (its level lines are squarer
   all over), so a side seen from beyond its end counts nearly the same
   along a whole stretch, and the blended `s` of its neighbours can stall.
-  On `DoubleVB.gbs`, at the weak spot of the U-shaped side between two
-  reversed parabolas, the patch all but folds with `p = 4`: the area
-  element `|du x dv|` there is 0.0007 against 0.089 with the note's
-  distance. The band confines the change to a wedge next to the lines; with
-  15 degrees the same spot has 0.098. (Within the band the second
-  derivative makes up for the jump it no longer has by a bump; the narrower
-  the band the nearer the note's distance, and the steeper the bump.)
+  The band confines the change to a wedge next to the lines, and must be
+  narrow for the same reason. On `DoubleVB.gbs`, whose U-shaped side
+  between two reversed parabolas has a weak spot where its `s` nearly
+  stalls:
+
+  | Distance off the strip | Area element `\|du x dv\|` of the patch at the weak spot |
+  |---|---|
+  | The note's (`Power`, 2) | 0.089 |
+  | `Band`, 6 degrees | 0.089 |
+  | `Band`, 15 degrees | 0.098 |
+  | `Band`, 30 degrees | 0.030 |
+  | `Power`, 4 | 0.0007 |
+
+  With the power 4 the patch all but folds there, and a wide band is on the
+  way to it. (Within the band the second derivative makes up for the jump
+  it no longer has by a bump: the narrower the band, the nearer the note's
+  distance and the steeper the bump.)
 - **Beyond an end `v`** (past the normal there: the *cap* of `v`), with `r`
   the distance from `v` and `alpha` the angle from the normal into the
   domain towards the tangent that leaves the arc. `implicit_reversed_cap`

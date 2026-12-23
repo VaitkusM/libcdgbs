@@ -241,7 +241,7 @@ default is marked.
 | `implicit_reversed_cap` | `--reversed-cap blend` \| `sinus` | blend | Implicit: the distance from a parabola that bulges out of the domain, beyond its ends: blended into the distance from the end, as for the other sides, or the caps of the note on such parabolas (see [doc/local-parameters.md](doc/local-parameters.md#reversed-parabolas)) |
 | `implicit_reversed_overlap` | `--reversed-overlap normals` \| `quarters` | normals | Implicit: that distance where the caps of the two ends of such a parabola overlap: one blend by the two normals, or the rule of the note, with which a parabola that has a zone node in the domain is pulled towards its chord |
 | `implicit_reversed_seam` | `--reversed-seam band` \| `power` | band | Implicit: how that distance is made of `q`, the implicit equation over its gradient, and `delta`, how far the point is beyond the strip of the arc: the note's `sqrt(q^2 + delta^2)` blended into `q` in a band next to the strip, or `(q^p + delta^p)^(1/p)` |
-| `implicit_reversed_band` | `--seam-band <degrees>` | 15 | Implicit: the angle of that band, 1 to 90 |
+| `implicit_reversed_band` | `--seam-band <degrees>` | 6 | Implicit: the angle of that band, 1 to 90 |
 | `implicit_reversed_delta_power` | `--delta-power <p>` | 4 | Implicit: that `p`: 2 (the note's distance), 4, 6 or 8 |
 | `implicit_pullback` | `--pullback <x>` | 2 | Implicit: strength of the pullback on sides with an h-width below 1 (0: off) |
 | `implicit_cut_fade` | `--cut-fade <x>` | 0 | Implicit: take the h-widths up gradually between 1 and 1 − x (0: off) |

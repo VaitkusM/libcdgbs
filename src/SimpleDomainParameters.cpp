@@ -487,14 +487,14 @@ int deltaPower(int power) {
 // SimpleDomain::ReversedSeam and the options that go with it say.
 struct ReversedSeamOptions {
   bool by_band = true;
-  double band = 15.0 * kPi / 180;  // in radians
+  double band = 6.0 * kPi / 180;   // in radians
   int power = 4;                   // 2, 4, 6 or 8
   int order = 2;                   // of the step of the band
 
   ReversedSeamOptions() = default;
   explicit ReversedSeamOptions(const SimpleDomain::ParameterOptions& options)
       : by_band(options.reversed_seam == SimpleDomain::ReversedSeam::Band),
-        band(std::clamp(std::isnan(options.reversed_band) ? 15.0 : options.reversed_band, 1.0, 90.0) * kPi / 180),
+        band(std::clamp(std::isnan(options.reversed_band) ? 6.0 : options.reversed_band, 1.0, 90.0) * kPi / 180),
         power(deltaPower(options.reversed_delta_power)),
         order(options.parabola_blend_order) {}
 };

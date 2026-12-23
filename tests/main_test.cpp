@@ -119,7 +119,7 @@ void printUsage(const char* prog) {
         << "                          arc: sqrt(q^2 + delta^2), blended into q in a\n"
         << "                          band next to the strip, or (q^p + delta^p)^(1/p)\n"
         << "                          [band]\n"
-        << "  --seam-band <degrees>   the angle of that band, 1 ... 90 [15]\n"
+        << "  --seam-band <degrees>   the angle of that band, 1 ... 90 [6]\n"
         << "  --delta-power <p>       that p: 2 (the note's distance), 4, 6 or 8 [4]\n"
         << "  --pullback <x>          with --implicit and h-widths: bring the far\n"
         << "                          sides nearer with the distance from a side\n"

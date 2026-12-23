@@ -2280,8 +2280,8 @@ void testReversed() {
           "reversed distance: the overlap is by the normals by default");
     using Seam = SimpleDomain::ReversedSeam;
     check(SimpleDomain::ParameterOptions().reversed_seam == Seam::Band && SurfGBS::InputParams().implicit_reversed_seam == Seam::Band &&
-              SimpleDomain::ParameterOptions().reversed_band == 15.0 && SurfGBS::InputParams().implicit_reversed_band == 15.0,
-          "reversed distance: the seam is closed by a band of 15 degrees by default");
+              SimpleDomain::ParameterOptions().reversed_band == 6.0 && SurfGBS::InputParams().implicit_reversed_band == 6.0,
+          "reversed distance: the seam is closed by a band of 6 degrees by default");
     check(SimpleDomain::ParameterOptions().reversed_delta_power == 4 && SurfGBS::InputParams().implicit_reversed_delta_power == 4,
           "reversed distance: the power, where it is chosen, is 4");
     // The variants: the defaults; the caps of the note; the overlap and the power of the note
@@ -2596,7 +2596,7 @@ void testReversedVariants() {
         check(shape.acceptable(0, false), "seam: an arc that does not pass behind its normals");
         const auto& arc = shape.sides[0].points;
         const Vec3 axis = (arc[0] - 2 * arc[1] + arc[2]).normalized(), across(-axis[1], axis[0], 0);
-        const auto seamOf = [](Cap cap, int power, double band = 15.0) {
+        const auto seamOf = [](Cap cap, int power, double band = 6.0) {
             SimpleDomain::ParameterOptions options;
             options.reversed_cap = cap;
             options.reversed_seam = power > 0 ? Seam::Power : Seam::Band;
@@ -2706,8 +2706,8 @@ void testReversedVariants() {
         check(with(1) == with(2) && with(3) == with(4) && with(5) == with(6) && with(7) == with(8) && with(20) == with(8),
               "seam: other powers count as the nearest of them");
         const auto banded = [&](double degrees) { return total(seamOf(Cap::Blend, 0, degrees)); };
-        check(banded(15) != banded(40) && banded(0) == banded(1) && banded(-5) == banded(1) && banded(200) == banded(90) &&
-                  banded(std::numeric_limits<double>::quiet_NaN()) == banded(15),
+        check(banded(6) != banded(40) && banded(0) == banded(1) && banded(-5) == banded(1) && banded(200) == banded(90) &&
+                  banded(std::numeric_limits<double>::quiet_NaN()) == banded(6),
               "seam: a band beyond its range counts as the nearer end of it");
     }
 
