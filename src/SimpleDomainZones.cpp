@@ -8,6 +8,9 @@
 
 #include "libcdgbs/SimpleDomain.hpp"
 
+#include "StraightenedArc.hpp"
+
+#include <array>
 #include <cmath>
 
 namespace libcdgbs {
@@ -19,6 +22,99 @@ using Zone = SimpleDomain::DistanceZone;
 using Separator = SimpleDomain::ZoneSeparator;
 
 Vec3 left(const Vec3& v) { return Vec3(-v[1], v[0], 0.0); }
+
+StraightenedArc<double> straightened(const Vec3& v0, const Vec3& p1, const Vec3& v1, const SimpleDomain::ParameterOptions& options) {
+  return StraightenedArc<double>(std::array<Vec3, 3>{v0, p1, v1}, straightenedReach(options.reversed_reach), options.line_blend_order);
+}
+
+// The lines of ReversedDistance::Straightened, as polygons, with the domain to the left:
+// `borders`: from either end of the arc to both sides of it, the border of that end, as far
+// as it bends (beyond the reach it is the perpendicular of the chord: `straight` tells
+// whether it got there); `beyond`: the arc continued from either end, where q is 0, up to
+// the line of the chord (the same); `around`: the closed line at the reach.
+struct StraightenedLines {
+  struct Trace {
+    std::vector<Vec3> points;
+    Vec3 on = Vec3::Zero();   // the direction it goes on in, without end
+  };
+  std::array<Trace, 4> borders;   // start left, start right, end left, end right
+  std::array<Trace, 2> beyond;    // start, end
+  std::vector<Vec3> around;
+};
+
+StraightenedLines straightenedLines(const Vec3& v0, const Vec3& p1, const Vec3& v1, const SimpleDomain::ParameterOptions& options) {
+  const StraightenedArc<double> arc = straightened(v0, p1, v1, options);
+  StraightenedLines lines;
+  const Vec3 chord = v1 - v0;
+  const double length = chord.norm(), reach = arc.reach();
+  const Vec3 e1 = chord / length, e2 = left(e1);
+  const int kSteps = 48;
+  // A root of a function that rises through 0 between `low` and `high`.
+  const auto root = [](const auto& function, double low, double high) {
+    for (int i = 0; i < 60; ++i) {
+      const double middle = (low + high) / 2;
+      (function(middle) < 0 ? low : high) = middle;
+    }
+    return (low + high) / 2;
+  };
+  for (int k = 0; k < 2; ++k) {
+    const Vec3& end = k == 0 ? v0 : v1;
+    const double way = k == 0 ? -1.0 : 1.0;
+    // The borders: at the height y over the chord the point along the chord at which `past`
+    // of the end is 0 (it is within the chord's length of the end's perpendicular).
+    for (int half = 0; half < 2; ++half) {
+      StraightenedLines::Trace& trace = lines.borders[std::size_t(2 * k + half)];
+      const double up = half == 0 ? 1.0 : -1.0;
+      trace.on = up * e2;
+      trace.points.push_back(end);
+      for (int j = 1; j <= 4 * kSteps; ++j) {
+        const Vec3 base = end + e2 * (up * reach * j / kSteps);
+        const auto past = [&](double u) {
+          const Vec3 x = base + e1 * (way * u);
+          return arc.picture(x, arc.fade(x)).past[std::size_t(k)];
+        };
+        if (!(past(-length) < 0) || !(past(length) > 0)) { break; }
+        const Vec3 x = base + e1 * (way * root(past, -length, length));
+        trace.points.push_back(x);
+        if (!(arc.fade(x) > 0)) { break; }
+      }
+    }
+    // The arc continued: on the fibre sigma the point at which q is 0 with the lambda that
+    // is the fade there.
+    StraightenedLines::Trace& trace = lines.beyond[std::size_t(k)];
+    trace.on = way * e1;
+    trace.points.push_back(end);
+    for (int j = 1; j <= 4 * kSteps; ++j) {
+      const double sigma = (k == 0 ? 0.0 : 1.0) + way * (reach / length) * j / kSteps;
+      const double lambda = root([&](double mu) { return mu - arc.fade(arc.onFibre(sigma, mu)); }, 0.0, 1.0);
+      trace.points.push_back(arc.onFibre(sigma, lambda));
+      if (!(lambda > 1e-12)) { break; }
+    }
+  }
+  // The line at the reach: from the middle of the chord, the first place along every ray
+  // at which the distance of the arc as it is (lambda = 1) is the reach.
+  const Vec3 middle = (v0 + v1) / 2;
+  const int kRays = 144;
+  const double far = length + 4 * reach;
+  for (int j = 0; j < kRays; ++j) {
+    const double angle = 2 * 3.14159265358979323846 * j / kRays;
+    const Vec3 ray = e1 * std::cos(angle) + e2 * std::sin(angle);
+    const auto over = [&](double rho) { return arc.value(Vec3(middle + ray * rho), 1.0) - reach; };
+    if (!(over(0.0) < 0) || !(over(far) > 0)) { continue; }
+    // (The first crossing: by steps, then by halving.)
+    double low = 0.0, high = far;
+    for (int i = 1; i <= 64; ++i) {
+      const double rho = far * i / 64;
+      if (over(rho) > 0) {
+        high = rho;
+        break;
+      }
+      low = rho;
+    }
+    lines.around.push_back(middle + ray * root(over, low, high));
+  }
+  return lines;
+}
 
 }  // namespace
 
@@ -43,6 +139,12 @@ SimpleDomain::DistanceZone SimpleDomain::distanceZone(const Vec3& point, std::si
   if (options.distance == Distance::Euclidean) { return past_start ? Zone::StartCap : past_end ? Zone::EndCap : Zone::Arc; }
   if (t0[0] * t1[1] - t0[1] * t1[0] >= 0) {
     // Reversed.
+    if (options.reversed_distance == ReversedDistance::Straightened) {
+      if (!(t0.norm() > 0) || !(t1.norm() > 0)) { return Zone::Arc; }
+      const StraightenedArc<double> arc = straightened(v0, p1, v1, options);
+      const int beyond = arc.picture(p, arc.fade(p)).beyond();
+      return beyond == 0 ? Zone::StartCap : beyond == 1 ? Zone::EndCap : Zone::Arc;
+    }
     if (t0.dot(chord) < 0 || t1.dot(chord) < 0) { return Zone::Uncapped; }
     if (past_start && past_end) { return Zone::Overlap; }
     if (past_start) { return n0.dot(p - v0) < 0 ? Zone::StartOuter : Zone::StartInner; }
@@ -90,6 +192,29 @@ std::vector<SimpleDomain::ZoneSeparator> SimpleDomain::zoneSeparators(std::size_
   if (options.distance == Distance::Euclidean) {
     add(Separator::Kind::Line, v0, n0);
     add(Separator::Kind::Line, v1, n1);
+    return separators;
+  }
+  if (t0[0] * t1[1] - t0[1] * t1[0] >= 0 && options.reversed_distance == ReversedDistance::Straightened) {
+    // Reversed, in the picture in which it is straight: the borders of the two ends; and,
+    // within the sectors, the arc continued and the line at the reach.
+    const auto segment = [&](const Vec3& from, const Vec3& to, bool within) {
+      if (!((to - from).norm() > 0)) { return; }
+      Separator s;
+      s.kind = Separator::Kind::Segment;
+      s.from = mirrored(from);
+      s.to = mirrored(to);
+      s.direction = (s.to - s.from).normalized();
+      s.within = within;
+      separators.push_back(s);
+    };
+    const StraightenedLines lines = straightenedLines(v0, p1, v1, options);
+    const auto trace = [&](const StraightenedLines::Trace& line, bool within) {
+      for (std::size_t i = 0; i + 1 < line.points.size(); ++i) { segment(line.points[i], line.points[i + 1], within); }
+      add(Separator::Kind::Ray, line.points.back(), line.on, within);
+    };
+    for (const StraightenedLines::Trace& line : lines.borders) { trace(line, false); }
+    for (const StraightenedLines::Trace& line : lines.beyond) { trace(line, true); }
+    for (std::size_t i = 0; i < lines.around.size(); ++i) { segment(lines.around[i], lines.around[(i + 1) % lines.around.size()], true); }
     return separators;
   }
   if (t0[0] * t1[1] - t0[1] * t1[0] >= 0) {

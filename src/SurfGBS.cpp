@@ -238,6 +238,8 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::implicit_parameters = params.implicit_parameters;
   SurfGBS::implicit_distance = params.implicit_distance;
   SurfGBS::implicit_line_distance = params.implicit_line_distance;
+  SurfGBS::implicit_reversed_distance = params.implicit_reversed_distance;
+  SurfGBS::implicit_reversed_reach = params.implicit_reversed_reach;
   SurfGBS::implicit_reversed_cap = params.implicit_reversed_cap;
   SurfGBS::implicit_reversed_overlap = params.implicit_reversed_overlap;
   SurfGBS::implicit_reversed_seam = params.implicit_reversed_seam;
@@ -1118,7 +1120,8 @@ bool SurfGBS::simplify_domain(std::string* why)
   SimpleDomain::Options options;
   options.min_bulge = simple_domain_min_bulge;
   options.min_reverse_bulge = simple_domain_min_reverse_bulge;
-  options.repair_zone_nodes = implicit_reversed_overlap == SimpleDomain::ReversedOverlap::Quarters;
+  options.repair_zone_nodes = implicit_reversed_distance == SimpleDomain::ReversedDistance::Capped &&
+                              implicit_reversed_overlap == SimpleDomain::ReversedOverlap::Quarters;
   options.fit = simple_domain_fit;
   options.fit_iterations = simple_domain_fit_iterations;
   options.arc_length_samples = simple_domain_arc_samples;
@@ -1210,6 +1213,8 @@ SimpleDomain::ParameterOptions SurfGBS::implicit_parameter_options() const
   SimpleDomain::ParameterOptions options;
   options.distance = implicit_distance;
   options.line_distance = implicit_line_distance;
+  options.reversed_distance = implicit_reversed_distance;
+  options.reversed_reach = implicit_reversed_reach;
   options.reversed_cap = implicit_reversed_cap;
   options.reversed_overlap = implicit_reversed_overlap;
   options.reversed_seam = implicit_reversed_seam;

@@ -372,9 +372,36 @@ struct SimpleDomain {
     Smooth
   };
 
-  /// What the distance from a REVERSED parabola (Side::reversed), with
-  /// Distance::Algebraic or Radial, is beyond an end of the arc -- in the
-  /// half plane past the normal there. See doc/local-parameters.md.
+  /// The distance from a REVERSED parabola (Side::reversed), with
+  /// Distance::Algebraic or Radial. See doc/local-parameters.md.
+  enum class ReversedDistance {
+    /// After the note "Forditott parabola elek" (v1.3, 2026): between the
+    /// normals at the two ends of the arc q, its implicit equation over the
+    /// length of its gradient, and beyond them the caps of ReversedCap,
+    /// ReversedOverlap and ReversedSeam. It follows the Euclidean distance
+    /// from the arc, and so has that distance's ridge beyond the centres of
+    /// curvature of the arc, where it hardly grows: the blended s of the
+    /// neighbouring sides can stall or turn back there.
+    Capped,
+    /// The distance from a straight side (LineDistance::Smooth, with
+    /// ParameterOptions::line_blend_order, whatever line_distance is) in a
+    /// picture in which the arc is straight: every point is shifted along
+    /// the line through it across the mean of the two end tangents of the
+    /// arc, by what takes the arc to its chord, less with the distance from
+    /// the arc and not at all from ParameterOptions::reversed_reach on.
+    /// Beside the arc it is q as above, to the first order; beyond an end,
+    /// q blended into the distance from the end; beyond the reach the
+    /// distance from the chord as a straight side, exactly. No ridge, no
+    /// caps that overlap, no zone nodes (SimpleDomain::acceptable), and none
+    /// of ReversedCap, ReversedOverlap, ReversedSeam is read. Not for arcs
+    /// whose ends make more than about 50 degrees with their chord: of those
+    /// it is a valid distance (0 on the arc only), but not an even one.
+    Straightened
+  };
+
+  /// ReversedDistance::Capped: what the distance from a reversed parabola is
+  /// beyond an end of the arc -- in the half plane past the normal there.
+  /// See doc/local-parameters.md.
   enum class ReversedCap {
     /// As beyond the ends of the other sides: the distance of the arc
     /// blended into the distance from the end over the quarter turn from
@@ -392,7 +419,7 @@ struct SimpleDomain {
     Sinus
   };
 
-  /// How the distance from a reversed parabola is made of q, its implicit
+  /// ReversedDistance::Capped: how the distance from a reversed parabola is made of q, its implicit
   /// equation over the length of its gradient, and delta, how far the point
   /// is beyond the strip between the two ends of the arc, across the axis of
   /// the parabola (0 in the strip). In the strip it is q, and on the parabola
@@ -421,7 +448,7 @@ struct SimpleDomain {
     Power
   };
 
-  /// What the distance from a reversed parabola is where the caps of its two
+  /// ReversedDistance::Capped: what the distance from a reversed parabola is where the caps of its two
   /// ends overlap: beyond the point where the normals at the two ends meet.
   enum class ReversedOverlap {
     /// (1 - w) e0 + w e1 of the values of the two caps all over the overlap,
@@ -477,6 +504,19 @@ struct SimpleDomain {
   struct ParameterOptions {
     Distance distance = Distance::Radial;
     LineDistance line_distance = LineDistance::Smooth;
+    ReversedDistance reversed_distance = ReversedDistance::Capped;
+    /// ReversedDistance::Straightened: how far from the arc it still
+    /// matters, as a fraction of the length of its control polygon; from
+    /// 0.05 to 10 (other values: the nearer of the two). Beyond it the
+    /// distance is that of the chord. Never taken as less than what keeps
+    /// the picture from folding: 1.25 times the largest slope of the step of
+    /// line_blend_order (1.875 for order 2) times the largest shift, which
+    /// is about the height of the arc over its chord. Small: the arc is
+    /// felt next to itself only, and the iso-lines turn from following it to
+    /// following the chord within a short way; large: the ridge of the
+    /// Euclidean distance comes back (from about twice the distance at
+    /// which the normals of the two ends meet).
+    double reversed_reach = 0.75;
     ReversedCap reversed_cap = ReversedCap::Blend;
     ReversedOverlap reversed_overlap = ReversedOverlap::Normals;
     /// How q and delta make the distance from a reversed parabola: see
@@ -679,21 +719,26 @@ struct SimpleDomain {
     BeyondEnd,
     /// A parabola, where the distance is that of the arc as it is: for one
     /// that bulges into the domain, what is neither behind its chord nor in
-    /// a cap; for a reversed one, between the normals at its two ends. With
+    /// a cap; for a reversed one, between the normals at its two ends
+    /// (ReversedDistance::Straightened: between the borders of its two
+    /// ends, which leave the arc along those normals). With
     /// Distance::Euclidean (which goes by the nearest point, and has no such
     /// sectors): not past the normal at either end.
     Arc,
     /// A parabola that bulges into the domain, beyond its start or its end
     /// on the domain's side of the tangent there: the distance of the arc
     /// blended into the distance from the end. (With Distance::Euclidean:
-    /// past the normal at that end.)
+    /// past the normal at that end.) Also a reversed parabola with
+    /// ReversedDistance::Straightened, beyond the border of that end: q
+    /// blended into the distance from the end.
     StartCap,
     EndCap,
     /// A parabola that bulges into the domain: behind its chord, between the
     /// tangents at its two ends continued, where a distance from the chord
     /// is used.
     Behind,
-    /// A reversed parabola, beyond one of its ends only: within a quarter
+    /// A reversed parabola (ReversedDistance::Capped, as the next three),
+    /// beyond one of its ends only: within a quarter
     /// turn of the normal there (the cap of ReversedCap), or beyond that,
     /// behind the tangent (the Hermite interpolant).
     StartInner,
@@ -725,9 +770,12 @@ struct SimpleDomain {
     Vec3 from = Vec3::Zero(), direction = Vec3::Zero(), to = Vec3::Zero();
     /// Not a border between two of the sectors above: for a reversed
     /// parabola, one of the two lines along its axis through the ends of the
-    /// arc, beyond which delta sets in (ReversedSeam); for a straight side
-    /// with LineDistance::Smooth, its line beyond an end, where the blend
-    /// into the distance from the end is complete.
+    /// arc, beyond which delta sets in (ReversedSeam), or with
+    /// ReversedDistance::Straightened the closed line at the reach, outside
+    /// which the distance is that of the chord, and the arc continued beyond
+    /// its ends, where the blend into the distance from the end is complete;
+    /// for a straight side with LineDistance::Smooth, its line beyond an
+    /// end, where that blend is complete.
     bool within = false;
   };
   /// The separators of the sectors of distanceZone() for that curve (none

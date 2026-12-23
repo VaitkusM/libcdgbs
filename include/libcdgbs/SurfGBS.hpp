@@ -213,6 +213,12 @@ namespace libcdgbs {
         /// from the segment, which leaves the curvature of the patch with a
         /// jump along the perpendiculars through the ends of the side.
         SimpleDomain::LineDistance implicit_line_distance = SimpleDomain::LineDistance::Smooth;
+        /// See SimpleDomain::ReversedDistance, and
+        /// SimpleDomain::ParameterOptions::reversed_reach. With Straightened
+        /// the three options below are not read (nor is the simplified
+        /// domain repaired for zone nodes).
+        SimpleDomain::ReversedDistance implicit_reversed_distance = SimpleDomain::ReversedDistance::Capped;
+        double implicit_reversed_reach = 0.75;
         /// See SimpleDomain::ReversedCap.
         SimpleDomain::ReversedCap implicit_reversed_cap = SimpleDomain::ReversedCap::Blend;
         /// See SimpleDomain::ReversedOverlap. With Quarters the simplified
@@ -450,6 +456,8 @@ namespace libcdgbs {
     bool implicit_parameters = false;
     SimpleDomain::Distance implicit_distance = SimpleDomain::Distance::Radial;
     SimpleDomain::LineDistance implicit_line_distance = SimpleDomain::LineDistance::Smooth;
+    SimpleDomain::ReversedDistance implicit_reversed_distance = SimpleDomain::ReversedDistance::Capped;
+    double implicit_reversed_reach = 0.75;
     SimpleDomain::ReversedCap implicit_reversed_cap = SimpleDomain::ReversedCap::Blend;
     SimpleDomain::ReversedOverlap implicit_reversed_overlap = SimpleDomain::ReversedOverlap::Normals;
     SimpleDomain::ReversedSeam implicit_reversed_seam = SimpleDomain::ReversedSeam::Band;

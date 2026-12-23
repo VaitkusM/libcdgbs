@@ -223,8 +223,16 @@ beyond the centre of curvature of its apex, the pole of the radial distance
 (the focus) lies in the domain, and the continuation of the parabola beyond
 its ends, where the implicit equation vanishes too, curves into the domain.
 With `Algebraic` and with `Radial` alike, such a side therefore has a
-distance of its own (after the note *Fordított parabola élek*, v1.3, 2026,
-and the program it describes; `Euclidean` stays the Euclidean distance):
+distance of its own (`Euclidean` stays the Euclidean distance).
+`implicit_reversed_distance` (`--reversed-distance capped|straightened`,
+`SimpleDomain::ReversedDistance`) selects one of two:
+
+| Value | The distance |
+|---|---|
+| `Capped` (default) | After the note *Fordított parabola élek* (v1.3, 2026) and the program it describes: the implicit equation of the arc over its gradient between the normals at the ends, and caps beyond them. Described first, below |
+| `Straightened` | The distance from a straight side in a picture in which the arc is straight; from a chosen distance on, the distance from the chord. See [The straightened distance](#the-straightened-distance) |
+
+With `Capped`:
 
 - **Between the normals at its two ends** it is made of two things:
 
@@ -341,6 +349,87 @@ side towards its chord until it no longer does, as for a zone node. A piece
 that an h-width cuts off a deep arc can pass behind its own normal although
 the arc does not; such a piece has the distance `d` above everywhere, without
 caps, which is 0 on the piece and nowhere else.
+
+##### The straightened distance
+
+The capped distance follows the Euclidean distance from the arc, and with it
+has that distance's ridge. The normals of an arc that the domain is in the
+hollow of meet in the domain; beyond where they meet (the centres of
+curvature) the nearest point of the arc jumps from one part of it to another,
+and the distance hardly grows any more with the way from the side. The
+blended `s` of the two neighbours is a quotient of such distances: where one
+of them stalls, so does `s`, and it can turn back, which shows as a crease in
+the patch. A straight side has no such place, and far from the arc it makes
+no difference to the patch whether the side was an arc or its chord. So
+`Straightened` lets the arc matter next to itself only:
+
+- **The picture.** With `P0, P1, P2` the control points, `c = P2 - P0` the
+  chord, `a = P0 - 2 P1 + P2`, and `n` the mean of the two unit end tangents
+  (made a unit vector), `sigma(X) = n . (X - P0) / (n . c)` is 0 at the
+  start, 1 at the end and constant on the lines across `n`, the *fibres*.
+  On the arc `sigma = (1 - gamma) t + gamma t^2` with
+  `gamma = (l1 - l0) / (l1 + l0)`, `l0` and `l1` the lengths of the two legs
+  of the control polygon: `gamma` is below 1 in size, so every arc is a
+  graph over its fibres, with
+  `t = 2 sigma / ((1 - gamma) + sqrt((1 - gamma)^2 + 4 gamma sigma))`. The
+  map
+
+      Psi(X) = X + lambda B(sigma(X)) a_f,   B = t (1 - t),   a_f = a - gamma c
+
+  shifts every fibre along itself, and with `lambda = 1` takes the arc to its
+  chord. (For an arc with legs of one length the fibres run along the axis
+  and `B = sigma (1 - sigma)`. The lines along the axis are always fibres an
+  arc is a graph over, but an arc that is nearly straight and skew has its
+  axis nearly along itself.) Beyond the ends the arc is continued by its
+  tangents, not by the parabola: `B` goes over into the straight line with
+  the slope it has at the end, within 0.5 of `sigma`.
+- **The distance.** With `e1` along the chord and `e2` across it,
+  `f = e2 . (Psi(X) - P0)` and `q = f / |grad f|` (with `lambda` held
+  fixed). Beside the chord in the picture the distance is `|q|`: on the arc
+  `f` is an implicit equation of it, so this is the distance to the first
+  order, as `q` of the capped distance is. Beyond an end `v` it is, as for a
+  [straight side](#distances),
+
+      |q| (1 - w) + r w,    w = S(atan2(past, |q|) / (pi / 2)),
+
+  with `r` the distance from `v` as it is in the plane. `past` is how far
+  the point is beyond the border of that end, which leaves the end along the
+  normal of the arc there and then bends over to the fibre, staying within
+  half the chord of it: the borders of the two ends cannot meet, so there is
+  no overlap of caps to settle and no zone node.
+- **The fade.** `lambda = 1 - S(d1 / H)`, with `d1` the distance above with
+  `lambda = 1`. Beyond the *reach* `H` the value is the smooth distance from
+  the chord and nothing else. `H` is `implicit_reversed_reach`
+  (`--reversed-reach`, 0.75 by default, from 0.05 to 10) times the length
+  `l0 + l1` of the control polygon, and never less than `1.25 S'max |a_f| / 4`
+  (`S'max` the largest slope of the step, 1.875 for order 2; `|a_f| / 4` the
+  largest shift, about the height of the arc over its chord): with a smaller
+  reach the picture would fold over itself.
+
+`S` is the step of `implicit_line_blend_order`, and the distance is the
+smooth one whatever `implicit_line_distance` says. None of the options of
+the capped distance is read, and the domain is not repaired for zone nodes.
+
+What holds: the distance is 0 on the arc and nowhere else, with a gradient
+of length 1 on the arc; it is as many times continuously differentiable off
+the arc as the order of `S` says (twice by default); beyond the reach it is
+the distance from the chord exactly; and it is the same for the arc run the
+other way.
+
+What does not: the reach must be above the height of the arc (or the picture
+folds) and below about twice the distance at which the normals of the two
+ends meet (or the ridge is back), and for an arc whose ends make more than
+about 50 degrees with its chord there is no such reach. With the defaults,
+up to 30 degrees the distance is between 0.76 and 1.2 of the Euclidean
+distance from the arc everywhere; at 45 degrees between 0.69 and 1.28, and it
+no longer grows along every ray from an end; beyond that it stays a valid distance (between 0.3 and
+2.2 of the Euclidean one for the arcs tried, up to 75 degrees) but is not an
+even one. Such a side is better fitted flatter, or kept `Capped`. An arc that
+passes behind its own normals is repaired by `simplifyDomain` with either
+choice.
+
+The pieces that an [h-width](#h-widths-and-pullback) cuts off a reversed
+side are skew arcs of the same kind, and get the same distance.
 
 The `s` of a reversed side is always the blended `s`, whichever side
 parameter is chosen: the parameters along such a side (foot point,
@@ -708,6 +797,7 @@ parameters are in use, and `implicit_parameters_problem` why not.
   |---|---|---|
   | straight side | beside it; beyond its start; beyond its end | the perpendiculars through its two ends |
   | parabola that bulges into the domain | the arc as it is; the cap of its start, of its end; behind its chord | the normals at the ends into the domain, the tangents beyond the ends, the chord |
+  | reversed parabola, straightened | beside the arc; beyond its start; beyond its end | the borders of the two ends: polygons from the end, to both sides, that go on as the perpendiculars of the chord |
   | reversed parabola | between the normals at its ends; beyond its start within a quarter turn of the normal, and beyond that; the same at its end; beyond both ends | the normals at the ends (both ways), the tangents beyond the ends |
   | hole | one | none |
 
@@ -715,7 +805,10 @@ parameters are in use, and `implicit_parameters_problem` why not.
   distance goes by the nearest point); a reversed parabola that passes behind
   the normal at one of its own ends has one sector. Two more kinds of line are
   given, marked `within`: the lines along the axis of a reversed parabola
-  through the ends of its arc, beyond which `delta` sets in, and the line of a
+  through the ends of its arc, beyond which `delta` sets in (straightened:
+  the arc continued beyond its ends, on which the distance has become the
+  distance from the end, and the closed line at the reach, outside which the
+  distance is that of the chord), and the line of a
   straight side beyond its ends, on which the smooth line distance has become
   the distance from the end. The distance is smooth across all of them, to the
   order chosen; what changes is the formula.

@@ -100,9 +100,19 @@ void printUsage(const char* prog) {
         << "                          from its end beyond the end (twice continuously\n"
         << "                          differentiable), or the Euclidean distance from\n"
         << "                          the segment [smooth]\n"
-        << "  --reversed-cap blend | sinus\n"
+        << "  --reversed-distance capped | straightened\n"
         << "                          with --implicit alg or rad: the distance from a\n"
-        << "                          parabola that bulges out of the domain, beyond\n"
+        << "                          parabola that bulges out of the domain: its\n"
+        << "                          implicit equation with caps beyond its ends, or\n"
+        << "                          the distance from a straight side in a picture\n"
+        << "                          in which the arc is straight [capped]\n"
+        << "  --reversed-reach <x>    straightened: how far from the arc it matters,\n"
+        << "                          as a fraction of the length of its control\n"
+        << "                          polygon, 0.05 ... 10; beyond it the distance is\n"
+        << "                          that of the chord [0.75]\n"
+        << "  --reversed-cap blend | sinus\n"
+        << "                          capped: the distance from such a\n"
+        << "                          parabola, beyond\n"
         << "                          its ends: blended into the distance from the\n"
         << "                          end, as for the other sides, or the caps of the\n"
         << "                          note on such parabolas [blend]\n"
@@ -362,6 +372,7 @@ int main(int argc, char* argv[]) {
         {"--cut-fade-order", &cut_fade_order},
         {"--delta-power", &delta_power},
         {"--seam-band", &params.implicit_reversed_band},
+        {"--reversed-reach", &params.implicit_reversed_reach},
         {"--merge-angle", &params.merge_angle_tolerance},
         {"--min-bulge", &params.simple_domain_min_bulge},
         {"--min-reverse-bulge", &params.simple_domain_min_reverse_bulge},
@@ -572,6 +583,18 @@ int main(int argc, char* argv[]) {
             else if (value == "quarters") { params.implicit_reversed_overlap = ReversedOverlap::Quarters; }
             else {
                 std::cerr << "Error: --reversed-overlap needs normals or quarters" << std::endl;
+                return 1;
+            }
+            ++i;
+            continue;
+        }
+        if (arg == "--reversed-distance") {
+            const std::string value = i + 1 < argc ? argv[i + 1] : "";
+            using ReversedDistance = libcdgbs::SimpleDomain::ReversedDistance;
+            if (value == "capped") { params.implicit_reversed_distance = ReversedDistance::Capped; }
+            else if (value == "straightened") { params.implicit_reversed_distance = ReversedDistance::Straightened; }
+            else {
+                std::cerr << "Error: --reversed-distance needs capped or straightened" << std::endl;
                 return 1;
             }
             ++i;
