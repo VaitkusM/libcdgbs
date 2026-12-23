@@ -240,6 +240,8 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::implicit_line_distance = params.implicit_line_distance;
   SurfGBS::implicit_reversed_cap = params.implicit_reversed_cap;
   SurfGBS::implicit_reversed_overlap = params.implicit_reversed_overlap;
+  SurfGBS::implicit_reversed_seam = params.implicit_reversed_seam;
+  SurfGBS::implicit_reversed_band = params.implicit_reversed_band;
   SurfGBS::implicit_reversed_delta_power = params.implicit_reversed_delta_power;
   SurfGBS::implicit_pullback = params.implicit_pullback;
   SurfGBS::implicit_side_parameter = params.implicit_side_parameter;
@@ -1210,6 +1212,8 @@ SimpleDomain::ParameterOptions SurfGBS::implicit_parameter_options() const
   options.line_distance = implicit_line_distance;
   options.reversed_cap = implicit_reversed_cap;
   options.reversed_overlap = implicit_reversed_overlap;
+  options.reversed_seam = implicit_reversed_seam;
+  options.reversed_band = implicit_reversed_band;
   options.reversed_delta_power = implicit_reversed_delta_power;
   options.pullback = implicit_pullback;
   options.side_parameter = implicit_side_parameter;

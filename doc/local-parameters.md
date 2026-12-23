@@ -226,32 +226,41 @@ With `Algebraic` and with `Radial` alike, such a side therefore has a
 distance of its own (after the note *Fordított parabola élek*, v1.3, 2026,
 and the program it describes; `Euclidean` stays the Euclidean distance):
 
-- **Between the normals at its two ends**:
+- **Between the normals at its two ends** it is made of two things:
 
-      d = (q^p + delta^p)^(1/p),    q = f / |grad f|
+      q = f / |grad f|    and    delta
 
   `f(X) = (a_perp . e)^2 + D (b_perp . e)` with `e = X - v0`,
   `D = a_perp . b` is the implicit equation of the arc `v0 + b t + a t^2`.
   `q` is the distance to the first order next to the arc, so no scale is
   fitted, and the gradient vanishes nowhere. `delta` is how far the point
   is, across the axis of the parabola, beyond the strip between the two
-  ends of the arc (0 between the normals, on the side of the domain): it
-  keeps the distance from vanishing on the parabola continued, where
-  `d = delta` whatever `p` is. `p` is `implicit_reversed_delta_power`
-  (`--delta-power`): 2, 4 (the default), 6 or 8; other values count as the
-  nearest of these, an odd one as the even one above it. With 2, the note's
-  `sqrt(q^2 + delta^2)`, the second derivative of the distance jumps across
-  the two lines along the axis through the ends of the arc, where `delta`
-  sets in -- and these lines run through the caps below. With `p` the
-  distance is `p - 1` times continuously differentiable there; an even `p`
-  keeps it smooth through the parabola continued (`q^p` is a power of
-  `f^2`). The price is in the shape of the level lines off the strip, which
-  are rounder with 2: with 4 the values there lie between 0.84 and 1 times
-  the note's. On `DoubleVB.gbs` this lets the blended `s` of the U-shaped
-  side between two reversed parabolas stall a little more (its deviation is
-  0.149 with 4, 0.142 with 2), enough for the
-  [re-parameterization](#re-parameterizing-s) of that side to miss its
-  tolerance with 4 where it meets it with 2.
+  ends of the arc (0 between the normals, on the side of the domain). In
+  the strip the distance is `q`; on the parabola continued, where `q` is 0,
+  it is `delta`, which is what `delta` is for. The note has
+  `rho = sqrt(q^2 + delta^2)`. Its second derivative jumps across the two
+  lines along the axis through the ends of the arc, where `delta` sets in,
+  and these lines run through the caps below, so through the domain.
+  `implicit_reversed_seam` (`--reversed-seam band|power`,
+  `SimpleDomain::ReversedSeam`) selects one of two:
+
+  | Value | Distance off the strip |
+  |---|---|
+  | `Band` (default) | `rho`, but next to the two lines `q + (rho - q) S(theta / band)` for `theta = atan2(delta, q)` below `band` = `implicit_reversed_band` (`--seam-band`, 15 degrees; 1 to 90). Flat where `delta` sets in (the order of `S` plus two times continuously differentiable), as smooth as the order of `S` where the band ends, the note's `rho` beyond |
+  | `Power` | `(q^p + delta^p)^(1/p)` with `p` = `implicit_reversed_delta_power` (`--delta-power`: 2, 4, 6 or 8; 4 by default; other values count as the nearest of these, an odd one as the even one above). 2 is `rho`. An even `p` above it is `p - 1` times continuously differentiable where `delta` sets in, and smooth through the parabola continued |
+
+  Both remove the jump; they differ in how far from the lines they change
+  the note's distance. With a power above 2 the distance hardly depends on
+  the smaller of `q` and `delta` *anywhere* (its level lines are squarer
+  all over), so a side seen from beyond its end counts nearly the same
+  along a whole stretch, and the blended `s` of its neighbours can stall.
+  On `DoubleVB.gbs`, at the weak spot of the U-shaped side between two
+  reversed parabolas, the patch all but folds with `p = 4`: the area
+  element `|du x dv|` there is 0.0007 against 0.089 with the note's
+  distance. The band confines the change to a wedge next to the lines; with
+  15 degrees the same spot has 0.098. (Within the band the second
+  derivative makes up for the jump it no longer has by a bump; the narrower
+  the band the nearer the note's distance, and the steeper the bump.)
 - **Beyond an end `v`** (past the normal there: the *cap* of `v`), with `r`
   the distance from `v` and `alpha` the angle from the normal into the
   domain towards the tangent that leaves the arc. `implicit_reversed_cap`
@@ -310,7 +319,7 @@ and the program it describes; `Euclidean` stays the Euclidean distance):
 `implicit_parabola_blend_order` (2, the quintic, is the note's).
 
 With the defaults the distance is twice continuously differentiable off the
-arc. The note's own distance is `Sinus`, `Quarters` and the power 2.
+arc. The note's own distance is `Sinus`, `Quarters` and `Power` with 2.
 
 **Arcs that pass behind their own normals.** All of this takes what is past
 the normal line of an end as beyond that end of the arc. An arc that turns by

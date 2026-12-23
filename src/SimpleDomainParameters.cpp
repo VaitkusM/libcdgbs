@@ -483,10 +483,26 @@ int deltaPower(int power) {
   return p + p % 2;
 }
 
+// How ReversedParabola makes its distance of q and delta: what
+// SimpleDomain::ReversedSeam and the options that go with it say.
+struct ReversedSeamOptions {
+  bool by_band = true;
+  double band = 15.0 * kPi / 180;  // in radians
+  int power = 4;                   // 2, 4, 6 or 8
+  int order = 2;                   // of the step of the band
+
+  ReversedSeamOptions() = default;
+  explicit ReversedSeamOptions(const SimpleDomain::ParameterOptions& options)
+      : by_band(options.reversed_seam == SimpleDomain::ReversedSeam::Band),
+        band(std::clamp(std::isnan(options.reversed_band) ? 15.0 : options.reversed_band, 1.0, 90.0) * kPi / 180),
+        power(deltaPower(options.reversed_delta_power)),
+        order(options.parabola_blend_order) {}
+};
+
 // The distance of a reversed parabola as it is between the normals at its
-// two ends (zone 0), a function of the whole plane:
+// two ends (zone 0), a function of the whole plane, made of
 //
-//     d = (q^p + delta^p)^(1 / p),    q = f / |grad f|
+//     q = f / |grad f|    and    delta
 //
 // f(X) = (a_perp . e)^2 + D (b_perp . e), e = X - v0, D = a_perp . b is the
 // implicit equation of the arc v0 + b t + a t^2; f / |grad f| is the
@@ -494,15 +510,22 @@ int deltaPower(int power) {
 // the gradient vanishes nowhere. delta is how far X is, across the axis of
 // the parabola, beyond the strip between the two ends of the arc: it is
 // what keeps the distance from vanishing on the parabola continued, where
-// d = delta whatever p is. p = 2 is the note's; with an even p the distance
-// is smooth through the parabola continued (q^p is a power of f^2) and
-// p - 1 times continuously differentiable where delta sets in.
+// the distance is delta. In the strip the distance is q. Off it
+// (SimpleDomain::ReversedSeam):
+//
+//  - Band: rho = sqrt(q^2 + delta^2), the note's value, but for
+//    theta = atan2(delta, q) below the band q + (rho - q) S(theta / band).
+//    The second derivative of rho jumps where delta sets in; this is flat
+//    there, and rho from the end of the band on.
+//  - Power: (q^p + delta^p)^(1 / p). p = 2 is rho; an even p above it is
+//    p - 1 times differentiable where delta sets in and smooth through the
+//    parabola continued (q^p is a power of f^2).
 struct ReversedParabola {
   Vec2 v0, ap, bp, across;
   double D, apap, apbp, bpbp, low, high;
-  int power;  // p: 2, 4, 6 or 8
+  ReversedSeamOptions seam;
 
-  ReversedParabola(const Parabola& edge, int delta_power) : power(deltaPower(delta_power)) {
+  ReversedParabola(const Parabola& edge, const ReversedSeamOptions& seam_options) : seam(seam_options) {
     v0 = edge[0].head<2>();
     const Vec2 v1 = edge[2].head<2>(), p1 = edge[1].head<2>();
     const Vec2 a = v0 - 2.0 * p1 + v1, b = 2.0 * (p1 - v0);
@@ -528,8 +551,13 @@ struct ReversedParabola {
     // (Between the two lines: the size of f / |grad f| as it is.)
     const double delta = x < low ? low - x : x > high ? x - high : 0.0;
     if (!(delta > 0)) { return q; }
-    if (power == 2) { return std::sqrt(q * q + delta * delta); }
-    return std::pow(std::pow(q, power) + std::pow(delta, power), 1.0 / power);
+    if (seam.by_band) {
+      const double rho = std::sqrt(q * q + delta * delta), theta = std::atan2(delta, q);
+      if (!(theta < seam.band)) { return rho; }
+      return q + (rho - q) * smoothStep<double>(theta / seam.band, seam.order);
+    }
+    if (seam.power == 2) { return std::sqrt(q * q + delta * delta); }
+    return std::pow(std::pow(q, seam.power) + std::pow(delta, seam.power), 1.0 / seam.power);
   }
 
   // The distance on the circle of radius r about v, as a function of the
@@ -561,13 +589,27 @@ struct ReversedParabola {
       delta1 = x1;
       delta2 = x2;
     }
-    if (power == 2 || !(delta > 0)) {
+    if (seam.by_band || seam.power == 2 || !(delta > 0)) {
+      // rho = sqrt(Q + delta^2) (q itself in the strip).
       const double E = Q + delta * delta, E1 = Q1 + 2 * delta * delta1, E2 = Q2 + 2 * delta1 * delta1 + 2 * delta * delta2;
-      const double d = std::sqrt(E);
-      if (!(d > 0)) { return {0.0, 0.0, 0.0}; }
-      return {d, E1 / (2 * d), E2 / (2 * d) - E1 * E1 / (4 * d * d * d)};
+      const double rho = std::sqrt(E);
+      if (!(rho > 0)) { return {0.0, 0.0, 0.0}; }
+      const double rho1 = E1 / (2 * rho), rho2 = E2 / (2 * rho) - E1 * E1 / (4 * rho * rho * rho);
+      const double q = std::sqrt(Q);
+      const double theta = seam.by_band && delta > 0 && q > 0 ? std::atan2(delta, q) : seam.band;
+      if (!(theta < seam.band)) { return {rho, rho1, rho2}; }
+      // In the band: q + (rho - q) S(theta / band).
+      const double q1 = Q1 / (2 * q), q2 = Q2 / (2 * q) - Q1 * Q1 / (4 * q * q * q);
+      const double cross = q * delta1 - delta * q1;                    // theta' = cross / E
+      const double theta1 = cross / E;
+      const double theta2 = ((q * delta2 - delta * q2) * E - cross * E1) / (E * E);
+      const std::array<double, 3> S = smoothStepDerivatives<double>(theta / seam.band, seam.order);
+      const double u1 = theta1 / seam.band, u2 = theta2 / seam.band;
+      return {q + (rho - q) * S[0], q1 + (rho1 - q1) * S[0] + (rho - q) * S[1] * u1,
+              q2 + (rho2 - q2) * S[0] + 2 * (rho1 - q1) * S[1] * u1 + (rho - q) * (S[2] * u1 * u1 + S[1] * u2)};
     }
     // E = Q^k + delta^p, k = p / 2 (Q = q^2), and d = E^(1 / p).
+    const int power = seam.power;
     const int k = power / 2;
     const double Qk2 = std::pow(Q, k - 2), Qk1 = Qk2 * Q;
     const double P = Qk1 * Q, P1 = k * Qk1 * Q1, P2 = k * (k - 1) * Qk2 * Q1 * Q1 + k * Qk1 * Q2;
@@ -630,8 +672,8 @@ struct ReversedParabola {
 // itself there, where a cap does not vanish; it has the distance between
 // the normals everywhere, without caps. (simplifyDomain() leaves no side
 // like that; a piece that an h-width cuts off a side can be one.)
-double reversedParabolaDistance(const Vec3& p, const Parabola& edge, int order, bool sinus, bool by_normals, int delta_power) {
-  const ReversedParabola curve(edge, delta_power);
+double reversedParabolaDistance(const Vec3& p, const Parabola& edge, int order, bool sinus, bool by_normals, const ReversedSeamOptions& seam) {
+  const ReversedParabola curve(edge, seam);
   const Vec2 X = p.head<2>(), v0 = edge[0].head<2>(), p1 = edge[1].head<2>(), v1 = edge[2].head<2>();
   const Vec2 T0 = p1 - v0, T1 = v1 - p1;
   const Vec2 h = v1 - v0;
@@ -724,7 +766,7 @@ double sideDistance(const Vec3& p, const EdgeCurve& curve, const SimpleDomain::P
   // (A parabola that bulges out of the domain has a distance of its own, whichever of the two is chosen.)
   if (isReversed(parabola)) {
     return reversedParabolaDistance(p, parabola, options.parabola_blend_order, options.reversed_cap == SimpleDomain::ReversedCap::Sinus,
-                                    options.reversed_overlap == SimpleDomain::ReversedOverlap::Normals, options.reversed_delta_power);
+                                    options.reversed_overlap == SimpleDomain::ReversedOverlap::Normals, ReversedSeamOptions(options));
   }
   return tomiParabolaDistance(p, parabola, distance == SimpleDomain::Distance::Radial, options.parabola_blend_order);
 }

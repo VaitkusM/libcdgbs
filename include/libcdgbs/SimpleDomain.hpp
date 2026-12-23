@@ -392,6 +392,34 @@ struct SimpleDomain {
     Sinus
   };
 
+  /// How the distance from a reversed parabola is made of q, its implicit
+  /// equation over the length of its gradient, and delta, how far the point
+  /// is beyond the strip between the two ends of the arc, across the axis of
+  /// the parabola (0 in the strip). In the strip it is q, and on the parabola
+  /// continued, where q is 0, delta: that is what delta is for. The note has
+  /// sqrt(q^2 + delta^2), whose second derivative jumps on the two lines
+  /// where delta sets in -- lines that run through the caps, and so through
+  /// the domain.
+  enum class ReversedSeam {
+    /// The note's value rho = sqrt(q^2 + delta^2) everywhere but in a band
+    /// next to the two lines, where it is blended into q:
+    /// d = q + (rho - q) S(theta / band), theta = atan2(delta, q), for
+    /// theta below ParameterOptions::reversed_band; S the step of
+    /// ParameterOptions::parabola_blend_order. Smooth where delta sets in
+    /// (the order of S plus two times differentiable), as differentiable
+    /// as the order of S where the band ends, and the note's distance
+    /// beyond.
+    Band,
+    /// d = (q^p + delta^p)^(1 / p) with p of
+    /// ParameterOptions::reversed_delta_power. 2 is the note's. With an
+    /// even p above it the distance is p - 1 times differentiable where
+    /// delta sets in, but it then hardly depends on the smaller of q and
+    /// delta anywhere, not only next to the lines: the blended s of
+    /// neighbouring sides can stall where a side is seen from beyond its
+    /// end (doc/local-parameters.md).
+    Power
+  };
+
   /// What the distance from a reversed parabola is where the caps of its two
   /// ends overlap: beyond the point where the normals at the two ends meet.
   enum class ReversedOverlap {
@@ -450,14 +478,14 @@ struct SimpleDomain {
     LineDistance line_distance = LineDistance::Smooth;
     ReversedCap reversed_cap = ReversedCap::Blend;
     ReversedOverlap reversed_overlap = ReversedOverlap::Normals;
-    /// The distance from a reversed parabola is (q^p + delta^p)^(1 / p),
-    /// with q the implicit equation over the length of its gradient and
-    /// delta how far the point is beyond the strip between the two ends of
-    /// the arc, across the axis of the parabola: this is p. Even, from 2 to
-    /// 8 (other values: the nearest of these, an odd one the even one above
-    /// it). 2 is the note's, whose second derivative jumps where delta sets
-    /// in; with p the distance is p - 1 times continuously differentiable
-    /// there. On the parabola continued it is delta whatever p is.
+    /// How q and delta make the distance from a reversed parabola: see
+    /// ReversedSeam.
+    ReversedSeam reversed_seam = ReversedSeam::Band;
+    /// ReversedSeam::Band: the angle of the band, in degrees; from 1 to 90
+    /// (other values: the nearer of the two).
+    double reversed_band = 15.0;
+    /// ReversedSeam::Power: p. Even, from 2 to 8 (other values: the nearest
+    /// of these, an odd one the even one above it). 2 is the note's.
     int reversed_delta_power = 4;
     SideParameter side_parameter = SideParameter::Blended;
     /// See SideParameter::Foot; 0 or more (0: t is clamped, which leaves a

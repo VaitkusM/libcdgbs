@@ -112,9 +112,15 @@ void printUsage(const char* prog) {
         << "                          note, by quarters, with which a parabola that\n"
         << "                          has a zone node in the domain is pulled towards\n"
         << "                          its chord [normals]\n"
-        << "  --delta-power <p>       ... and the power p of its distance\n"
-        << "                          (q^p + delta^p)^(1/p): 2 (the note's), 4, 6 or\n"
-        << "                          8 [4]\n"
+        << "  --reversed-seam band | power\n"
+        << "                          ... and how its distance is made of q, its\n"
+        << "                          implicit equation over the gradient, and delta,\n"
+        << "                          how far the point is beyond the strip of the\n"
+        << "                          arc: sqrt(q^2 + delta^2), blended into q in a\n"
+        << "                          band next to the strip, or (q^p + delta^p)^(1/p)\n"
+        << "                          [band]\n"
+        << "  --seam-band <degrees>   the angle of that band, 1 ... 90 [15]\n"
+        << "  --delta-power <p>       that p: 2 (the note's distance), 4, 6 or 8 [4]\n"
         << "  --pullback <x>          with --implicit and h-widths: bring the far\n"
         << "                          sides nearer with the distance from a side\n"
         << "                          (not the drawback of the blends) [2]\n"
@@ -355,6 +361,7 @@ int main(int argc, char* argv[]) {
         {"--parabola-order", &parabola_order},
         {"--cut-fade-order", &cut_fade_order},
         {"--delta-power", &delta_power},
+        {"--seam-band", &params.implicit_reversed_band},
         {"--merge-angle", &params.merge_angle_tolerance},
         {"--min-bulge", &params.simple_domain_min_bulge},
         {"--min-reverse-bulge", &params.simple_domain_min_reverse_bulge},
@@ -565,6 +572,18 @@ int main(int argc, char* argv[]) {
             else if (value == "quarters") { params.implicit_reversed_overlap = ReversedOverlap::Quarters; }
             else {
                 std::cerr << "Error: --reversed-overlap needs normals or quarters" << std::endl;
+                return 1;
+            }
+            ++i;
+            continue;
+        }
+        if (arg == "--reversed-seam") {
+            const std::string value = i + 1 < argc ? argv[i + 1] : "";
+            using ReversedSeam = libcdgbs::SimpleDomain::ReversedSeam;
+            if (value == "band") { params.implicit_reversed_seam = ReversedSeam::Band; }
+            else if (value == "power") { params.implicit_reversed_seam = ReversedSeam::Power; }
+            else {
+                std::cerr << "Error: --reversed-seam needs band or power" << std::endl;
                 return 1;
             }
             ++i;

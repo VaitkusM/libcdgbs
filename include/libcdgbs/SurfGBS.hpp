@@ -220,7 +220,11 @@ namespace libcdgbs {
         /// (SimpleDomain::Options::repair_zone_nodes), whatever the local
         /// parameters are.
         SimpleDomain::ReversedOverlap implicit_reversed_overlap = SimpleDomain::ReversedOverlap::Normals;
-        /// See SimpleDomain::ParameterOptions::reversed_delta_power.
+        /// See SimpleDomain::ReversedSeam, and
+        /// SimpleDomain::ParameterOptions::reversed_band (degrees) and
+        /// reversed_delta_power.
+        SimpleDomain::ReversedSeam implicit_reversed_seam = SimpleDomain::ReversedSeam::Band;
+        double implicit_reversed_band = 15.0;
         int implicit_reversed_delta_power = 4;
         /// See SimpleDomain::ParameterOptions::pullback (not the drawback
         /// of the blends).
@@ -448,6 +452,8 @@ namespace libcdgbs {
     SimpleDomain::LineDistance implicit_line_distance = SimpleDomain::LineDistance::Smooth;
     SimpleDomain::ReversedCap implicit_reversed_cap = SimpleDomain::ReversedCap::Blend;
     SimpleDomain::ReversedOverlap implicit_reversed_overlap = SimpleDomain::ReversedOverlap::Normals;
+    SimpleDomain::ReversedSeam implicit_reversed_seam = SimpleDomain::ReversedSeam::Band;
+    double implicit_reversed_band = 15.0;
     int implicit_reversed_delta_power = 4;
     double implicit_pullback = 2.0;
     SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;

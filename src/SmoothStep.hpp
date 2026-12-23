@@ -4,6 +4,7 @@
 // (SimpleDomain::ParameterOptions: line_blend_order, parabola_blend_order,
 // cut_fade_order).
 
+#include <array>
 #include <algorithm>
 #include <cmath>
 
@@ -49,6 +50,31 @@ T smoothStep(const T& t, int order) {
     sum = sum * t + c;
   }
   return pow(t, k + 1) * sum;
+}
+
+/// The step with its first and second derivatives: S_k(t), S_k'(t), S_k''(t).
+template <class T>
+std::array<T, 3> smoothStepDerivatives(const T& t, int order) {
+  using std::pow;
+  const int k = blendOrder(order);
+  // (The upper half by the symmetry, as the step itself.)
+  if (t > 0.5) {
+    const std::array<T, 3> mirrored = smoothStepDerivatives<T>(T(1 - t), order);
+    return {T(1 - mirrored[0]), mirrored[1], T(-mirrored[2])};
+  }
+  const auto binomial = [](int n, int m) {
+    double c = 1.0;
+    for (int i = 1; i <= m; ++i) { c = c * double(n - m + i) / double(i); }
+    return c;
+  };
+  // Term j of the step is c_j t^(k + 1 + j): its derivatives, by Horner.
+  T first = T(0.0), second = T(0.0);
+  for (int j = k; j >= 0; --j) {
+    const double c = (j % 2 == 0 ? 1.0 : -1.0) * binomial(k + j, j) * binomial(2 * k + 1, k - j);
+    first = first * t + c * double(k + 1 + j);
+    second = second * t + c * double((k + 1 + j) * (k + j));
+  }
+  return {smoothStep<T>(t, order), T(pow(t, k) * first), T(pow(t, k - 1) * second)};
 }
 
 } // namespace libcdgbs

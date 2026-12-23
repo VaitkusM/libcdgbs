@@ -2278,18 +2278,23 @@ void testReversed() {
           "reversed distance: the caps are blended by default");
     check(SimpleDomain::ParameterOptions().reversed_overlap == Overlap::Normals && SurfGBS::InputParams().implicit_reversed_overlap == Overlap::Normals,
           "reversed distance: the overlap is by the normals by default");
+    using Seam = SimpleDomain::ReversedSeam;
+    check(SimpleDomain::ParameterOptions().reversed_seam == Seam::Band && SurfGBS::InputParams().implicit_reversed_seam == Seam::Band &&
+              SimpleDomain::ParameterOptions().reversed_band == 15.0 && SurfGBS::InputParams().implicit_reversed_band == 15.0,
+          "reversed distance: the seam is closed by a band of 15 degrees by default");
     check(SimpleDomain::ParameterOptions().reversed_delta_power == 4 && SurfGBS::InputParams().implicit_reversed_delta_power == 4,
-          "reversed distance: the power is 4 by default");
+          "reversed distance: the power, where it is chosen, is 4");
     // The variants: the defaults; the caps of the note; the overlap and the power of the note
     // (with which the domain is repaired for zone nodes); all three, which is the note's distance.
     struct Variant {
         const char* name;
         Cap cap;
         Overlap overlap;
-        int power;
+        int power;  // 0: the band
     };
-    const std::vector<Variant> variants{{"", Cap::Blend, Overlap::Normals, 4},
-                                        {", sinus caps", Cap::Sinus, Overlap::Normals, 6},
+    const std::vector<Variant> variants{{"", Cap::Blend, Overlap::Normals, 0},
+                                        {", sinus caps, power 6", Cap::Sinus, Overlap::Normals, 6},
+                                        {", power 4", Cap::Blend, Overlap::Normals, 4},
                                         {", overlap by quarters, power 2", Cap::Blend, Overlap::Quarters, 2},
                                         {", as in the note", Cap::Sinus, Overlap::Quarters, 2}};
     for (const Shape& given_shape : shapes) {
@@ -2337,7 +2342,10 @@ void testReversed() {
             SimpleDomain::ParameterOptions radial, algebraic, euclidean;
             radial.reversed_cap = algebraic.reversed_cap = euclidean.reversed_cap = cap;
             radial.reversed_overlap = algebraic.reversed_overlap = euclidean.reversed_overlap = variant.overlap;
-            radial.reversed_delta_power = algebraic.reversed_delta_power = euclidean.reversed_delta_power = variant.power;
+            if (variant.power > 0) {
+                radial.reversed_seam = algebraic.reversed_seam = euclidean.reversed_seam = Seam::Power;
+                radial.reversed_delta_power = algebraic.reversed_delta_power = euclidean.reversed_delta_power = variant.power;
+            }
             algebraic.distance = Distance::Algebraic;
             euclidean.distance = Distance::Euclidean;
             check(radial.distance == Distance::Radial, name + ": the radial distance is the default");
@@ -2449,7 +2457,8 @@ void testReversed() {
             SimpleDomain::ParameterOptions foot, confocal, bezier, shepard;
             foot.reversed_cap = confocal.reversed_cap = bezier.reversed_cap = shepard.reversed_cap = cap;
             foot.reversed_overlap = confocal.reversed_overlap = bezier.reversed_overlap = shepard.reversed_overlap = variant.overlap;
-            foot.reversed_delta_power = confocal.reversed_delta_power = bezier.reversed_delta_power = shepard.reversed_delta_power = variant.power;
+            foot.reversed_seam = confocal.reversed_seam = bezier.reversed_seam = shepard.reversed_seam = radial.reversed_seam;
+            foot.reversed_delta_power = confocal.reversed_delta_power = bezier.reversed_delta_power = shepard.reversed_delta_power = radial.reversed_delta_power;
             foot.side_parameter = Side::Foot;
             confocal.side_parameter = Side::Confocal;
             bezier.side_parameter = Side::ConfocalBezier;
@@ -2576,70 +2585,130 @@ void testReversedVariants() {
         }
     }
 
-    // The power. Across the line through an end of the arc along the axis of the parabola,
-    // where delta sets in: with the power 2 the second derivative of the distance jumps, with
-    // 4 it does not. (The arc of the pentagon: that line runs into the domain.) Inside the
-    // strip between the two lines the power changes nothing.
+    // The seam. Across the line through an end of the arc along the axis of the parabola,
+    // where delta sets in: with the note's sqrt(q^2 + delta^2) (the power 2) the second
+    // derivative of the distance jumps; with the band, and with the power 4, it does not.
+    // (The arc of the pentagon: that line runs into the domain.) In the strip between the two
+    // lines none of them changes anything, and beyond its band the band is the note's.
     {
+        using Seam = SimpleDomain::ReversedSeam;
         const SimpleDomain shape = domainOf(pentagon, Vec3(4, -5, 0));
-        check(shape.acceptable(0, false), "power: an arc that does not pass behind its normals");
+        check(shape.acceptable(0, false), "seam: an arc that does not pass behind its normals");
         const auto& arc = shape.sides[0].points;
         const Vec3 axis = (arc[0] - 2 * arc[1] + arc[2]).normalized(), across(-axis[1], axis[0], 0);
+        const auto seamOf = [](Cap cap, int power, double band = 15.0) {
+            SimpleDomain::ParameterOptions options;
+            options.reversed_cap = cap;
+            options.reversed_seam = power > 0 ? Seam::Power : Seam::Band;
+            if (power > 0) { options.reversed_delta_power = power; }
+            options.reversed_band = band;
+            return options;
+        };
         for (const Cap cap : {Cap::Blend, Cap::Sinus}) {
-            const std::string name = std::string("power, ") + (cap == Cap::Blend ? "blended caps" : "sinus caps");
+            const std::string name = std::string("seam, ") + (cap == Cap::Blend ? "blended caps" : "sinus caps");
             // (For the sinus cap: the place where the point that the cap evaluates crosses the line.)
-            std::array<double, 3> jump{0.0, 0.0, 0.0};
-            const int powers[3] = {2, 4, 6};
-            for (int k = 0; k < 3; ++k) {
-                SimpleDomain::ParameterOptions options;
-                options.reversed_cap = cap;
-                options.reversed_delta_power = powers[k];
-                for (const double along : {6.0, 9.0, 12.0}) {
-                    for (const int end : {0, 2}) {
-                        // Scan across the line, finely, for the largest change of the second difference from
-                        // one place to the next: a jump of the second derivative shows in full, what
-                        // it does otherwise by the third derivative times the step.
-                        const Vec3 on_line = arc[std::size_t(end)] + along * axis;
-                        const double step = 2e-3;
-                        std::vector<double> second;
-                        for (int i = -300; i <= 300; ++i) {
-                            const Vec3 q = on_line + (i * 0.004) * across;
-                            second.push_back((distanceOf(shape, q + step * across, options) - 2 * distanceOf(shape, q, options) +
-                                              distanceOf(shape, q - step * across, options)) / (step * step));
+            // The note's, the band, the powers 4 and 6. Scanned across the line for the largest
+            // change of the second difference from one place to the next, with a step and with
+            // a quarter of it: a jump of the second derivative shows in full with both; what the
+            // second derivative does otherwise shows by the third derivative times the step, a
+            // quarter as much with the finer one. (A jump can fall between two places of the
+            // scan or on one, so "in full" is between a half and all of it.)
+            std::array<std::array<double, 2>, 4> jump{};
+            const int powers[4] = {2, 0, 4, 6};
+            for (int k = 0; k < 4; ++k) {
+                const SimpleDomain::ParameterOptions options = seamOf(cap, powers[k]);
+                for (int fine = 0; fine < 2; ++fine) {
+                    const double spacing = fine ? 0.001 : 0.004, step = spacing / 2;
+                    for (const double along : {6.0, 9.0, 12.0}) {
+                        for (const int end : {0, 2}) {
+                            const Vec3 on_line = arc[std::size_t(end)] + along * axis;
+                            std::vector<double> second;
+                            const int count = int(1.2 / spacing);
+                            for (int i = -count; i <= count; ++i) {
+                                const Vec3 q = on_line + (i * spacing) * across;
+                                second.push_back((distanceOf(shape, q + step * across, options) - 2 * distanceOf(shape, q, options) +
+                                                  distanceOf(shape, q - step * across, options)) / (step * step));
+                            }
+                            for (std::size_t i = 0; i + 1 < second.size(); ++i) {
+                                jump[std::size_t(k)][std::size_t(fine)] = std::max(jump[std::size_t(k)][std::size_t(fine)], std::abs(second[i + 1] - second[i]));
+                            }
                         }
-                        for (std::size_t i = 0; i + 1 < second.size(); ++i) { jump[std::size_t(k)] = std::max(jump[std::size_t(k)], std::abs(second[i + 1] - second[i])); }
                     }
                 }
             }
-            check(jump[0] > 5 * jump[1] && jump[0] > 0.02, name + ": the second derivative jumps with 2, not with 4 (" + std::to_string(jump[0]) + ", " +
-                                                             std::to_string(jump[1]) + ", with 6 " + std::to_string(jump[2]) + ")");
-            SimpleDomain::ParameterOptions two, four;
-            two.reversed_cap = four.reversed_cap = cap;
-            two.reversed_delta_power = 2;
-            double inside = 0, outside = 0;
+            const auto text = [&](int k) { return std::to_string(jump[std::size_t(k)][0]) + " / " + std::to_string(jump[std::size_t(k)][1]); };
+            const std::string found = " (the note's " + text(0) + ", the band " + text(1) + ", the power 4 " + text(2) + ", 6 " + text(3) + ")";
+            check(jump[0][0] > 0.02 && jump[0][1] > 0.4 * jump[0][0], name + ": with the note's distance the second derivative jumps" + found);
+            check(jump[1][1] < 0.32 * jump[1][0] && jump[1][1] < 0.3 * jump[0][1], name + ": not with the band" + found);
+            check(jump[2][1] < 0.32 * jump[2][0] && jump[2][1] < 0.3 * jump[0][1], name + ": nor with the power 4" + found);
+            const SimpleDomain::ParameterOptions note = seamOf(cap, 2), band = seamOf(cap, 0), four = seamOf(cap, 4);
+            double inside_band = 0, inside_four = 0, outside_band = 0, outside_four = 0;
             const double low = std::min(across.dot(arc[0]), across.dot(arc[2])), high = std::max(across.dot(arc[0]), across.dot(arc[2]));
             const Vec3 t0 = arc[1] - arc[0], t1 = arc[2] - arc[1];
             for (int i = 0; i < 50; ++i) {
                 for (int j = 0; j < 50; ++j) {
                     const Vec3 p(-20 + 50 * (i + 0.5) / 50.0, -3 + 33 * (j + 0.5) / 50.0, 0);
-                    const double difference = std::abs(distanceOf(shape, p, two) - distanceOf(shape, p, four));
+                    const double of_note = distanceOf(shape, p, note);
+                    const double by_band = std::abs(distanceOf(shape, p, band) - of_note), by_four = std::abs(distanceOf(shape, p, four) - of_note);
                     // (Between the normals at the two ends and in the strip: the distance of the arc itself.)
                     const bool between = (p - arc[0]).dot(t0) >= 0 && (p - arc[2]).dot(t1) <= 0 && across.dot(p) >= low && across.dot(p) <= high;
-                    (between ? inside : outside) = std::max(between ? inside : outside, difference);
+                    (between ? inside_band : outside_band) = std::max(between ? inside_band : outside_band, by_band);
+                    (between ? inside_four : outside_four) = std::max(between ? inside_four : outside_four, by_four);
                 }
             }
-            check(inside == 0 && outside > 1e-3, name + ": the power changes nothing between the normals, in the strip of the arc");
+            check(inside_band == 0 && inside_four == 0, name + ": nothing changes between the normals, in the strip of the arc");
+            check(outside_band > 1e-4 && outside_four > 1e-3, name + ": off the strip the three are three distances");
+            // The band changes the note's distance by less than the power does, and less the narrower it is.
+            const SimpleDomain::ParameterOptions narrow = seamOf(cap, 0, 2.0), wide = seamOf(cap, 0, 60.0);
+            double by_narrow = 0, by_wide = 0;
+            for (int i = 0; i < 50; ++i) {
+                for (int j = 0; j < 50; ++j) {
+                    const Vec3 p(-20 + 50 * (i + 0.5) / 50.0, -3 + 33 * (j + 0.5) / 50.0, 0);
+                    const double of_note = distanceOf(shape, p, note);
+                    by_narrow = std::max(by_narrow, std::abs(distanceOf(shape, p, narrow) - of_note));
+                    by_wide = std::max(by_wide, std::abs(distanceOf(shape, p, wide) - of_note));
+                }
+            }
+            check(by_narrow < outside_band && outside_band < by_wide && outside_band < outside_four,
+                  name + ": the narrower the band the nearer the note's distance (" + std::to_string(by_narrow) + ", " + std::to_string(outside_band) + ", " +
+                      std::to_string(by_wide) + "; the power 4: " + std::to_string(outside_four) + ")");
         }
-        // Other values of the power count as the nearest of 2, 4, 6, 8 (an odd one as the even one above it).
-        const Vec3 p(-6, 14, 0);
-        const auto with = [&](int power) {
-            SimpleDomain::ParameterOptions options;
-            options.reversed_delta_power = power;
-            return distanceOf(shape, p, options);
+        // With the band: at a point of the line itself, the distance is q -- the note's less
+        // nothing; at a point well beyond the band it is the note's exactly.
+        {
+            const SimpleDomain::ParameterOptions note = seamOf(Cap::Blend, 2), band = seamOf(Cap::Blend, 0);
+            // (In the cap of the start, on the normal there: the blended cap has the distance itself.)
+            const Vec3 t0 = (arc[1] - arc[0]).normalized(), normal(-t0[1], t0[0], 0);
+            double beyond = 0;
+            std::size_t compared = 0;
+            for (const double r : {3.0, 6.0, 12.0}) {
+                // Just past the normal, where the cap is the distance to the first orders: far across the strip line.
+                const Vec3 p = arc[0] + r * normal - 1e-9 * t0;
+                const double x = across.dot(p), low = std::min(across.dot(arc[0]), across.dot(arc[2])), high = std::max(across.dot(arc[0]), across.dot(arc[2]));
+                if (x >= low && x <= high) { continue; }  // (in the strip: nothing to compare)
+                ++compared;
+                beyond = std::max(beyond, std::abs(distanceOf(shape, p, band) - distanceOf(shape, p, note)));
+            }
+            check(compared == 0 || beyond < 1e-6, "seam: on the normal of an end the band is the note's distance or nearly (" + std::to_string(beyond) + ")");
+        }
+        // Other values of the power count as the nearest of 2, 4, 6, 8 (an odd one as the even one
+        // above it); of the band, as the nearer of 1 and 90 degrees.
+        // (The sum over some points off the strip, in and beyond the bands.)
+        const auto total = [&](const SimpleDomain::ParameterOptions& options) {
+            double sum = 0;
+            for (int i = 0; i < 16; ++i) {
+                for (int j = 0; j < 16; ++j) { sum += distanceOf(shape, Vec3(-20 + 50 * (i + 0.5) / 16.0, -3 + 33 * (j + 0.5) / 16.0, 0), options); }
+            }
+            return sum;
         };
-        check(with(4) != with(2) && with(6) != with(4) && with(8) != with(6), "power: 2, 4, 6 and 8 are four distances");
-        check(with(1) == with(2) && with(-3) == with(2) && with(3) == with(4) && with(5) == with(6) && with(7) == with(8) && with(20) == with(8),
-              "power: other values count as the nearest of them");
+        const auto with = [&](int power) { return total(seamOf(Cap::Blend, power)); };
+        check(with(4) != with(2) && with(6) != with(4) && with(8) != with(6), "seam: the powers 2, 4, 6 and 8 are four distances");
+        check(with(1) == with(2) && with(3) == with(4) && with(5) == with(6) && with(7) == with(8) && with(20) == with(8),
+              "seam: other powers count as the nearest of them");
+        const auto banded = [&](double degrees) { return total(seamOf(Cap::Blend, 0, degrees)); };
+        check(banded(15) != banded(40) && banded(0) == banded(1) && banded(-5) == banded(1) && banded(200) == banded(90) &&
+                  banded(std::numeric_limits<double>::quiet_NaN()) == banded(15),
+              "seam: a band beyond its range counts as the nearer end of it");
     }
 
     // An arc that passes behind the normal at one of its own ends: the arc from (0, 0) to
@@ -2765,11 +2834,12 @@ void testReversedVariants() {
             ++arcs;
             for (const Cap cap : {Cap::Blend, Cap::Sinus}) {
                 for (const Overlap overlap : {Overlap::Normals, Overlap::Quarters}) {
-                    for (const int power : {2, 4, 8}) {
+                    for (const int power : {0, 2, 4, 8}) {  // (0: the band)
                         SimpleDomain::ParameterOptions options;
                         options.reversed_cap = cap;
                         options.reversed_overlap = overlap;
-                        options.reversed_delta_power = power;
+                        options.reversed_seam = power > 0 ? SimpleDomain::ReversedSeam::Power : SimpleDomain::ReversedSeam::Band;
+                        if (power > 0) { options.reversed_delta_power = power; }
                         for (int i = 0; i < 24; ++i) {
                             for (int j = 0; j < 24; ++j) {
                                 const Vec3 p(-25 + 60 * (i + 0.37) / 24.0, -35 + 80 * (j + 0.61) / 24.0, 0);
