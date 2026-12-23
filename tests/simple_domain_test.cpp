@@ -25,6 +25,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -2867,6 +2868,194 @@ void testReversedVariants() {
     }
 }
 
+// The sectors of the distances: SimpleDomain::distanceZone and zoneSeparators agree with how
+// the distances are formed.
+void testZones() {
+    using Zone = SimpleDomain::DistanceZone;
+    using Separator = SimpleDomain::ZoneSeparator;
+    using Cap = SimpleDomain::ReversedCap;
+    using Overlap = SimpleDomain::ReversedOverlap;
+    const std::vector<SimpleDomain::HWidth> none;
+    // A quadrilateral: side 0 a reversed parabola, side 1 straight, side 2 a parabola that
+    // bulges in, side 3 straight; both ways around.
+    for (const bool clockwise : {false, true}) {
+        const std::string name = std::string("zones") + (clockwise ? ", clockwise" : "");
+        const Vec3 a(0, 0, 0), b(10, 0, 0), c(12, 10, 0), d(-1, 9, 0);
+        SimpleDomain shape;
+        shape.perimeter_inward = clockwise ? -1.0 : 1.0;
+        shape.sides.resize(4);
+        shape.sides[0].parabola = true;
+        shape.sides[0].points = {a, Vec3(4, -3, 0), b};
+        shape.sides[1].points = {b, (b + c) / 2, c};
+        shape.sides[2].parabola = true;
+        shape.sides[2].points = {c, Vec3(6, 5.5, 0), d};
+        shape.sides[3].points = {d, (d + a) / 2, a};
+        std::size_t reversed_side = 0, line_side = 1, inward_side = 2;
+        if (clockwise) {
+            // The same curves run the other way: side k is the former side 3 - k, turned.
+            SimpleDomain turned = shape;
+            for (std::size_t k = 0; k < 4; ++k) {
+                turned.sides[k] = shape.sides[3 - k];
+                std::swap(turned.sides[k].points[0], turned.sides[k].points[2]);
+            }
+            shape = turned;
+            reversed_side = 3;
+            line_side = 2;
+            inward_side = 1;
+        }
+        check(shape.sides[reversed_side].reversed(shape.perimeter_inward) && shape.sides[inward_side].parabola &&
+                  !shape.sides[inward_side].reversed(shape.perimeter_inward) && !shape.behindNormal(reversed_side),
+              name + ": a reversed parabola, a straight side and a parabola that bulges in");
+        const auto distanceOf = [&](const Vec3& p, std::size_t side, const SimpleDomain::ParameterOptions& options) {
+            Params s, h;
+            SimpleDomain::ParameterDetails details;
+            shape.computeParameters(p, none, {}, options, s, h, nullptr, &details);
+            return details.distance.size() == 4 ? details.distance[side] : std::numeric_limits<double>::quiet_NaN();
+        };
+        SimpleDomain::ParameterOptions base, order1, order5, segment, algebraic, sinus, quarters;
+        // (The algebraic distance: defined everywhere, unlike the radial one.)
+        base.distance = order1.distance = order5.distance = segment.distance = sinus.distance = quarters.distance = SimpleDomain::Distance::Algebraic;
+        algebraic.distance = SimpleDomain::Distance::Radial;
+        order1.line_blend_order = order1.parabola_blend_order = 1;
+        order5.line_blend_order = order5.parabola_blend_order = 5;
+        segment.line_distance = SimpleDomain::LineDistance::Segment;
+        sinus.reversed_cap = Cap::Sinus;
+        quarters.reversed_overlap = Overlap::Quarters;
+        std::map<Zone, std::size_t> seen;
+        // What must be the same in a sector, and what differs somewhere in another.
+        double beside = 0, beyond = 0, arc_in = 0, cap_in = 0, behind_order = 0, behind_kind = 0, arc_reversed = 0, quarter_reversed = 0,
+               outside_overlap = 0, in_overlap = 0;
+        bool known = true;
+        for (int i = 0; i < 70; ++i) {
+            for (int j = 0; j < 70; ++j) {
+                const Vec3 p(-18 + 48 * (i + 0.5) / 70.0, -16 + 44 * (j + 0.5) / 70.0, 0);
+                // The straight side.
+                const Zone of_line = shape.distanceZone(p, 0, line_side, base);
+                ++seen[of_line];
+                const double by_order = std::abs(distanceOf(p, line_side, order1) - distanceOf(p, line_side, order5));
+                const double by_kind = std::abs(distanceOf(p, line_side, base) - distanceOf(p, line_side, segment));
+                if (of_line == Zone::Beside) {
+                    beside = std::max({beside, by_order, by_kind});
+                } else {
+                    known = known && (of_line == Zone::BeyondStart || of_line == Zone::BeyondEnd);
+                    beyond = std::max({beyond, by_order, by_kind});
+                }
+                // The parabola that bulges in.
+                const Zone of_inward = shape.distanceZone(p, 0, inward_side, base);
+                ++seen[of_inward];
+                const double inward_by_order = std::abs(distanceOf(p, inward_side, order1) - distanceOf(p, inward_side, order5));
+                const double inward_by_kind = std::abs(distanceOf(p, inward_side, base) - distanceOf(p, inward_side, algebraic));
+                if (of_inward == Zone::Arc) {
+                    arc_in = std::max(arc_in, inward_by_order);
+                } else if (of_inward == Zone::Behind) {
+                    behind_order = std::max(behind_order, inward_by_order);
+                    if (std::isfinite(inward_by_kind)) { behind_kind = std::max(behind_kind, inward_by_kind); }
+                } else {
+                    known = known && (of_inward == Zone::StartCap || of_inward == Zone::EndCap);
+                    cap_in = std::max(cap_in, inward_by_order);
+                }
+                // The reversed parabola.
+                const Zone of_reversed = shape.distanceZone(p, 0, reversed_side, base);
+                ++seen[of_reversed];
+                const double by_cap = std::abs(distanceOf(p, reversed_side, base) - distanceOf(p, reversed_side, sinus));
+                const double by_overlap = std::abs(distanceOf(p, reversed_side, base) - distanceOf(p, reversed_side, quarters));
+                if (of_reversed == Zone::Arc) {
+                    arc_reversed = std::max(arc_reversed, by_cap);
+                } else {
+                    known = known && (of_reversed == Zone::StartInner || of_reversed == Zone::StartOuter || of_reversed == Zone::EndInner ||
+                                      of_reversed == Zone::EndOuter || of_reversed == Zone::Overlap);
+                    if (of_reversed != Zone::Overlap) { quarter_reversed = std::max(quarter_reversed, by_cap); }
+                }
+                (of_reversed == Zone::Overlap ? in_overlap : outside_overlap) = std::max(of_reversed == Zone::Overlap ? in_overlap : outside_overlap, by_overlap);
+            }
+        }
+        check(known, name + ": every point is in a sector of its kind of curve");
+        check(seen[Zone::Beside] > 50 && seen[Zone::BeyondStart] > 50 && seen[Zone::BeyondEnd] > 50, name + ": the three sectors of a straight side are there");
+        check(seen[Zone::Arc] > 100 && seen[Zone::StartCap] > 20 && seen[Zone::EndCap] > 20 && seen[Zone::Behind] > 20,
+              name + ": the sectors of a parabola that bulges in are there");
+        check(seen[Zone::StartInner] > 20 && seen[Zone::StartOuter] > 20 && seen[Zone::EndInner] > 20 && seen[Zone::EndOuter] > 20 && seen[Zone::Overlap] > 20,
+              name + ": the sectors of a reversed parabola are there");
+        // (To rounding: the smooth distance and the one from the segment are computed differently.)
+        check(beside < 1e-12 && beyond > 1e-3, name + ": beside a straight side its distance is that from its line, beyond an end it is not (" +
+                                                   std::to_string(beside) + ", " + std::to_string(beyond) + ")");
+        check(arc_in == 0 && cap_in > 1e-3, name + ": the order of the parabola ends counts in the caps of a parabola only");
+        check(behind_order == 0 && behind_kind == 0, name + ": behind the chord the distance is from the chord, whatever the kind and the order");
+        check(arc_reversed == 0 && quarter_reversed > 1e-3, name + ": the cap of a reversed parabola counts beyond its ends only");
+        check(outside_overlap == 0 && in_overlap > 1e-3, name + ": the kind of overlap counts where both ends are passed only");
+
+        // The separators: their number and kind; and across each that is a border, three
+        // units along it, the sector changes.
+        const auto crossed = [&](std::size_t side, const SimpleDomain::ParameterOptions& options) {
+            std::size_t borders = 0, changing = 0;
+            for (const Separator& s : shape.zoneSeparators(0, side, options)) {
+                if (s.within) { continue; }
+                const Vec3 aside = 1e-6 * Vec3(-s.direction[1], s.direction[0], 0);
+                std::vector<Vec3> places;
+                if (s.kind == Separator::Kind::Segment) {
+                    places.push_back(Vec3((s.from + s.to) / 2));
+                } else {
+                    places.push_back(Vec3(s.from + 3 * s.direction));
+                    if (s.kind == Separator::Kind::Line) { places.push_back(Vec3(s.from - 3 * s.direction)); }
+                }
+                for (const Vec3& q : places) {
+                    ++borders;
+                    changing += shape.distanceZone(Vec3(q + aside), 0, side, options) != shape.distanceZone(Vec3(q - aside), 0, side, options) ? 1 : 0;
+                }
+            }
+            return std::array<std::size_t, 2>{borders, changing};
+        };
+        const auto kinds = [&](std::size_t side, const SimpleDomain::ParameterOptions& options) {
+            std::array<std::size_t, 4> count{0, 0, 0, 0};  // rays, lines, segments, of them within a sector
+            for (const Separator& s : shape.zoneSeparators(0, side, options)) {
+                ++count[s.kind == Separator::Kind::Ray ? 0 : s.kind == Separator::Kind::Line ? 1 : 2];
+                count[3] += s.within ? 1 : 0;
+                checkNear(s.direction.norm(), 1.0, 1e-12, name + ": a separator has a direction of unit length");
+            }
+            return count;
+        };
+        check(kinds(line_side, base) == std::array<std::size_t, 4>{2, 2, 0, 2} && kinds(line_side, segment) == std::array<std::size_t, 4>{0, 2, 0, 0},
+              name + ": a straight side has the two perpendiculars, and with the smooth distance its line beyond the ends");
+        check(kinds(inward_side, base) == std::array<std::size_t, 4>{4, 0, 1, 0},
+              name + ": a parabola that bulges in has two normals, two tangents and its chord");
+        check(kinds(reversed_side, base) == std::array<std::size_t, 4>{2, 4, 0, 2},
+              name + ": a reversed parabola has two normals, two tangents and the two lines along its axis");
+        for (const std::size_t side : {line_side, inward_side, reversed_side}) {
+            const auto found = crossed(side, base);
+            check(found[0] >= 4 && found[1] == found[0], name + ": the sector changes across every border of side " + std::to_string(side) + " (" +
+                                                             std::to_string(found[1]) + " of " + std::to_string(found[0]) + ")");
+        }
+        // With the Euclidean distance a parabola has the normals at its ends only.
+        SimpleDomain::ParameterOptions euclidean;
+        euclidean.distance = SimpleDomain::Distance::Euclidean;
+        check(kinds(inward_side, euclidean) == std::array<std::size_t, 4>{0, 2, 0, 0} && kinds(reversed_side, euclidean) == std::array<std::size_t, 4>{0, 2, 0, 0},
+              name + ": with the Euclidean distance, the normals at the ends");
+    }
+    // A hole has one sector and no separator; a reversed parabola behind its own normal the one of its distance without caps.
+    {
+        std::vector<Loop> loops = square(3.0);
+        loops.push_back(ellipse(5.0, 6.5, 1.2, 1.2, 4, 8, -1.0));
+        SimpleDomain shape;
+        check(simplifyDomain(loops, shape) && shape.holes.size() == 1, "zones: a square with a hole");
+        const SimpleDomain::ParameterOptions options;
+        check(shape.distanceZone(Vec3(2, 2, 0), 1, 0, options) == Zone::Circle && shape.zoneSeparators(1, 0, options).empty(), "zones: a hole has one sector and no separator");
+        check(shape.distanceZone(Vec3(2, 2, 0), 0, 9, options) == Zone::Circle && shape.zoneSeparators(0, 9, options).empty(), "zones: nor has a side there is not");
+        SimpleDomain behind;
+        behind.perimeter_inward = 1.0;
+        behind.sides.resize(4);
+        const Vec3 a(0, 0, 0), b(10, 0, 0), c(10, 10, 0), d(0, 10, 0);
+        behind.sides[0].parabola = true;
+        behind.sides[0].points = {a, Vec3(-3, -6, 0), b};
+        behind.sides[1].points = {b, (b + c) / 2, c};
+        behind.sides[2].points = {c, (c + d) / 2, d};
+        behind.sides[3].points = {d, (d + a) / 2, a};
+        bool uncapped = behind.behindNormal(0);
+        for (const Vec3& p : {Vec3(-5, -5, 0), Vec3(5, 5, 0), Vec3(20, -3, 0), Vec3(-9, 12, 0)}) { uncapped = uncapped && behind.distanceZone(p, 0, 0, options) == Zone::Uncapped; }
+        std::size_t within = 0;
+        for (const Separator& s : behind.zoneSeparators(0, 0, options)) { within += s.within ? 1 : 0; }
+        check(uncapped && within == 2 && behind.zoneSeparators(0, 0, options).size() == 2, "zones: an arc behind its own normal has one sector, and the two lines along its axis");
+    }
+}
+
 void testCutFade() {
     check(SimpleDomain::ParameterOptions().cut_fade == 0.0 && SurfGBS::InputParams().implicit_cut_fade == 0.0,
           "cut fade: off by default");
@@ -3425,6 +3614,58 @@ void testImplicitExamples() {
                     std::string why;
                     const bool given = surf.implicit_parameter_details(details, &why) && details.size() == vertices;
                     check(given, name + ": details of the parameters (" + why + ")");
+                    // The same at points given, in the domain and out of it.
+                    {
+                        std::vector<Vec3> at;
+                        Vec3 low(1e300, 1e300, 0), high(-1e300, -1e300, 0);
+                        for (auto vh : surf.meshDomain.vertices()) {
+                            const auto& q = surf.meshDomain.point(vh);
+                            at.emplace_back(q[0], q[1], 0.0);
+                            low = low.cwiseMin(at.back());
+                            high = high.cwiseMax(at.back());
+                        }
+                        const std::size_t inside = at.size();
+                        // (Around the bounding box, a third of its size away.)
+                        const Vec3 size = high - low;
+                        for (int k = 0; k < 12; ++k) {
+                            const double angle = 2 * M_PI * (k + 0.5) / 12;
+                            at.push_back(Vec3((low + high) / 2 + 1.2 * Vec3(size[0] * std::cos(angle), size[1] * std::sin(angle), 0)));
+                        }
+                        std::vector<SimpleDomain::ParameterDetails> there;
+                        std::string why_not;
+                        const bool got = surf.implicit_parameter_details_at(at, there, &why_not) && there.size() == at.size();
+                        check(got, name + ": details at given points (" + why_not + ")");
+                        bool same = got && given, beyond = got;
+                        std::size_t compared = 0;
+                        for (std::size_t v = 0; same && v < inside; ++v) {
+                            // (A vertex of the boundary has its distance from its own curve set to zero.)
+                            bool interior = true;
+                            for (const double d : details[v].distance) { interior = interior && d > 0; }
+                            if (!interior) { continue; }
+                            ++compared;
+                            same = there[v].distance == details[v].distance && there[v].views.size() == details[v].views.size();
+                            for (std::size_t loop = 0; same && loop < details[v].views.size(); ++loop) {
+                                same = there[v].views[loop].size() == details[v].views[loop].size();
+                                for (std::size_t i = 0; same && i < details[v].views[loop].size(); ++i) {
+                                    same = there[v].views[loop][i].size() == details[v].views[loop][i].size();
+                                    for (std::size_t c = 0; same && c < details[v].views[loop][i].size(); ++c) {
+                                        same = there[v].views[loop][i][c].distance == details[v].views[loop][i][c].distance &&
+                                               there[v].views[loop][i][c].weight == details[v].views[loop][i][c].weight;
+                                    }
+                                }
+                            }
+                        }
+                        check(same && compared > 0, name + ": at the interior vertices they are those of the vertices");
+                        for (std::size_t v = inside; beyond && v < at.size(); ++v) {
+                            beyond = there[v].distance.size() == surf.num_sides[0] + surf.num_loops - 1;
+                            // (The Euclidean distance and that from a line or a circle are there everywhere.)
+                            for (std::size_t j = 0; beyond && j < there[v].distance.size(); ++j) {
+                                const bool always = j >= surf.num_sides[0] || !surf.simple_domain_shape.sides[j].parabola;
+                                beyond = !always || (std::isfinite(there[v].distance[j]) && there[v].distance[j] > 0);
+                            }
+                        }
+                        check(beyond, name + ": out of the domain the distances are given too");
+                    }
                     const std::size_t n = surf.num_sides[0], holes = surf.num_loops - 1;
                     bool shaped = given, follows = given, finite = given, cut = false;
                     double worst = 0.0;
@@ -3918,6 +4159,7 @@ int main() {
     testGiven();
     testReversed();
     testReversedVariants();
+    testZones();
     testExamples();
     testParameters();
     testFootParameter();

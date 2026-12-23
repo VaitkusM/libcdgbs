@@ -663,6 +663,77 @@ struct SimpleDomain {
     double u = 0.0;
   };
 
+  /// The sectors of the plane in which the distance from a curve of the
+  /// domain (Distance, LineDistance and what goes with them) is formed in
+  /// one way: for inspection. See doc/local-parameters.md.
+  enum class DistanceZone {
+    /// A hole: the distance from its circle, everywhere.
+    Circle,
+    /// A straight side, between the perpendiculars through its two ends: the
+    /// distance from its line.
+    Beside,
+    /// A straight side, beyond its start or its end: the distance from the
+    /// line blended into the distance from the end (LineDistance::Smooth),
+    /// or the distance from the end.
+    BeyondStart,
+    BeyondEnd,
+    /// A parabola, where the distance is that of the arc as it is: for one
+    /// that bulges into the domain, what is neither behind its chord nor in
+    /// a cap; for a reversed one, between the normals at its two ends. With
+    /// Distance::Euclidean (which goes by the nearest point, and has no such
+    /// sectors): not past the normal at either end.
+    Arc,
+    /// A parabola that bulges into the domain, beyond its start or its end
+    /// on the domain's side of the tangent there: the distance of the arc
+    /// blended into the distance from the end. (With Distance::Euclidean:
+    /// past the normal at that end.)
+    StartCap,
+    EndCap,
+    /// A parabola that bulges into the domain: behind its chord, between the
+    /// tangents at its two ends continued, where a distance from the chord
+    /// is used.
+    Behind,
+    /// A reversed parabola, beyond one of its ends only: within a quarter
+    /// turn of the normal there (the cap of ReversedCap), or beyond that,
+    /// behind the tangent (the Hermite interpolant).
+    StartInner,
+    StartOuter,
+    EndInner,
+    EndOuter,
+    /// A reversed parabola, beyond both of its ends: the two caps blended
+    /// (ReversedOverlap).
+    Overlap,
+    /// A reversed parabola that passes behind the normal at one of its own
+    /// ends (a piece cut off a deep arc can): its distance without caps,
+    /// everywhere.
+    Uncapped
+  };
+  /// The sector @p point is in for the distance from side @p side of the
+  /// perimeter (@p loop = 0) or from hole @p loop - 1 (@p side is not read).
+  /// Circle for a loop or side there is not.
+  DistanceZone distanceZone(const Vec3& point, std::size_t loop, std::size_t side, const ParameterOptions& options) const;
+
+  /// A line between two sectors of a curve's distance, or one along which
+  /// the distance changes its form otherwise.
+  struct ZoneSeparator {
+    enum class Kind {
+      Ray,     ///< from `from` along `direction`, without end
+      Line,    ///< through `from` along `direction`, both ways
+      Segment  ///< from `from` to `to`
+    };
+    Kind kind = Kind::Ray;
+    Vec3 from = Vec3::Zero(), direction = Vec3::Zero(), to = Vec3::Zero();
+    /// Not a border between two of the sectors above: for a reversed
+    /// parabola, one of the two lines along its axis through the ends of the
+    /// arc, beyond which delta sets in (ReversedSeam); for a straight side
+    /// with LineDistance::Smooth, its line beyond an end, where the blend
+    /// into the distance from the end is complete.
+    bool within = false;
+  };
+  /// The separators of the sectors of distanceZone() for that curve (none
+  /// for a hole).
+  std::vector<ZoneSeparator> zoneSeparators(std::size_t loop, std::size_t side, const ParameterOptions& options) const;
+
   /// What the parameters at a point are formed from, for inspection.
   struct ParameterDetails {
     /// A curve that distances are measured from: side `side` of the

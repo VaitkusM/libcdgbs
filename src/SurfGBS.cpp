@@ -1268,6 +1268,37 @@ bool SurfGBS::implicit_parameter_details(std::vector<SimpleDomain::ParameterDeta
   return implicit_parameters_at_vertices(s_new, h_new, &details, why);
 }
 
+bool SurfGBS::implicit_parameter_details_at(const std::vector<SimpleDomain::Vec3>& points,
+                                            std::vector<SimpleDomain::ParameterDetails>& details,
+                                            std::string* why) const
+{
+  details.clear();
+  const auto fail = [&](const std::string& reason) {
+    if (why) { *why = reason; }
+    return false;
+  };
+  const SimpleDomain& shape = simple_domain_shape;
+  if (!simple_domain_applied) {
+    return fail(simple_domain_problem.empty() ? std::string("the domain is not simplified")
+                                              : "the domain is not simplified (" + simple_domain_problem + ")");
+  }
+  if (num_loops == 0 || shape.sides.size() != num_sides[0] || shape.holes.size() + 1 != num_loops) {
+    return fail("the simplified domain does not belong to this patch");
+  }
+  // (As implicit_parameters_at_vertices has them.)
+  const SimpleDomain::ParameterOptions options = implicit_parameter_options();
+  const std::vector<std::array<double, 2> > widths =
+    h_widths_in_effect() ? h_widths[0] : std::vector<std::array<double, 2> >();
+  const std::vector<size_t> hole_sides(num_sides.begin() + 1, num_sides.end());
+  details.resize(points.size());
+  std::vector<std::vector<double> > s, h;
+  for (size_t k = 0; k < points.size(); ++k) {
+    // (Whether the parameters could be formed does not matter here.)
+    shape.computeParameters(points[k], widths, hole_sides, options, s, h, nullptr, &details[k]);
+  }
+  return true;
+}
+
 bool SurfGBS::implicit_parameters_at_vertices(std::vector<std::vector<std::vector<double> > >& s_new,
                                               std::vector<std::vector<std::vector<double> > >& h_new,
                                               std::vector<SimpleDomain::ParameterDetails>* details,

@@ -506,6 +506,19 @@ namespace libcdgbs {
     /// compute_implicit_parameters would fail.
     bool implicit_parameter_details(std::vector<SimpleDomain::ParameterDetails>& details,
                                     std::string* why = nullptr) const;
+    /// The same at points of the plane of the domain, in the domain or out
+    /// of it (details[k] for points[k]): the distances are functions of the
+    /// whole plane, and how they go on beyond the domain tells much about
+    /// them. A point is not taken as one of the boundary: its distances are
+    /// as the formulas give them. Beyond the domain the weights and views
+    /// are the formulas continued, and mean nothing more; where the
+    /// library could not form the parameters of a point its details are
+    /// as far as it came (ParameterDetails::distance is set whenever the
+    /// arguments fit the domain). False, with the reason in @p why, if the
+    /// domain is not simplified or does not belong to the patch.
+    bool implicit_parameter_details_at(const std::vector<SimpleDomain::Vec3>& points,
+                                       std::vector<SimpleDomain::ParameterDetails>& details,
+                                       std::string* why = nullptr) const;
 
 
     size_t num_loops = 0;

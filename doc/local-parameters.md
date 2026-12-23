@@ -695,6 +695,30 @@ parameters are in use, and `implicit_parameters_problem` why not.
   - with Foot or Confocal, the parameter along each side and its weight
     `lambda`; with ConfocalBezier and ConfocalShepard, on the sides that
     take the form, the confocal parameter and the weight it has in `s`.
+- The distances are functions of the whole plane, and how one goes on
+  beyond the domain tells much about what it does in it.
+  `SurfGBS::implicit_parameter_details_at` gives the same details at points
+  of the plane, in the domain or out of it (there the weights are the
+  formulas continued and mean nothing more).
+- `SimpleDomain::distanceZone` tells in which sector of the plane a point is
+  for the distance from a curve — where that distance is formed in one way —,
+  and `zoneSeparators` gives the lines between the sectors:
+
+  | Curve | Sectors | Lines between them |
+  |---|---|---|
+  | straight side | beside it; beyond its start; beyond its end | the perpendiculars through its two ends |
+  | parabola that bulges into the domain | the arc as it is; the cap of its start, of its end; behind its chord | the normals at the ends into the domain, the tangents beyond the ends, the chord |
+  | reversed parabola | between the normals at its ends; beyond its start within a quarter turn of the normal, and beyond that; the same at its end; beyond both ends | the normals at the ends (both ways), the tangents beyond the ends |
+  | hole | one | none |
+
+  With the Euclidean distance a parabola has just the normals at its ends (the
+  distance goes by the nearest point); a reversed parabola that passes behind
+  the normal at one of its own ends has one sector. Two more kinds of line are
+  given, marked `within`: the lines along the axis of a reversed parabola
+  through the ends of its arc, beyond which `delta` sets in, and the line of a
+  straight side beyond its ends, on which the smooth line distance has become
+  the distance from the end. The distance is smooth across all of them, to the
+  order chosen; what changes is the formula.
 
 ### Origin
 
