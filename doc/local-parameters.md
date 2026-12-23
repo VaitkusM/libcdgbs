@@ -420,8 +420,8 @@ What does not: the reach must be above the height of the arc (or the picture
 folds) and below about twice the distance at which the normals of the two
 ends meet (or the ridge is back), and for an arc whose ends make more than
 about 50 degrees with its chord there is no such reach. With the defaults,
-up to 30 degrees the distance is between 0.76 and 1.2 of the Euclidean
-distance from the arc everywhere; at 45 degrees between 0.69 and 1.28, and it
+up to 30 degrees the distance is between 0.80 and 1.2 of the Euclidean
+distance from the arc everywhere; at 45 degrees between 0.75 and 1.28, and it
 no longer grows along every ray from an end; beyond that it stays a valid distance (between 0.3 and
 2.2 of the Euclidean one for the arcs tried, up to 75 degrees) but is not an
 even one. Such a side is better fitted flatter, or kept `Capped`. An arc that
