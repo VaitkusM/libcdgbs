@@ -155,6 +155,28 @@ starting in the direction of the first sample and running the way the loop
 runs. Everything computed afterwards (the automatic h-widths, the mesh, the
 local parameters, the templates) uses the simplified domain.
 
+### Curves given instead of fitted
+
+`SurfGBS::simple_domain_given` (a `SimpleDomainGiven`: per side of the
+perimeter whether it is a parabola and its three control points, per hole a
+centre and a radius; no command-line option) puts these lines, parabolas and
+circles in place of the fitted ones — curves set by hand, say. It is set
+after `load_ribbons`, which clears it, and before the domain is simplified.
+The samples are placed on the given curves exactly as on fitted ones, with
+the corners of the perimeter where the given sides have them; a hole keeps
+the direction of its first sample and the way it runs. `simple_domain_fit`
+and `simple_domain_min_bulge` then decide nothing, `simple_domain_arc_samples`
+still does.
+
+What is given must have the sides and the holes of the patch; every side
+must have a length and end exactly where the next begins; the middle
+control point of a parabola must lie on the domain's side of its chord, as
+that of a fitted parabola does (a side that would curve away from the domain
+is given as a line); a radius must be positive; and the result must pass the
+checks of [Validity](#validity). Otherwise the domain is not simplified and
+`simple_domain_problem` says why. `simplifyDomain(loops, given, shape,
+options, &why)` is the function behind it.
+
 ### Fitting the parabola
 
 - **By parameter** (`Fit::Parameter`). The control point is the
@@ -188,8 +210,9 @@ happens for `Palack_V3.mgbs`.
 
 ### API
 
-- `SurfGBS::simple_domain_shape` holds the fitted lines, parabolas and
-  circles (`SimpleDomain`) when the domain is simplified.
+- `SurfGBS::simple_domain_shape` holds the lines, parabolas and
+  circles (`SimpleDomain`) when the domain is simplified: the fitted ones,
+  or those of `simple_domain_given`.
 - `SurfGBS::simplify_domain` simplifies the current domain on request,
   between `compute_domain_boundary` and `compute_domain_mesh`. The automatic
   h-widths depend on the curves; call `compute_auto_h_widths` afterwards.
@@ -206,7 +229,8 @@ The construction is P. Salvi's (`SimpleDomain::init` in the `side-params`
 branch of [his fork](https://github.com/salvipeter/libcdgbs)), with these
 differences: the circles run in the direction of the loop they replace
 (there always clockwise), results that are not valid domains are refused,
-and the fit by distance and the samples by arc length are additions.
+and the fit by distance, the samples by arc length and the curves given
+instead of fitted are additions.
 
 ## Tests
 

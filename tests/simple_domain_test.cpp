@@ -22,6 +22,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -1886,6 +1887,219 @@ void testReparameterization() {
     }
 }
 
+// SimpleDomainGiven: the lines, parabolas and circles given (set by hand) instead of fitted.
+void testGiven() {
+    using libcdgbs::SimpleDomainGiven;
+    const auto givenOf = [](const SimpleDomain& shape) {
+        SimpleDomainGiven given;
+        for (const auto& side : shape.sides) { given.sides.push_back({side.parabola, side.points}); }
+        for (const auto& hole : shape.holes) { given.holes.push_back({hole.center, hole.radius}); }
+        return given;
+    };
+    const auto original = [] {
+        std::vector<Loop> loops = square(3.0);
+        loops.push_back(ellipse(5.0, 6.5, 1.2, 1.2, 4, 8, -1.0));
+        return loops;
+    };
+    std::vector<Loop> fitted_loops = original();
+    SimpleDomain fitted;
+    check(simplifyDomain(fitted_loops, fitted) && fitted.sides.size() == 4 && fitted.holes.size() == 1 && fitted.sides[0].parabola &&
+              !fitted.sides[1].parabola,
+          "given: the square with a parabolic side and a hole is fitted");
+
+    // The fitted curves given back: the same domain, to the last bit.
+    {
+        std::vector<Loop> loops = original();
+        SimpleDomain shape;
+        std::string why;
+        const bool ok = simplifyDomain(loops, givenOf(fitted), shape, SimpleDomain::Options(), &why);
+        check(ok && loops == fitted_loops, "given: the fitted curves given back are the fitted domain (" + why + ")");
+        bool same = ok && shape.sides.size() == 4 && shape.holes.size() == 1 && shape.perimeter_inward == fitted.perimeter_inward;
+        for (std::size_t i = 0; same && i < 4; ++i) {
+            same = shape.sides[i].parabola == fitted.sides[i].parabola && shape.sides[i].points == fitted.sides[i].points;
+        }
+        same = same && shape.holes[0].center == fitted.holes[0].center && shape.holes[0].radius == fitted.holes[0].radius &&
+               shape.holes[0].start_angle == fitted.holes[0].start_angle && shape.holes[0].turn == fitted.holes[0].turn &&
+               shape.holes[0].samples == fitted.holes[0].samples;
+        check(same, "given: ... with the fitted shape");
+    }
+
+    // Edited: a corner moved (in both sides that meet there), the parabola's middle point
+    // moved, a straight side made a parabola, the hole moved and resized. The samples are on
+    // these curves, at the parameters of a fitted domain; the domain is valid.
+    SimpleDomainGiven edited = givenOf(fitted);
+    const Vec3 corner(11.0, -0.5, 0);
+    edited.sides[0].points[2] = corner;
+    edited.sides[1].points[0] = corner;
+    edited.sides[0].points[1] = Vec3(4.0, 2.0, 0);
+    edited.sides[2].parabola = true;
+    edited.sides[2].points[1] = Vec3(5.0, 9.0, 0);  // (into the square, from its top side)
+    edited.holes[0].center = Vec3(5.5, 5.5, 0);
+    edited.holes[0].radius = 1.5;
+    for (const bool by_arc : {false, true}) {
+        const std::string with = by_arc ? "given, samples by arc: " : "given: ";
+        SimpleDomain::Options options;
+        options.arc_length_samples = by_arc;
+        std::vector<Loop> loops = original();
+        SimpleDomain shape;
+        std::string why;
+        const bool ok = simplifyDomain(loops, edited, shape, options, &why);
+        check(ok && isValidDomain(loops), with + "the edited curves are taken (" + why + ")");
+        if (!ok) { continue; }
+        check(shape.sides[0].points[1] == Vec3(4.0, 2.0, 0) && shape.sides[0].points[2] == corner && shape.sides[1].points[0] == corner &&
+                  shape.sides[2].parabola && shape.sides[2].points[1] == Vec3(5.0, 9.0, 0) &&
+                  shape.sides[1].points[1] == (shape.sides[1].points[0] + shape.sides[1].points[2]) / 2 && !shape.sides[1].parabola,
+              with + "the shape has the control points given, a line its middle");
+        check(shape.holes[0].center == Vec3(5.5, 5.5, 0) && shape.holes[0].radius == 1.5 && shape.holes[0].turn == fitted.holes[0].turn &&
+                  shape.holes[0].start_angle == fitted.holes[0].start_angle && shape.holes[0].samples == fitted.holes[0].samples,
+              with + "the hole has the centre and radius given, and runs as before");
+        check(shape.arc_length_samples == by_arc, with + "the samples as the options say");
+        double off = 0, round = 0, uneven = 0;
+        bool joined = true;
+        for (std::size_t i = 0; i < 4; ++i) {
+            const Edge& edge = loops[0][i];
+            const std::size_t n = edge.size() - 1;
+            joined = joined && edge.front() == shape.sides[i].points[0] && edge.back() == shape.sides[i].points[2] &&
+                     edge.back() == loops[0][(i + 1) % 4].front();
+            double shortest = std::numeric_limits<double>::infinity(), longest = 0;
+            for (std::size_t k = 0; k <= n; ++k) {
+                off = std::max(off, (edge[k] - shape.sides[i].eval(shape.sampleParameter(i, k, n))).norm());
+                if (k > 0) {
+                    shortest = std::min(shortest, (edge[k] - edge[k - 1]).norm());
+                    longest = std::max(longest, (edge[k] - edge[k - 1]).norm());
+                }
+            }
+            if (shape.sides[i].parabola) { uneven = std::max(uneven, longest / shortest); }
+        }
+        for (const Edge& edge : loops[1]) {
+            for (const Vec3& q : edge) { round = std::max(round, std::abs((q - Vec3(5.5, 5.5, 0)).norm() - 1.5)); }
+        }
+        check(joined, with + "the sides begin and end at the corners given");
+        check(off < 1e-12, with + "the samples are on the curves given (off by " + std::to_string(off) + ")");
+        check(round < 1e-12, with + "the samples of the hole are on the circle given");
+        check(by_arc ? uneven < 1.05 : uneven > 1.05, with + "spaced by the parameter or by the arc (" + std::to_string(uneven) + ")");
+        check(loops[0][0].size() == 21 && loops[0][1].size() == 11 && loops[1][0].size() == 9, with + "the numbers of samples stay");
+    }
+
+    // Refused, with the loops left as they were and an empty shape.
+    {
+        struct Case {
+            const char* name;
+            std::function<void(SimpleDomainGiven&)> spoil;
+            const char* reason;  // a part of it
+        };
+        const std::vector<Case> cases{
+            {"a side too few", [](SimpleDomainGiven& g) { g.sides.pop_back(); }, "sides and holes"},
+            {"a hole too many", [](SimpleDomainGiven& g) { g.holes.push_back({Vec3(2, 8, 0), 0.5}); }, "sides and holes"},
+            {"a corner in two places", [](SimpleDomainGiven& g) { g.sides[1].points[0] += Vec3(0, 1e-9, 0); }, "does not end where"},
+            {"a parabola bulging outwards", [](SimpleDomainGiven& g) { g.sides[0].points[1] = Vec3(5, -2, 0); }, "domain's side"},
+            {"a parabola with its middle point on the chord",
+             [](SimpleDomainGiven& g) { g.sides[0].points[1] = (g.sides[0].points[0] + g.sides[0].points[2]) / 2; }, "domain's side"},
+            {"a side without length",
+             [](SimpleDomainGiven& g) { g.sides[0].points[2] = g.sides[0].points[0]; g.sides[1].points[0] = g.sides[0].points[0]; }, "no length"},
+            {"a point that is not a number", [](SimpleDomainGiven& g) { g.sides[0].points[1][0] = std::nan(""); }, "not finite"},
+            {"a radius of zero", [](SimpleDomainGiven& g) { g.holes[0].radius = 0.0; }, "radius above 0"},
+            {"a radius that is not a number", [](SimpleDomainGiven& g) { g.holes[0].radius = std::nan(""); }, "radius above 0"},
+            {"a hole across the perimeter", [](SimpleDomainGiven& g) { g.holes[0].center = Vec3(9.5, 5, 0); }, "intersect"},
+            {"a hole outside", [](SimpleDomainGiven& g) { g.holes[0].center = Vec3(20, 5, 0); }, "outside"},
+            {"a corner dragged across the square",
+             [](SimpleDomainGiven& g) { g.sides[1].points[2] = Vec3(5, -4, 0); g.sides[2].points[0] = Vec3(5, -4, 0); }, "not valid"},
+            {"the perimeter run the other way",
+             [](SimpleDomainGiven& g) {
+                 const Vec3 a(0, 0, 0), b(0, 10, 0), c(10, 10, 0), d(10, 0, 0);
+                 g.sides[0] = {false, {a, a, b}};
+                 g.sides[1] = {false, {b, b, c}};
+                 g.sides[2] = {false, {c, c, d}};
+                 g.sides[3] = {false, {d, d, a}};
+             },
+             "inside out"},
+        };
+        for (const Case& c : cases) {
+            SimpleDomainGiven given = givenOf(fitted);
+            c.spoil(given);
+            std::vector<Loop> loops = original();
+            const std::vector<Loop> before = loops;
+            SimpleDomain shape;
+            shape.sides.resize(2);
+            std::string why;
+            const bool ok = simplifyDomain(loops, given, shape, SimpleDomain::Options(), &why);
+            check(!ok && why.find(c.reason) != std::string::npos, std::string("given, ") + c.name + ": refused (" + why + ")");
+            check(loops == before && shape.sides.empty() && shape.holes.empty(), std::string("given, ") + c.name + ": nothing is changed");
+        }
+    }
+
+    // In a patch: SurfGBS::simple_domain_given. The fitted curves given back give the patch
+    // of the fitted domain; edited ones another, with implicit parameters all the same; curves
+    // that cannot be used leave the domain as it was, with the reason.
+    {
+        SurfGBS::InputParams params;
+        params.target_length = 8.0;
+        params.implicit_parameters = true;
+        const auto run = [&](SurfGBS& surf, const SimpleDomainGiven* given) {
+            if (!read(surf, "DoubleVB.gbs", params)) { return false; }
+            if (given) { surf.simple_domain_given = *given; }
+            return surf.compute_domain_boundary() && surf.compute_domain_mesh() && surf.compute_local_parameters() &&
+                   surf.compute_blend_functions() && surf.evaluate_mesh(surf.meshSurface, true, SurfGBS::GBS);
+        };
+        SurfGBS plain;
+        check(run(plain, nullptr) && plain.simple_domain_applied && plain.implicit_parameters_applied, "given, DoubleVB: the fitted patch");
+        const SimpleDomainGiven given = givenOf(plain.simple_domain_shape);
+        SurfGBS same;
+        check(run(same, &given) && same.simple_domain_applied && same.implicit_parameters_applied, "given, DoubleVB: with the fitted curves given");
+        bool equal = same.meshSurface.n_vertices() == plain.meshSurface.n_vertices() && same.domain_boundary_curves == plain.domain_boundary_curves;
+        for (auto v = plain.meshSurface.vertices_begin(); equal && v != plain.meshSurface.vertices_end(); ++v) {
+            equal = plain.meshSurface.point(*v) == same.meshSurface.point(*v);
+        }
+        check(equal, "given, DoubleVB: ... the same patch, to the last bit");
+        // A parabolic side made flatter, and a corner moved.
+        SimpleDomainGiven edited = given;
+        std::size_t curved = 0;
+        while (curved < edited.sides.size() && !edited.sides[curved].parabola) { ++curved; }
+        check(curved < edited.sides.size(), "given, DoubleVB: it has a parabolic side");
+        if (curved < edited.sides.size()) {
+            auto& side = edited.sides[curved];
+            side.points[1] = (side.points[1] + (side.points[0] + side.points[2]) / 2) / 2;
+            const std::size_t n = edited.sides.size(), next = (curved + 2) % n, before = (next + n - 1) % n;
+            const Vec3 moved = edited.sides[next].points[0] + 0.03 * (edited.sides[next].points[2] - edited.sides[next].points[0]);
+            edited.sides[next].points[0] = moved;
+            edited.sides[before].points[2] = moved;
+            SurfGBS other;
+            check(run(other, &edited) && other.simple_domain_applied && other.implicit_parameters_applied,
+                  "given, DoubleVB: with edited curves (" + other.simple_domain_problem + other.implicit_parameters_problem + ")");
+            check(other.simple_domain_shape.sides[curved].points[1] == Vec3(side.points[1][0], side.points[1][1], 0) &&
+                      other.simple_domain_shape.sides[next].points[0] == Vec3(moved[0], moved[1], 0),
+                  "given, DoubleVB: the domain has the curves given");
+            // (With the harmonic parameters a boundary vertex is at the sample of its index.)
+            SurfGBS harmonic;
+            params.implicit_parameters = false;
+            params.simple_domain = true;
+            check(run(harmonic, &edited) && harmonic.simple_domain_applied && boundaryError(harmonic) <= 1e-4,  // (as for the fitted domain in testExamples)
+                  "given, DoubleVB: over the edited domain the patch still has its boundary (" + std::to_string(boundaryError(harmonic)) + ")");
+            params.implicit_parameters = true;
+            params.simple_domain = false;
+            bool finite = true, differs = other.meshSurface.n_vertices() != plain.meshSurface.n_vertices();
+            for (auto v = other.meshSurface.vertices_begin(); v != other.meshSurface.vertices_end(); ++v) {
+                const auto q = other.meshSurface.point(*v);
+                finite = finite && std::isfinite(q[0]) && std::isfinite(q[1]) && std::isfinite(q[2]);
+            }
+            for (std::size_t i = 0; !differs && i < other.domain_boundary_curves[0].size(); ++i) {
+                differs = other.domain_boundary_curves[0][i] != plain.domain_boundary_curves[0][i];
+            }
+            check(finite && differs, "given, DoubleVB: a finite patch over another domain");
+        }
+        // Curves that cannot be used: the domain is not simplified (and the parameters are the harmonic ones).
+        SimpleDomainGiven bad = given;
+        bad.sides.pop_back();
+        SurfGBS refused;
+        check(run(refused, &bad) && !refused.simple_domain_applied && !refused.implicit_parameters_applied &&
+                  refused.simple_domain_problem.find("sides and holes") != std::string::npos,
+              "given, DoubleVB: curves for other sides are not used (" + refused.simple_domain_problem + ")");
+        // Loading ribbons again forgets the curves given.
+        check(refused.simple_domain_given.has_value() && read(refused, "DoubleVB.gbs", params) && !refused.simple_domain_given.has_value(),
+              "given, DoubleVB: curves given are forgotten when ribbons are loaded");
+    }
+}
+
 // ParameterOptions::cut_fade: the h-widths taken up gradually, so that h
 // does not jump when a width drops below 1.
 void testCutFade() {
@@ -2936,6 +3150,7 @@ int main() {
     testSides();
     testHoles();
     testRefused();
+    testGiven();
     testExamples();
     testParameters();
     testFootParameter();

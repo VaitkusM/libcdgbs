@@ -6,6 +6,7 @@
 #include "SimpleDomain.hpp"
 #include "LoopFlattener.hpp"
 #include <Eigen/Eigen>
+#include <optional>
 #include <string>
 
 namespace libcdgbs {
@@ -402,6 +403,14 @@ namespace libcdgbs {
     /// (compute_auto_h_widths). False, with the curves unchanged and the
     /// reason in @p why, if the result would not be a valid domain.
     bool simplify_domain(std::string* why = nullptr);
+    /// If set, the simplified domain has these lines, parabolas and circles
+    /// instead of fitted ones (see SimpleDomainGiven: curves set by hand).
+    /// To be set after load_ribbons, which clears it -- the curves belong to
+    /// the sides that were loaded --, and before the domain is simplified
+    /// (compute_domain_boundary with simple_domain or implicit_parameters,
+    /// or simplify_domain). If they cannot be used, the domain is not
+    /// simplified and simple_domain_problem says why.
+    std::optional<SimpleDomainGiven> simple_domain_given;
 
     /// Implicit local parameters: compute_local_parameters sets s and h of
     /// every side at every vertex of the domain mesh in closed form from

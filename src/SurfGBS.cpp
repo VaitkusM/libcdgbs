@@ -107,6 +107,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   blend_functions.clear();
   displacement_correction.clear();
   side_base.clear();
+  simple_domain_given.reset();  // (curves given for the sides there were)
 
   // Constrained ribbons start afresh: the ribbons given are the direction
   // blends, without scalar functions (see RibbonConstraints.cpp).
@@ -1115,7 +1116,9 @@ bool SurfGBS::simplify_domain(std::string* why)
   options.arc_length_samples = simple_domain_arc_samples;
   simple_domain_problem.clear();
   simple_domain_applied =
-    simplifyDomain(domain_boundary_curves, simple_domain_shape, options, &simple_domain_problem);
+    simple_domain_given
+      ? simplifyDomain(domain_boundary_curves, *simple_domain_given, simple_domain_shape, options, &simple_domain_problem)
+      : simplifyDomain(domain_boundary_curves, simple_domain_shape, options, &simple_domain_problem);
   if (why) { *why = simple_domain_problem; }
   if (simple_domain_applied) { update_loop_inward(); }
   return simple_domain_applied;

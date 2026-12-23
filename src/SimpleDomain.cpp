@@ -474,12 +474,73 @@ bool isValidDomain(const std::vector<SimpleDomain::Loop>& loops, std::string* wh
   return true;
 }
 
+namespace {
+// The samples of `simplified` (the loops as they were, the corners of the perimeter where the
+// curves have them) put on the curves of `fitted`, and checked: the end of simplifyDomain().
+bool sampleAndCheck(std::vector<SimpleDomain::Loop>& loops, std::vector<SimpleDomain::Loop>& simplified,
+                    SimpleDomain& fitted, SimpleDomain& shape, std::string* why);
+} // namespace
+
 bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, SimpleDomain& shape,
                     const SimpleDomain::Options& options, std::string* why) {
   shape = SimpleDomain();
   SimpleDomain fitted;
   if (!fitted.fit(loops, options, why)) { return false; }
   std::vector<SimpleDomain::Loop> simplified = loops;
+  return sampleAndCheck(loops, simplified, fitted, shape, why);
+}
+
+bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, const SimpleDomainGiven& given, SimpleDomain& shape,
+                    const SimpleDomain::Options& options, std::string* why) {
+  shape = SimpleDomain();
+  // The fit says what the loops are -- which way they run, how many samples a hole has and
+  // where its first one lies --, and whether they are loops that can be simplified at all.
+  SimpleDomain fitted;
+  if (!fitted.fit(loops, options, why)) { return false; }
+  const std::size_t n = fitted.sides.size();
+  if (given.sides.size() != n || given.holes.size() != fitted.holes.size()) {
+    return fail(why, "the simplified domain given does not have the sides and holes of the domain");
+  }
+  const auto flat = [](const Vec3& p) { return Vec3(p[0], p[1], 0.0); };
+  std::vector<SimpleDomain::Loop> simplified = loops;
+  for (std::size_t i = 0; i < n; ++i) {
+    const std::string name = "side " + std::to_string(i) + " of the simplified domain given";
+    const SimpleDomainGiven::Side& side = given.sides[i];
+    const Vec3 p0 = flat(side.points[0]), p2 = flat(side.points[2]);
+    Vec3 p1 = flat(side.points[1]);
+    if (!p0.allFinite() || !p2.allFinite() || (side.parabola && !p1.allFinite())) { return fail(why, name + " is not finite"); }
+    if (!((p2 - p0).norm() > 0)) { return fail(why, name + " has no length"); }
+    if (p2 != flat(given.sides[(i + 1) % n].points[0])) { return fail(why, name + " does not end where the next side begins"); }
+    if (side.parabola) {
+      // (As fitSide() has it: on the side of the chord where the domain is.)
+      const Vec3 d = (p2 - p0).normalized(), normal(-d[1], d[0], 0);
+      if (!(fitted.perimeter_inward * (p1 - p0).dot(normal) > 0)) {
+        return fail(why, name + " is a parabola whose middle control point is not on the domain's side of its chord");
+      }
+    } else {
+      p1 = (p0 + p2) / 2;
+    }
+    fitted.sides[i].parabola = side.parabola;
+    fitted.sides[i].points = {p0, p1, p2};
+    // (sample() leaves the ends of the sides where they are: they go where the curves end.)
+    simplified[0][i].front() = p0;
+    simplified[0][i].back() = p2;
+  }
+  for (std::size_t k = 0; k < given.holes.size(); ++k) {
+    const Vec3 center = flat(given.holes[k].center);
+    const double radius = given.holes[k].radius;
+    if (!center.allFinite() || !(radius > 0) || !std::isfinite(radius)) {
+      return fail(why, "hole " + std::to_string(k + 1) + " of the simplified domain given needs a finite centre and a radius above 0");
+    }
+    fitted.holes[k].center = center;
+    fitted.holes[k].radius = radius;
+  }
+  return sampleAndCheck(loops, simplified, fitted, shape, why);
+}
+
+namespace {
+bool sampleAndCheck(std::vector<SimpleDomain::Loop>& loops, std::vector<SimpleDomain::Loop>& simplified,
+                    SimpleDomain& fitted, SimpleDomain& shape, std::string* why) {
   if (!fitted.sample(simplified)) { return fail(why, "the simplified domain could not be sampled"); }
   std::string problem;
   if (!isValidDomain(simplified, &problem)) {
@@ -494,5 +555,6 @@ bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, SimpleDomain& shape,
   shape = std::move(fitted);
   return true;
 }
+} // namespace
 
 } // namespace libcdgbs

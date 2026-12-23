@@ -628,4 +628,38 @@ bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, SimpleDomain& shape,
                     const SimpleDomain::Options& options = SimpleDomain::Options(),
                     std::string* why = nullptr);
 
+/// The lines, parabolas and circles of a simplified domain as GIVEN -- set by
+/// hand, say -- in place of the fitted ones. In the plane of the domain (the
+/// third coordinates are taken as 0).
+struct SimpleDomainGiven {
+  struct Side {
+    /// A parabolic arc with the three control points below; else the
+    /// straight line from the first to the last (the middle one is not read).
+    bool parabola = false;
+    std::array<Eigen::Vector3d, 3> points{Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero()};
+  };
+  struct Hole {
+    Eigen::Vector3d center = Eigen::Vector3d::Zero();
+    double radius = 0.0;
+  };
+  std::vector<Side> sides;  ///< of the perimeter, in its order
+  std::vector<Hole> holes;  ///< holes[k] replaces loop k + 1
+};
+
+/// simplifyDomain() with the curves @p given instead of fitted: the samples
+/// of @p loops are placed on them as on fitted ones (the corners of the
+/// perimeter go where the given sides have them; a hole keeps the direction
+/// of its first sample and the way it runs). What is given must have the
+/// sides and holes of @p loops and be finite; every side must have a length
+/// and end exactly where the next one begins; the middle control point of a
+/// parabola must lie on the domain's side of its chord, as that of a fitted
+/// one does (the distances of the implicit parameters are made for such
+/// arcs); a radius must be positive; and the result must be a valid domain
+/// whose loops run as before. Otherwise the loops are left as they are,
+/// @p shape is empty and @p why tells the reason. Of @p options only
+/// arc_length_samples has a say.
+bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, const SimpleDomainGiven& given, SimpleDomain& shape,
+                    const SimpleDomain::Options& options = SimpleDomain::Options(),
+                    std::string* why = nullptr);
+
 } // namespace libcdgbs
