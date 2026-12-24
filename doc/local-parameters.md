@@ -380,9 +380,30 @@ no difference to the patch whether the side was an arc or its chord. So
   chord. (For an arc with legs of one length the fibres run along the axis
   and `B = sigma (1 - sigma)`. The lines along the axis are always fibres an
   arc is a graph over, but an arc that is nearly straight and skew has its
-  axis nearly along itself.) Beyond the ends the arc is continued by its
-  tangents, not by the parabola: `B` goes over into the straight line with
-  the slope it has at the end, within 0.5 of `sigma`.
+  axis nearly along itself.) Beyond the ends the arc is not continued by
+  the parabola, which would curve back into the domain, but made straight,
+  in one of two ways (`implicit_reversed_continuation`,
+  `--reversed-continuation tangent|faded`, `SimpleDomain::ReversedContinuation`):
+  - `Tangent` (the default): `B` goes over into the straight line with the
+    slope it has at the end, within 0.5 of `sigma`, so that the arc goes on
+    along its tangent at the end. It leaves the end with the curvature of the
+    arc and has to come back to that tangent, so in between it bends the
+    other way, and more sharply than the arc is curved there (1.4 times for
+    an arc with legs of one length, over twice at the end of the shorter leg
+    of a skew one). The iso-lines of the distance beside it, on the outer
+    side of the arc, repeat that as ripples.
+  - `Faded`: the second derivative of `B` (which is `-2 / R^3`,
+    `R^2 = (1 - gamma)^2 + 4 gamma sigma`) goes to 0 without changing its
+    sign, as its Taylor polynomial of degree `order - 1` at the end times
+    `1 - S(e / 0.25)`, `e` being how far `sigma` is beyond the end (the width
+    is less at the end of the shorter leg of a skew arc: a quarter of the way
+    to where the parabola stops being a graph). The arc goes on bending the
+    way it does, never more than at its end, and then straight in the
+    direction it has got to: a few degrees off the tangent (about 6 for an
+    arc with legs of one length and ends at 30 degrees). No ripples, and
+    the second derivatives of the distance around a deep or skew arc are
+    smaller (in the root mean square: by a sixth for ends at 45 degrees, by
+    a third at 60, by two thirds for a very skew arc).
 - **The distance.** With `e1` along the chord and `e2` across it,
   `f = e2 . (Psi(X) - P0)` and `q = f / |grad f|` (with `lambda` held
   fixed). Beside the chord in the picture the distance is `|q|`: on the arc

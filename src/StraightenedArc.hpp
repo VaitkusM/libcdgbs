@@ -40,11 +40,27 @@
 // an arc with legs of one length gamma = 0, the fibres run along the axis
 // and B = sigma (1 - sigma).
 //
-// Beyond the ends (sigma below 0 or above 1) the arc is continued by its
-// tangents there, not by the parabola, which would curve back into the
-// domain: B goes over into the straight line with the slope it has at the
-// end, B = ray + (B - ray) (1 - S(excess / width)), over a width of 0.5 in
-// sigma (less where the parabola stops being a graph sooner).
+// Beyond the ends (sigma below 0 or above 1) the arc is not continued by
+// the parabola, which would curve back into the domain, but made straight,
+// in one of two ways (SimpleDomain::ReversedContinuation):
+//
+//   Tangent: B goes over into the straight line with the slope it has at
+//     the end, B = ray + (B - ray) (1 - S(excess / width)), over a width of
+//     0.5 in sigma (less where the parabola stops being a graph sooner). The
+//     arc then goes on along its own tangent at the end -- which it leaves
+//     with its curvature and has to come back to, so that it bends the
+//     other way in between, by more than it is curved itself, and the
+//     iso-lines beside it show that as ripples.
+//   Faded: the second derivative of B, which is -2 / R^3 with R^2 =
+//     (1 - gamma)^2 + 4 gamma sigma, goes to 0 over the width without
+//     changing its sign: B'' = p(e) (1 - S(e / width)), e the excess and p
+//     the Taylor polynomial of the degree order - 1 of what B'' is on the
+//     parabola. The arc goes on bending the way it does, less and less, and
+//     then straight in the direction it has by then: a few degrees off its
+//     tangent at the end (about 6 for an arc with legs of one length). The
+//     width is 0.25 in sigma, and at most a quarter of the way to where the
+//     parabola stops being a graph. B and its two integrals are polynomials
+//     in e.
 //
 // THE DISTANCE. In the picture, with e1 along the chord and e2 across it:
 //
@@ -83,9 +99,10 @@
 // WHAT HOLDS. The value is 0 on the arc and nowhere else: f is 0 only where
 // Psi(P) is on the line of the chord, which along a fibre happens once, and
 // beyond the ends the value is r there. It is as many times continuously
-// differentiable off the arc as the order of S says (S of one order more
-// ends the bulge: its slope is in |grad f|; with the highest order there is
-// no such step, and the value is one time less differentiable there).
+// differentiable off the arc as the order of S says (Tangent: S of one
+// order more ends the bulge, as its slope is in |grad f|; with the highest
+// order there is no such step, and the value is one time less
+// differentiable there. Faded: B is order + 2 times, with every order).
 //
 // WHAT DOES NOT. The reach has to be above the bulge (or the picture
 // folds) and below the distance at which the normals of the two ends meet
@@ -127,7 +144,10 @@ public:
   /// @p arc: the control points, in the plane z = 0. @p reach: the factor of
   /// the length of the control polygon (as straightenedReach gives it).
   /// @p order: of the steps.
-  StraightenedArc(const std::array<Vec, 3>& arc, double reach, int order) : order_(blendOrder(order)) {
+  /// @p faded: how the arc goes on beyond its ends (see bulgeAt): into its
+  /// tangents there (false), or with its curvature faded out (true).
+  StraightenedArc(const std::array<Vec, 3>& arc, double reach, int order, bool faded = false)
+      : order_(blendOrder(order)), faded_(faded) {
     using std::sqrt;
     start_ = arc[0];
     end_ = arc[2];
@@ -158,6 +178,23 @@ public:
     if (gamma_ < -1e-12) {
       const T limit = (1.0 + gamma_) * (1.0 + gamma_) / (-4.0 * gamma_) * 0.8;
       if (limit < width_[1]) { width_[1] = limit; }
+    }
+    if (faded_) {
+      // The second derivative of the bulge is -2 / R^3 with R^2 = (1 - gamma)^2
+      // + 4 gamma sigma, which is R_e^2 (1 - c e) at an excess e beyond an
+      // end: R_e = 1 - gamma, c = 4 gamma / R_e^2 at the start, R_e = 1 +
+      // gamma, c = -4 gamma / R_e^2 at the end. Where c is positive the
+      // parabola stops being a graph at e = 1 / c, and the curvature is to
+      // have gone well before that: within a quarter of the way.
+      const T r0 = 1.0 - gamma_, r1 = 1.0 + gamma_;
+      curvature_[0] = -2.0 / (r0 * r0 * r0);
+      curvature_[1] = -2.0 / (r1 * r1 * r1);
+      rate_[0] = 4.0 * gamma_ / (r0 * r0);
+      rate_[1] = -4.0 * gamma_ / (r1 * r1);
+      for (int k = 0; k < 2; ++k) {
+        width_[k] = T(kFadedWidth);
+        if (rate_[k] > 1.0) { width_[k] = kFadedWidth / rate_[k]; }
+      }
     }
     reach_ = (l0 + l1) * reach;
     const T least = shift.norm() * (1.25 * smoothStepMaxSlope(order_) / 4.0);
@@ -234,6 +271,8 @@ public:
 
 private:
   static constexpr double kHalfPi = 1.57079632679489661923132169163975144;
+  // Faded: the width of sigma over which the curvature goes, and the same as a part of 1 / c.
+  static constexpr double kFadedWidth = 0.25;
 
   // B and its derivative at sigma.
   void bulgeAt(const T& sigma, T& bulge, T& slope) const {
@@ -252,6 +291,55 @@ private:
     const T from_end = k == 1 ? T(sigma - 1.0) : sigma;
     const T excess = k == 1 ? from_end : T(-from_end);
     const T ray = end_slope_[k] * from_end;
+    if (faded_) {
+      // The second derivative of the bulge goes to 0 over the width without
+      // changing its sign: it is p(e) (1 - S(e / width)), p the Taylor
+      // polynomial of degree order - 1 of what it is on the parabola,
+      //
+      //     p(e) = B''_end sum of a_i (c e)^i,  a_0 = 1, a_i = a_(i-1) (2i + 1) / (2i),
+      //
+      // so that the bulge is order + 1 times continuously differentiable at
+      // the end, as the step ends it. From the width on the arc goes on
+      // straight, in the direction it then has. With x = e / width the two
+      // integrals are polynomials: of p alone, and of p S, which is
+      // sum of g_i s_j x^(i + j + order + 1), s_j the coefficients of the step.
+      const T x = excess >= width_[k] ? T(1.0) : T(excess / width_[k]);
+      const auto binomial = [](int n, int m) {
+        double c = 1.0;
+        for (int i = 1; i <= m; ++i) { c = c * double(n - m + i) / double(i); }
+        return c;
+      };
+      double step[kMaxBlendOrder + 1];
+      for (int j = 0; j <= order_; ++j) { step[j] = (j % 2 == 0 ? 1.0 : -1.0) * binomial(order_ + j, j) * binomial(2 * order_ + 1, order_ - j); }
+      T first = T(0.0), second = T(0.0); // of p (1 - S), over x: once and twice
+      T g = curvature_[k], power = x;    // g_i, and x^(i + 1)
+      T high = x;                        // x^(order + 2)
+      for (int j = 0; j <= order_; ++j) { high = high * x; }
+      double a = 1.0;
+      for (int i = 0; i < order_; ++i) {
+        if (i > 0) {
+          a *= double(2 * i + 1) / double(2 * i);
+          g = curvature_[k] * a;
+          for (int n = 0; n < i; ++n) { g = g * (rate_[k] * width_[k]); }
+          power = power * x;
+        }
+        T once = T(0.0), twice = T(0.0);
+        for (int j = order_; j >= 0; --j) {
+          const double n = double(i + j + order_ + 2);
+          once = once * x + step[j] / n;
+          twice = twice * x + step[j] / (n * (n + 1.0));
+        }
+        first = first + g * (power / double(i + 1) - high * once);
+        second = second + g * (power * x / double((i + 1) * (i + 2)) - high * x * twice);
+        high = high * x;
+      }
+      const double way = k == 1 ? 1.0 : -1.0;
+      T extra = second * width_[k] * width_[k];
+      if (excess >= width_[k]) { extra = extra + first * width_[k] * (excess - width_[k]); }
+      bulge = ray + extra;
+      slope = end_slope_[k] + first * width_[k] * way;
+      return;
+    }
     if (excess >= width_[k]) {
       bulge = ray;
       slope = end_slope_[k];
@@ -266,6 +354,8 @@ private:
   }
 
   int order_;
+  bool faded_;
+  std::array<T, 2> curvature_, rate_; // faded: B'' at either end, and c there
   Vec start_, end_, e1_, e2_, grad_sigma_;
   T chord_length_, gamma_, kappa_, along_, reach_;
   std::array<T, 2> end_slope_, width_;

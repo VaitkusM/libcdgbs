@@ -110,6 +110,10 @@ void printUsage(const char* prog) {
         << "                          as a fraction of the length of its control\n"
         << "                          polygon, 0.05 ... 10; beyond it the distance is\n"
         << "                          that of the chord [0.75]\n"
+        << "  --reversed-continuation tangent | faded\n"
+        << "                          straightened: how the arc goes on beyond its\n"
+        << "                          ends: into its tangent there, or with its\n"
+        << "                          curvature faded out [tangent]\n"
         << "  --reversed-cap blend | sinus\n"
         << "                          capped: the distance from such a\n"
         << "                          parabola, beyond\n"
@@ -595,6 +599,18 @@ int main(int argc, char* argv[]) {
             else if (value == "straightened") { params.implicit_reversed_distance = ReversedDistance::Straightened; }
             else {
                 std::cerr << "Error: --reversed-distance needs capped or straightened" << std::endl;
+                return 1;
+            }
+            ++i;
+            continue;
+        }
+        if (arg == "--reversed-continuation") {
+            const std::string value = i + 1 < argc ? argv[i + 1] : "";
+            using ReversedContinuation = libcdgbs::SimpleDomain::ReversedContinuation;
+            if (value == "tangent") { params.implicit_reversed_continuation = ReversedContinuation::Tangent; }
+            else if (value == "faded") { params.implicit_reversed_continuation = ReversedContinuation::Faded; }
+            else {
+                std::cerr << "Error: --reversed-continuation needs tangent or faded" << std::endl;
                 return 1;
             }
             ++i;

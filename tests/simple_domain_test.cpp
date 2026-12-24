@@ -2888,8 +2888,10 @@ void testStraightened() {
     check(SimpleDomain::ParameterOptions().reversed_distance == SimpleDomain::ReversedDistance::Capped &&
               SimpleDomain::ParameterOptions().reversed_reach == 0.75 &&
               SurfGBS::InputParams().implicit_reversed_distance == SimpleDomain::ReversedDistance::Capped &&
-              SurfGBS::InputParams().implicit_reversed_reach == 0.75,
-          "straightened: not the default, and a reach of 0.75");
+              SurfGBS::InputParams().implicit_reversed_reach == 0.75 &&
+              SimpleDomain::ParameterOptions().reversed_continuation == SimpleDomain::ReversedContinuation::Tangent &&
+              SurfGBS::InputParams().implicit_reversed_continuation == SimpleDomain::ReversedContinuation::Tangent,
+          "straightened: not the default, a reach of 0.75, and the arc continued into its tangents");
     check(libcdgbs::smoothStepMaxSlope(1) == 1.5 && libcdgbs::smoothStepMaxSlope(2) == 1.875 && libcdgbs::smoothStepMaxSlope(3) == 2.1875,
           "straightened: the largest slopes of the steps");
     {
@@ -2933,9 +2935,10 @@ void testStraightened() {
                    ? details.distance[side]
                    : std::numeric_limits<double>::quiet_NaN();
     };
-    const auto straightened = [](int order, double reach) {
+    const auto straightened = [](int order, double reach, bool faded) {
         SimpleDomain::ParameterOptions options;
         options.reversed_distance = SimpleDomain::ReversedDistance::Straightened;
+        options.reversed_continuation = faded ? SimpleDomain::ReversedContinuation::Faded : SimpleDomain::ReversedContinuation::Tangent;
         options.reversed_reach = reach;
         options.line_blend_order = order;
         return options;
@@ -2971,68 +2974,121 @@ void testStraightened() {
                                 {"very skew", Vec3(1.2, -2.5, 0), false},
                                 {"60 degrees", Vec3(5, -8.66, 0), false},
                                 {"75 degrees", Vec3(5, -18.7, 0), false}};
-    for (const Arc& arc : arcs) {
-        for (const bool clockwise : {false, true}) {
-            const SimpleDomain shape = domainOf(arc.control, false, clockwise), chord = domainOf(arc.control, true, clockwise);
-            const SimpleDomain other = domainOf(arc.control, false, !clockwise);
-            const std::size_t side = clockwise ? 3 : 0;
-            const std::string name = "straightened, " + arc.name + (clockwise ? ", clockwise" : "");
-            check(shape.sides[side].reversed(shape.perimeter_inward), name + ": a reversed parabola");
-            const SimpleDomain::Side& curve = shape.sides[side];
-            const std::vector<Vec3> polygon = polygonOf(curve);
-            for (const int order : {1, 2, 3, 6}) {
-                for (const double reach : {0.05, 0.3, 0.75, 2.0}) {
-                    if (order != 2 && reach != 0.75 && reach != 0.05) { continue; }
-                    SimpleDomain::ParameterOptions options = straightened(order, reach);
-                    // (Whichever of the two distances is chosen: the same.)
-                    options.distance = order == 3 ? SimpleDomain::Distance::Algebraic : SimpleDomain::Distance::Radial;
-                    const std::string what = name + ", order " + std::to_string(order) + ", reach " + std::to_string(reach);
-                    const Picture picture(curve.points, libcdgbs::straightenedReach(reach), order);
-                    // On the arc: 0, with a gradient of length 1 (on both sides).
-                    double on = 0, slope = 0;
-                    for (int k = 0; k <= 40; ++k) {
-                        const double u = k / 40.0;
-                        const Vec3 q = curve.eval(u);
-                        on = std::max(on, std::abs(distanceOf(shape, side, q, options)));
-                        if (k == 0 || k == 40) { continue; }
-                        const Vec3 t = (1 - u) * (curve.points[1] - curve.points[0]) + u * (curve.points[2] - curve.points[1]);
-                        const Vec3 n = Vec3(-t[1], t[0], 0).normalized();
-                        for (const double eps : {1e-5, -1e-5}) { slope = std::max(slope, std::abs(distanceOf(shape, side, Vec3(q + eps * n), options) / std::abs(eps) - 1)); }
-                    }
-                    check(on < 1e-12, what + ": 0 on the arc (" + std::to_string(on) + ")");
-                    check(slope < 1e-4, what + ": a gradient of length 1 on the arc (off by " + std::to_string(slope) + ")");
-                    // Off the arc: finite, above 0, and comparable with the distance from the
-                    // arc; from the reach on, the distance from the chord as a straight side;
-                    // and the same for the curve run the other way.
-                    std::size_t bad = 0, far = 0;
-                    double least = std::numeric_limits<double>::infinity(), most = 0, far_off = 0, turned = 0;
-                    for (int i = 0; i < 60; ++i) {
-                        for (int j = 0; j < 60; ++j) {
-                            const Vec3 p(-30 + 70 * (i + 0.37) / 60.0, -40 + 80 * (j + 0.61) / 60.0, 0);
-                            const double value = distanceOf(shape, side, p, options), off = offPolygon(polygon, p);
-                            if (!std::isfinite(value) || !(value > 0)) {
-                                ++bad;
-                                continue;
-                            }
-                            least = std::min(least, value / off);
-                            most = std::max(most, value / off);
-                            turned = std::max(turned, std::abs(value - distanceOf(other, 3 - side, p, options)));
-                            if (picture.value(p, 1.0) >= picture.reach()) {
-                                ++far;
-                                far_off = std::max(far_off, std::abs(value - distanceOf(chord, side, p, options)));
+    for (const bool faded : {false, true}) {
+        const std::string kind = faded ? "straightened (faded)" : "straightened";
+        for (const Arc& arc : arcs) {
+            for (const bool clockwise : {false, true}) {
+                const SimpleDomain shape = domainOf(arc.control, false, clockwise), chord = domainOf(arc.control, true, clockwise);
+                const SimpleDomain other = domainOf(arc.control, false, !clockwise);
+                const std::size_t side = clockwise ? 3 : 0;
+                const std::string name = kind + ", " + arc.name + (clockwise ? ", clockwise" : "");
+                check(shape.sides[side].reversed(shape.perimeter_inward), name + ": a reversed parabola");
+                const SimpleDomain::Side& curve = shape.sides[side];
+                const std::vector<Vec3> polygon = polygonOf(curve);
+                for (const int order : {1, 2, 3, 6}) {
+                    for (const double reach : {0.05, 0.3, 0.75, 2.0}) {
+                        if (order != 2 && reach != 0.75 && reach != 0.05) { continue; }
+                        SimpleDomain::ParameterOptions options = straightened(order, reach, faded);
+                        // (Whichever of the two distances is chosen: the same.)
+                        options.distance = order == 3 ? SimpleDomain::Distance::Algebraic : SimpleDomain::Distance::Radial;
+                        const std::string what = name + ", order " + std::to_string(order) + ", reach " + std::to_string(reach);
+                        const Picture picture(curve.points, libcdgbs::straightenedReach(reach), order, faded);
+                        // On the arc: 0, with a gradient of length 1 (on both sides).
+                        double on = 0, slope = 0;
+                        for (int k = 0; k <= 40; ++k) {
+                            const double u = k / 40.0;
+                            const Vec3 q = curve.eval(u);
+                            on = std::max(on, std::abs(distanceOf(shape, side, q, options)));
+                            if (k == 0 || k == 40) { continue; }
+                            const Vec3 t = (1 - u) * (curve.points[1] - curve.points[0]) + u * (curve.points[2] - curve.points[1]);
+                            const Vec3 n = Vec3(-t[1], t[0], 0).normalized();
+                            for (const double eps : {1e-5, -1e-5}) { slope = std::max(slope, std::abs(distanceOf(shape, side, Vec3(q + eps * n), options) / std::abs(eps) - 1)); }
+                        }
+                        check(on < 1e-12, what + ": 0 on the arc (" + std::to_string(on) + ")");
+                        check(slope < 1e-4, what + ": a gradient of length 1 on the arc (off by " + std::to_string(slope) + ")");
+                        // Off the arc: finite, above 0, and comparable with the distance from the
+                        // arc; from the reach on, the distance from the chord as a straight side;
+                        // and the same for the curve run the other way.
+                        std::size_t bad = 0, far = 0;
+                        double least = std::numeric_limits<double>::infinity(), most = 0, far_off = 0, turned = 0;
+                        for (int i = 0; i < 60; ++i) {
+                            for (int j = 0; j < 60; ++j) {
+                                const Vec3 p(-30 + 70 * (i + 0.37) / 60.0, -40 + 80 * (j + 0.61) / 60.0, 0);
+                                const double value = distanceOf(shape, side, p, options), off = offPolygon(polygon, p);
+                                if (!std::isfinite(value) || !(value > 0)) {
+                                    ++bad;
+                                    continue;
+                                }
+                                least = std::min(least, value / off);
+                                most = std::max(most, value / off);
+                                turned = std::max(turned, std::abs(value - distanceOf(other, 3 - side, p, options)));
+                                if (picture.value(p, 1.0) >= picture.reach()) {
+                                    ++far;
+                                    far_off = std::max(far_off, std::abs(value - distanceOf(chord, side, p, options)));
+                                }
                             }
                         }
+                        check(bad == 0, what + ": finite and above 0 off the arc (" + std::to_string(bad) + " are not)");
+                        check(least > 0.25 && most < 2.5,
+                              what + ": between 0.25 and 2.5 of the distance from the arc (" + std::to_string(least) + " to " + std::to_string(most) + ")");
+                        if (arc.even && reach == 0.75) {
+                            check(least > 0.7 && most < 1.35,
+                                  what + ": between 0.7 and 1.35 of the distance from the arc (" + std::to_string(least) + " to " + std::to_string(most) + ")");
+                        }
+                        check((reach > 1 || far > 400) && far_off < 1e-12,
+                              what + ": from the reach on, the distance from the chord (" + std::to_string(far) + " points, off by " + std::to_string(far_off) + ")");
+                        check(turned < 1e-11, what + ": the same for the arc run the other way (" + std::to_string(turned) + ")");
                     }
-                    check(bad == 0, what + ": finite and above 0 off the arc (" + std::to_string(bad) + " are not)");
-                    check(least > 0.25 && most < 2.5,
-                          what + ": between 0.25 and 2.5 of the distance from the arc (" + std::to_string(least) + " to " + std::to_string(most) + ")");
-                    if (arc.even && reach == 0.75) {
-                        check(least > 0.7 && most < 1.35,
-                              what + ": between 0.7 and 1.35 of the distance from the arc (" + std::to_string(least) + " to " + std::to_string(most) + ")");
-                    }
-                    check((reach > 1 || far > 400) && far_off < 1e-12,
-                          what + ": from the reach on, the distance from the chord (" + std::to_string(far) + " points, off by " + std::to_string(far_off) + ")");
-                    check(turned < 1e-11, what + ": the same for the arc run the other way (" + std::to_string(turned) + ")");
+                }
+            }
+        }
+    }
+
+    // The arc continued beyond its ends (where q is 0 with the arc as it is): into its tangent
+    // there it bends both ways, by more than the arc itself is curved at that end; with its
+    // curvature faded out it bends one way only, never more than the arc at the end, and ends
+    // up straight, a few degrees off the tangent. The two are the same on the arc.
+    for (const Arc& arc : arcs) {
+        const SimpleDomain shape = domainOf(arc.control, false, false);
+        const SimpleDomain::Side& curve = shape.sides[0];
+        for (const bool faded : {false, true}) {
+            const Picture picture(curve.points, 0.75, 2, faded);
+            const std::string name = std::string("straightened, the arc continued ") + (faded ? "with its curvature faded" : "into its tangents") + ", " + arc.name;
+            double on_arc = 0;
+            for (int k = 0; k <= 50; ++k) {
+                // (sigma of a point of the arc: by the picture itself, as the fibre it is on.)
+                const Vec3 q = curve.eval(k / 50.0);
+                on_arc = std::max(on_arc, std::abs(picture.value(q, 1.0)));
+            }
+            check(on_arc < 1e-12, name + ": the arc itself is where it was");
+            for (const int end : {0, 1}) {
+                // The turning of the line over equal steps of sigma, from the end outwards; and
+                // of the arc next to the end, for the measure.
+                const auto turning = [&](double sigma, double step) {
+                    const Vec3 before = picture.onFibre(sigma - step, 1.0), here = picture.onFibre(sigma, 1.0), after = picture.onFibre(sigma + step, 1.0);
+                    const Vec3 u = here - before, v = after - here;
+                    return (u[0] * v[1] - u[1] * v[0]) / std::pow((after - before).norm() / 2, 3);   // the curvature, with its sign
+                };
+                const double way = end == 0 ? -1.0 : 1.0, start = double(end), step = 1e-3;
+                const double of_arc = turning(start - way * 2 * step, step);
+                double most = 0, other_way = 0;
+                for (int k = 2; k <= 1500; ++k) {
+                    const double here = turning(start + way * k * step, step) / of_arc;
+                    most = std::max(most, here);
+                    other_way = std::max(other_way, -here);
+                }
+                const Vec3 tangent = (end == 0 ? Vec3(curve.points[0] - curve.points[1]) : Vec3(curve.points[2] - curve.points[1])).normalized();
+                const Vec3 last = (picture.onFibre(start + way * 1.6, 1.0) - picture.onFibre(start + way * 1.5, 1.0)).normalized();
+                const double off = std::acos(std::clamp(tangent.dot(last), -1.0, 1.0)) * 180 / 3.14159265358979323846;
+                const std::string at = name + (end == 0 ? ", start" : ", end");
+                if (faded) {
+                    check(other_way < 1e-3 && most < 1.1, at + ": bends one way only, and no more than the arc (" + std::to_string(most) + " of its curvature, " +
+                                                              std::to_string(other_way) + " the other way)");
+                    check(off > 1e-3 && off < 20, at + ": and goes on within 20 degrees of the tangent (" + std::to_string(off) + ")");
+                } else {
+                    check(other_way > 1.2 && most > 1.05, at + ": bends both ways, by more than the arc (" + std::to_string(most) + " of its curvature, " +
+                                                             std::to_string(other_way) + " the other way)");
+                    check(off < 1e-4, at + ": and goes on along the tangent (" + std::to_string(off) + " degrees off)");
                 }
             }
         }
@@ -3042,134 +3098,140 @@ void testStraightened() {
     // no jump -- the largest change from one to the next falls with the step, where a jump
     // of the second derivative would stay. With the step of order 1 the distance is only
     // once continuously differentiable: there the same measure does not fall.
-    {
-        unsigned state = 2026u;
-        const auto random = [&state] {
-            state = state * 1664525u + 1013904223u;
-            return double(state >> 8) / double(1u << 24);
-        };
-        for (const Arc& arc : {arcs[1], arcs[3], arcs[2]}) {
-            const SimpleDomain shape = domainOf(arc.control, false, false);
-            const std::vector<Vec3> polygon = polygonOf(shape.sides[0]);
-            std::size_t staying_first = 0;
-            for (const int order : {1, 2, 3}) {
-                const SimpleDomain::ParameterOptions options = straightened(order, 0.75);
-                double worst = 0;
-                std::size_t lines = 0;
-                for (int line = 0; line < 40; ++line) {
-                    const Vec3 from(-12 + 34 * random(), -16 + 32 * random(), 0), to(-12 + 34 * random(), -16 + 32 * random(), 0);
-                    const auto change = [&](int count) {
-                        std::vector<double> value(std::size_t(count) + 1);
-                        std::vector<bool> off(std::size_t(count) + 1);
-                        for (int i = 0; i <= count; ++i) {
-                            const Vec3 p = from + (to - from) * (double(i) / count);
-                            value[std::size_t(i)] = distanceOf(shape, 0, p, options);
-                            off[std::size_t(i)] = offPolygon(polygon, p) > 0.5;   // (not across the arc, where the distance has its corner)
+    for (const bool faded : {false, true}) {
+        const std::string kind = faded ? "straightened (faded)" : "straightened";
+        {
+            unsigned state = 2026u;
+            const auto random = [&state] {
+                state = state * 1664525u + 1013904223u;
+                return double(state >> 8) / double(1u << 24);
+            };
+            for (const Arc& arc : {arcs[1], arcs[3], arcs[2]}) {
+                const SimpleDomain shape = domainOf(arc.control, false, false);
+                const std::vector<Vec3> polygon = polygonOf(shape.sides[0]);
+                std::size_t staying_first = 0;
+                for (const int order : {1, 2, 3}) {
+                    const SimpleDomain::ParameterOptions options = straightened(order, 0.75, faded);
+                    double worst = 0;
+                    std::size_t lines = 0;
+                    for (int line = 0; line < 40; ++line) {
+                        const Vec3 from(-12 + 34 * random(), -16 + 32 * random(), 0), to(-12 + 34 * random(), -16 + 32 * random(), 0);
+                        const auto change = [&](int count) {
+                            std::vector<double> value(std::size_t(count) + 1);
+                            std::vector<bool> off(std::size_t(count) + 1);
+                            for (int i = 0; i <= count; ++i) {
+                                const Vec3 p = from + (to - from) * (double(i) / count);
+                                value[std::size_t(i)] = distanceOf(shape, 0, p, options);
+                                off[std::size_t(i)] = offPolygon(polygon, p) > 0.5;   // (not across the arc, where the distance has its corner)
+                            }
+                            const double step = (to - from).norm() / count;
+                            double largest = 0;
+                            for (std::size_t i = 1; i + 2 <= std::size_t(count); ++i) {
+                                if (!(off[i - 1] && off[i] && off[i + 1] && off[i + 2])) { continue; }
+                                const double here = value[i - 1] - 2 * value[i] + value[i + 1], next = value[i] - 2 * value[i + 1] + value[i + 2];
+                                largest = std::max(largest, std::abs(next - here) / (step * step));
+                            }
+                            return largest;
+                        };
+                        const double coarse = change(1500), fine = change(3000);
+                        if (!(coarse > 1e-5)) { continue; }   // (a line that runs where the distance is that of a straight line)
+                        ++lines;
+                        if (order == 1) {
+                            staying_first += fine > 0.8 * coarse ? 1 : 0;
+                        } else {
+                            worst = std::max(worst, fine / coarse);
                         }
-                        const double step = (to - from).norm() / count;
-                        double largest = 0;
-                        for (std::size_t i = 1; i + 2 <= std::size_t(count); ++i) {
-                            if (!(off[i - 1] && off[i] && off[i + 1] && off[i + 2])) { continue; }
-                            const double here = value[i - 1] - 2 * value[i] + value[i + 1], next = value[i] - 2 * value[i + 1] + value[i + 2];
-                            largest = std::max(largest, std::abs(next - here) / (step * step));
-                        }
-                        return largest;
-                    };
-                    const double coarse = change(1500), fine = change(3000);
-                    if (!(coarse > 1e-5)) { continue; }   // (a line that runs where the distance is that of a straight line)
-                    ++lines;
-                    if (order == 1) {
-                        staying_first += fine > 0.8 * coarse ? 1 : 0;
-                    } else {
-                        worst = std::max(worst, fine / coarse);
+                    }
+                    if (order > 1) {
+                        check(lines >= 30 && worst < 0.62, kind + ", " + arc.name + ", order " + std::to_string(order) +
+                                                               ": the second derivative is continuous off the arc (" + std::to_string(lines) +
+                                                               " lines; the changes of the second differences fall to " + std::to_string(worst) + " at half the step)");
                     }
                 }
-                if (order > 1) {
-                    check(lines >= 30 && worst < 0.62, "straightened, " + arc.name + ", order " + std::to_string(order) +
-                                                           ": the second derivative is continuous off the arc (" + std::to_string(lines) +
-                                                           " lines; the changes of the second differences fall to " + std::to_string(worst) + " at half the step)");
-                }
+                check(staying_first >= 5, kind + ", " + arc.name + ": ... which this tells from order 1 (" + std::to_string(staying_first) + " lines with a jump)");
             }
-            check(staying_first >= 5, "straightened, " + arc.name + ": ... which this tells from order 1 (" + std::to_string(staying_first) + " lines with a jump)");
         }
     }
 
     // The sectors: beside the arc and beyond either end; next to the ends the borders are the
     // normals of the arc; from the reach on, the sectors of the chord. And the separators.
-    for (const Arc& arc : {arcs[1], arcs[3]}) {
-        for (const bool clockwise : {false, true}) {
-            const SimpleDomain shape = domainOf(arc.control, false, clockwise), chord = domainOf(arc.control, true, clockwise);
-            const std::size_t side = clockwise ? 3 : 0;
-            const std::string name = "straightened, sectors, " + arc.name + (clockwise ? ", clockwise" : "");
-            const SimpleDomain::ParameterOptions options = straightened(2, 0.75);
-            const SimpleDomain::Side& curve = shape.sides[side];
-            const Picture picture(curve.points, 0.75, 2);
-            bool known = true, as_chord = true;
-            std::map<Zone, std::size_t> seen;
-            std::size_t far = 0;
-            for (int i = 0; i < 70; ++i) {
-                for (int j = 0; j < 70; ++j) {
-                    const Vec3 p(-18 + 48 * (i + 0.5) / 70.0, -20 + 48 * (j + 0.5) / 70.0, 0);
-                    const Zone zone = shape.distanceZone(p, 0, side, options);
-                    ++seen[zone];
-                    known = known && (zone == Zone::Arc || zone == Zone::StartCap || zone == Zone::EndCap);
-                    if (picture.value(p, 1.0) >= picture.reach()) {
-                        ++far;
-                        const Zone of_chord = chord.distanceZone(p, 0, side, options);
-                        as_chord = as_chord && zone == (of_chord == Zone::Beside ? Zone::Arc : of_chord == Zone::BeyondStart ? Zone::StartCap : Zone::EndCap);
+    for (const bool faded : {false, true}) {
+        const std::string kind = faded ? "straightened (faded)" : "straightened";
+        for (const Arc& arc : {arcs[1], arcs[3]}) {
+            for (const bool clockwise : {false, true}) {
+                const SimpleDomain shape = domainOf(arc.control, false, clockwise), chord = domainOf(arc.control, true, clockwise);
+                const std::size_t side = clockwise ? 3 : 0;
+                const std::string name = kind + ", sectors, " + arc.name + (clockwise ? ", clockwise" : "");
+                const SimpleDomain::ParameterOptions options = straightened(2, 0.75, faded);
+                const SimpleDomain::Side& curve = shape.sides[side];
+                const Picture picture(curve.points, 0.75, 2, faded);
+                bool known = true, as_chord = true;
+                std::map<Zone, std::size_t> seen;
+                std::size_t far = 0;
+                for (int i = 0; i < 70; ++i) {
+                    for (int j = 0; j < 70; ++j) {
+                        const Vec3 p(-18 + 48 * (i + 0.5) / 70.0, -20 + 48 * (j + 0.5) / 70.0, 0);
+                        const Zone zone = shape.distanceZone(p, 0, side, options);
+                        ++seen[zone];
+                        known = known && (zone == Zone::Arc || zone == Zone::StartCap || zone == Zone::EndCap);
+                        if (picture.value(p, 1.0) >= picture.reach()) {
+                            ++far;
+                            const Zone of_chord = chord.distanceZone(p, 0, side, options);
+                            as_chord = as_chord && zone == (of_chord == Zone::Beside ? Zone::Arc : of_chord == Zone::BeyondStart ? Zone::StartCap : Zone::EndCap);
+                        }
                     }
                 }
-            }
-            check(known && seen[Zone::Arc] > 100 && seen[Zone::StartCap] > 100 && seen[Zone::EndCap] > 100, name + ": beside the arc, beyond its start, beyond its end");
-            check(far > 500 && as_chord, name + ": from the reach on, the sectors of the chord");
-            const auto tangent = [&](double u) { return Vec3(((1 - u) * (curve.points[1] - curve.points[0]) + u * (curve.points[2] - curve.points[1])).normalized()); };
-            bool beside = true, at_ends = true;
-            for (const double height : {0.05, -0.05, 0.3, -0.3}) {
-                for (int k = 1; k < 20; ++k) {
-                    const Vec3 t = tangent(k / 20.0);
-                    beside = beside && shape.distanceZone(Vec3(curve.eval(k / 20.0) + height * Vec3(-t[1], t[0], 0)), 0, side, options) == Zone::Arc;
+                check(known && seen[Zone::Arc] > 100 && seen[Zone::StartCap] > 100 && seen[Zone::EndCap] > 100, name + ": beside the arc, beyond its start, beyond its end");
+                check(far > 500 && as_chord, name + ": from the reach on, the sectors of the chord");
+                const auto tangent = [&](double u) { return Vec3(((1 - u) * (curve.points[1] - curve.points[0]) + u * (curve.points[2] - curve.points[1])).normalized()); };
+                bool beside = true, at_ends = true;
+                for (const double height : {0.05, -0.05, 0.3, -0.3}) {
+                    for (int k = 1; k < 20; ++k) {
+                        const Vec3 t = tangent(k / 20.0);
+                        beside = beside && shape.distanceZone(Vec3(curve.eval(k / 20.0) + height * Vec3(-t[1], t[0], 0)), 0, side, options) == Zone::Arc;
+                    }
+                    for (const int end : {0, 1}) {
+                        const Vec3 t = tangent(double(end)), v = curve.points[std::size_t(2 * end)];
+                        const Vec3 on_normal = v + height * Vec3(-t[1], t[0], 0);
+                        const double aside = 0.1 * std::abs(height);
+                        at_ends = at_ends && shape.distanceZone(Vec3(on_normal + (end == 0 ? aside : -aside) * t), 0, side, options) == Zone::Arc &&
+                                  shape.distanceZone(Vec3(on_normal - (end == 0 ? aside : -aside) * t), 0, side, options) == (end == 0 ? Zone::StartCap : Zone::EndCap);
+                    }
                 }
-                for (const int end : {0, 1}) {
-                    const Vec3 t = tangent(double(end)), v = curve.points[std::size_t(2 * end)];
-                    const Vec3 on_normal = v + height * Vec3(-t[1], t[0], 0);
-                    const double aside = 0.1 * std::abs(height);
-                    at_ends = at_ends && shape.distanceZone(Vec3(on_normal + (end == 0 ? aside : -aside) * t), 0, side, options) == Zone::Arc &&
-                              shape.distanceZone(Vec3(on_normal - (end == 0 ? aside : -aside) * t), 0, side, options) == (end == 0 ? Zone::StartCap : Zone::EndCap);
+                check(beside, name + ": next to the arc, beside it");
+                check(at_ends, name + ": next to an end the border is the normal of the arc there");
+                // The separators: four borders and the arc continued both ways, each a polygon that
+                // goes on as a ray; and the closed line at the reach.
+                std::array<std::size_t, 4> rays{0, 0, 0, 0};   // of the borders, within; segments the same
+                std::size_t crossed = 0, borders = 0, placed = 0, inner = 0;
+                for (const Separator& s : shape.zoneSeparators(0, side, options)) {
+                    checkNear(s.direction.norm(), 1.0, 1e-12, name + ": a separator has a direction of unit length");
+                    if (s.kind == Separator::Kind::Line) { known = false; }
+                    ++rays[(s.kind == Separator::Kind::Ray ? 0 : 2) + (s.within ? 1 : 0)];
+                    // (A point of the line itself: the segments are chords of a curve.)
+                    const Vec3 at = s.kind == Separator::Kind::Ray ? Vec3(s.from + 3.0 * s.direction) : s.to;
+                    const Vec3 across(-s.direction[1], s.direction[0], 0);
+                    if (!s.within) {
+                        ++borders;
+                        crossed += shape.distanceZone(Vec3(at + 1e-3 * across), 0, side, options) != shape.distanceZone(Vec3(at - 1e-3 * across), 0, side, options) ? 1 : 0;
+                    } else {
+                        // On the line at the reach, or where the distance is that from the nearer end.
+                        ++inner;
+                        const double value = distanceOf(shape, side, s.from, options);
+                        const double from_end = std::min((s.from - curve.points[0]).norm(), (s.from - curve.points[2]).norm());
+                        placed += std::abs(picture.value(s.from, 1.0) - picture.reach()) < 1e-9 || std::abs(value - from_end) < 1e-9 ? 1 : 0;
+                    }
                 }
+                check(known && rays[0] == 4 && rays[1] == 2 && rays[2] > 40 && rays[3] > 150, name + ": the separators (" + std::to_string(rays[0]) + " and " +
+                                                                                          std::to_string(rays[1]) + " rays, " + std::to_string(rays[2]) + " and " +
+                                                                                          std::to_string(rays[3]) + " segments)");
+                check(crossed == borders, name + ": the sector changes across every border (" + std::to_string(crossed) + " of " + std::to_string(borders) + ")");
+                check(placed == inner, name + ": the lines within the sectors are where they are said to be (" + std::to_string(placed) + " of " + std::to_string(inner) + ")");
+                // With the Euclidean distance the option has no say.
+                SimpleDomain::ParameterOptions euclidean = options;
+                euclidean.distance = SimpleDomain::Distance::Euclidean;
+                check(shape.zoneSeparators(0, side, euclidean).size() == 2, name + ": not with the Euclidean distance");
             }
-            check(beside, name + ": next to the arc, beside it");
-            check(at_ends, name + ": next to an end the border is the normal of the arc there");
-            // The separators: four borders and the arc continued both ways, each a polygon that
-            // goes on as a ray; and the closed line at the reach.
-            std::array<std::size_t, 4> rays{0, 0, 0, 0};   // of the borders, within; segments the same
-            std::size_t crossed = 0, borders = 0, placed = 0, inner = 0;
-            for (const Separator& s : shape.zoneSeparators(0, side, options)) {
-                checkNear(s.direction.norm(), 1.0, 1e-12, name + ": a separator has a direction of unit length");
-                if (s.kind == Separator::Kind::Line) { known = false; }
-                ++rays[(s.kind == Separator::Kind::Ray ? 0 : 2) + (s.within ? 1 : 0)];
-                // (A point of the line itself: the segments are chords of a curve.)
-                const Vec3 at = s.kind == Separator::Kind::Ray ? Vec3(s.from + 3.0 * s.direction) : s.to;
-                const Vec3 across(-s.direction[1], s.direction[0], 0);
-                if (!s.within) {
-                    ++borders;
-                    crossed += shape.distanceZone(Vec3(at + 1e-3 * across), 0, side, options) != shape.distanceZone(Vec3(at - 1e-3 * across), 0, side, options) ? 1 : 0;
-                } else {
-                    // On the line at the reach, or where the distance is that from the nearer end.
-                    ++inner;
-                    const double value = distanceOf(shape, side, s.from, options);
-                    const double from_end = std::min((s.from - curve.points[0]).norm(), (s.from - curve.points[2]).norm());
-                    placed += std::abs(picture.value(s.from, 1.0) - picture.reach()) < 1e-9 || std::abs(value - from_end) < 1e-9 ? 1 : 0;
-                }
-            }
-            check(known && rays[0] == 4 && rays[1] == 2 && rays[2] > 40 && rays[3] > 150, name + ": the separators (" + std::to_string(rays[0]) + " and " +
-                                                                                      std::to_string(rays[1]) + " rays, " + std::to_string(rays[2]) + " and " +
-                                                                                      std::to_string(rays[3]) + " segments)");
-            check(crossed == borders, name + ": the sector changes across every border (" + std::to_string(crossed) + " of " + std::to_string(borders) + ")");
-            check(placed == inner, name + ": the lines within the sectors are where they are said to be (" + std::to_string(placed) + " of " + std::to_string(inner) + ")");
-            // With the Euclidean distance the option has no say.
-            SimpleDomain::ParameterOptions euclidean = options;
-            euclidean.distance = SimpleDomain::Distance::Euclidean;
-            check(shape.zoneSeparators(0, side, euclidean).size() == 2, name + ": not with the Euclidean distance");
         }
     }
 
@@ -3236,66 +3298,73 @@ void testStraightened() {
                 }
                 return found;
             };
-            const std::vector<int> with_caps = extrema(capped), without = extrema(straight);
-            int total = 0;
+            SimpleDomain::ParameterOptions faded = straight;
+            faded.reversed_continuation = SimpleDomain::ReversedContinuation::Faded;
+            const std::vector<int> with_caps = extrema(capped), without = extrema(straight), without_faded = extrema(faded);
+            int total = 0, total_faded = 0;
             for (const int n : without) { total += n; }
+            for (const int n : without_faded) { total_faded += n; }
             check(with_caps[5] > 0, "straightened, DoubleVB: with the capped distance s of side 5 has extrema inside the domain");
             check(total == 0, "straightened, DoubleVB: straightened, no s has (" + std::to_string(total) + ")");
+            check(total_faded == 0, "straightened (faded), DoubleVB: nor with the arcs continued the other way (" + std::to_string(total_faded) + ")");
         }
     }
 
     // The pieces that an h-width cuts off an arc are arcs of the same kind, skew ones: the
     // parameters are there, and next to the arc the distance of the piece the point is beside
     // is the distance from the arc. (Also of an arc far too deep for an even distance.)
-    for (const Vec3& control : {Vec3(5, -5, 0), Vec3(5, -30, 0)}) {
-        const std::vector<Vec3> corners{Vec3(0, 0, 0), Vec3(10, 0, 0), Vec3(10, 10, 0), Vec3(0, 10, 0)};
-        SimpleDomain shape;
-        shape.perimeter_inward = 1.0;
-        shape.sides.resize(4);
-        for (std::size_t i = 0; i < 4; ++i) { shape.sides[i].points = {corners[i], (corners[i] + corners[(i + 1) % 4]) / 2, corners[(i + 1) % 4]}; }
-        shape.sides[0].parabola = true;
-        shape.sides[0].points[1] = control;
-        const std::string name = "straightened, pieces of the arc to (5, " + std::to_string(int(control[1])) + ")";
-        const SimpleDomain::Side& curve = shape.sides[0];
-        const std::vector<SimpleDomain::HWidth> widths(4, SimpleDomain::HWidth{0.7, 0.7});
-        const SimpleDomain::ParameterOptions options = straightened(2, 0.75);
-        double worst = 0;
-        bool found = true, finite = true;
-        for (const double u : {0.1, 0.4, 0.6, 0.8, 0.9, 0.97}) {
-            const Vec3 v = (1 - u) * (curve.points[1] - curve.points[0]) + u * (curve.points[2] - curve.points[1]);
-            const double eps = 1e-3;
-            const Vec3 p = curve.eval(u) + eps * Vec3(-v[1], v[0], 0).normalized();
-            Params s, h;
-            SimpleDomain::ParameterDetails details;
-            finite = finite && shape.computeParameters(p, widths, {}, options, s, h, nullptr, &details) && details.views.size() == 1 && details.views[0].size() == 4;
-            if (!finite) { break; }
-            for (const std::size_t view : {std::size_t(1), std::size_t(3)}) {
-                bool here = false;
-                for (const auto& entry : details.views[0][view]) {
-                    if (entry.loop == 0 && entry.side == 0 && entry.from <= u && u <= entry.to) {
-                        here = true;
-                        worst = std::max(worst, std::abs(entry.distance / eps - 1));
-                    }
-                }
-                found = found && here;
-            }
-            for (std::size_t side = 0; side < 4; ++side) { finite = finite && h[0][side] >= 0 && h[0][side] <= 1 && s[0][side] >= 0 && s[0][side] <= 1; }
-        }
-        check(finite && found, name + ": parameters with the cut, and the piece in the views of its neighbours");
-        check(worst < 0.02, name + ": next to the arc their distance is the distance from the arc (off by " + std::to_string(worst) + ")");
-        bool inside = true;
-        std::size_t points = 0;
-        for (int i = 1; i < 30; ++i) {
-            for (int j = 1; j < 30; ++j) {
-                const Vec3 p(10.0 * i / 30, -8 + 18.0 * j / 30, 0);
-                if (!shape.contains(p)) { continue; }
-                ++points;
+    for (const bool faded : {false, true}) {
+        const std::string kind = faded ? "straightened (faded)" : "straightened";
+        for (const Vec3& control : {Vec3(5, -5, 0), Vec3(5, -30, 0)}) {
+            const std::vector<Vec3> corners{Vec3(0, 0, 0), Vec3(10, 0, 0), Vec3(10, 10, 0), Vec3(0, 10, 0)};
+            SimpleDomain shape;
+            shape.perimeter_inward = 1.0;
+            shape.sides.resize(4);
+            for (std::size_t i = 0; i < 4; ++i) { shape.sides[i].points = {corners[i], (corners[i] + corners[(i + 1) % 4]) / 2, corners[(i + 1) % 4]}; }
+            shape.sides[0].parabola = true;
+            shape.sides[0].points[1] = control;
+            const std::string name = kind + ", pieces of the arc to (5, " + std::to_string(int(control[1])) + ")";
+            const SimpleDomain::Side& curve = shape.sides[0];
+            const std::vector<SimpleDomain::HWidth> widths(4, SimpleDomain::HWidth{0.7, 0.7});
+            const SimpleDomain::ParameterOptions options = straightened(2, 0.75, faded);
+            double worst = 0;
+            bool found = true, finite = true;
+            for (const double u : {0.1, 0.4, 0.6, 0.8, 0.9, 0.97}) {
+                const Vec3 v = (1 - u) * (curve.points[1] - curve.points[0]) + u * (curve.points[2] - curve.points[1]);
+                const double eps = 1e-3;
+                const Vec3 p = curve.eval(u) + eps * Vec3(-v[1], v[0], 0).normalized();
                 Params s, h;
-                inside = inside && shape.computeParameters(p, widths, {}, options, s, h);
-                for (std::size_t side = 0; inside && side < 4; ++side) { inside = h[0][side] >= 0 && h[0][side] <= 1 && s[0][side] >= 0 && s[0][side] <= 1; }
+                SimpleDomain::ParameterDetails details;
+                finite = finite && shape.computeParameters(p, widths, {}, options, s, h, nullptr, &details) && details.views.size() == 1 && details.views[0].size() == 4;
+                if (!finite) { break; }
+                for (const std::size_t view : {std::size_t(1), std::size_t(3)}) {
+                    bool here = false;
+                    for (const auto& entry : details.views[0][view]) {
+                        if (entry.loop == 0 && entry.side == 0 && entry.from <= u && u <= entry.to) {
+                            here = true;
+                            worst = std::max(worst, std::abs(entry.distance / eps - 1));
+                        }
+                    }
+                    found = found && here;
+                }
+                for (std::size_t side = 0; side < 4; ++side) { finite = finite && h[0][side] >= 0 && h[0][side] <= 1 && s[0][side] >= 0 && s[0][side] <= 1; }
             }
+            check(finite && found, name + ": parameters with the cut, and the piece in the views of its neighbours");
+            check(worst < 0.02, name + ": next to the arc their distance is the distance from the arc (off by " + std::to_string(worst) + ")");
+            bool inside = true;
+            std::size_t points = 0;
+            for (int i = 1; i < 30; ++i) {
+                for (int j = 1; j < 30; ++j) {
+                    const Vec3 p(10.0 * i / 30, -8 + 18.0 * j / 30, 0);
+                    if (!shape.contains(p)) { continue; }
+                    ++points;
+                    Params s, h;
+                    inside = inside && shape.computeParameters(p, widths, {}, options, s, h);
+                    for (std::size_t side = 0; inside && side < 4; ++side) { inside = h[0][side] >= 0 && h[0][side] <= 1 && s[0][side] >= 0 && s[0][side] <= 1; }
+                }
+            }
+            check(points > 300 && inside, name + ": s and h in [0, 1] all over the domain");
         }
-        check(points > 300 && inside, name + ": s and h in [0, 1] all over the domain");
     }
 }
 
@@ -4003,7 +4072,11 @@ void testImplicitExamples() {
                 params.implicit_parameters = true;
                 params.implicit_distance = distance;
                 params.implicit_pullback = pullback;
-                if (pass == 5) { params.implicit_reversed_distance = SimpleDomain::ReversedDistance::Straightened; }
+                if (pass == 5) {
+                    // (Continued either way: one with each of the two distances.)
+                    params.implicit_reversed_distance = SimpleDomain::ReversedDistance::Straightened;
+                    if (distance == Distance::Algebraic) { params.implicit_reversed_continuation = SimpleDomain::ReversedContinuation::Faded; }
+                }
                 if (foot) {
                     params.implicit_side_parameter = pass == 2 ? SimpleDomain::SideParameter::Foot : SimpleDomain::SideParameter::Confocal;
                 }

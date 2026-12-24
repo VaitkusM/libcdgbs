@@ -399,6 +399,27 @@ struct SimpleDomain {
     Straightened
   };
 
+  /// ReversedDistance::Straightened: how the arc goes on beyond its two
+  /// ends in the picture (it has to: the points beside the tangents there
+  /// are measured from that line, and the parabola itself would curve back
+  /// into the domain). Either way the distance is as smooth as
+  /// ParameterOptions::line_blend_order says.
+  enum class ReversedContinuation {
+    /// Into its tangent at the end, within half the chord (in the
+    /// coordinate across the fibres). The line leaves the end with the
+    /// curvature of the arc and comes back to the tangent, so it bends the
+    /// other way in between, more sharply than the arc is curved (1.4 times
+    /// for an arc with legs of one length, over twice at the end of the
+    /// shorter leg of a skew one): the iso-lines of the distance beside it,
+    /// on the outer side of the arc, ripple.
+    Tangent,
+    /// Its curvature goes to 0 without changing its sign, within a quarter
+    /// of the chord, and then it is straight in the direction it has got to:
+    /// a few degrees off the tangent (about 6 for an arc with legs of one
+    /// length and ends at 30 degrees to the chord). No ripples.
+    Faded
+  };
+
   /// ReversedDistance::Capped: what the distance from a reversed parabola is
   /// beyond an end of the arc -- in the half plane past the normal there.
   /// See doc/local-parameters.md.
@@ -517,6 +538,8 @@ struct SimpleDomain {
     /// Euclidean distance comes back (from about twice the distance at
     /// which the normals of the two ends meet).
     double reversed_reach = 0.75;
+    /// ReversedDistance::Straightened: see ReversedContinuation.
+    ReversedContinuation reversed_continuation = ReversedContinuation::Tangent;
     ReversedCap reversed_cap = ReversedCap::Blend;
     ReversedOverlap reversed_overlap = ReversedOverlap::Normals;
     /// How q and delta make the distance from a reversed parabola: see

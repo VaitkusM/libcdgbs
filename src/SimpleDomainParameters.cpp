@@ -767,7 +767,9 @@ double sideDistance(const Vec3& p, const EdgeCurve& curve, const SimpleDomain::P
   // (A parabola that bulges out of the domain has a distance of its own, whichever of the two is chosen.)
   if (isReversed(parabola)) {
     if (options.reversed_distance == SimpleDomain::ReversedDistance::Straightened) {
-      return StraightenedArc<double>(parabola, straightenedReach(options.reversed_reach), options.line_blend_order).distance(p);
+      return StraightenedArc<double>(parabola, straightenedReach(options.reversed_reach), options.line_blend_order,
+                                     options.reversed_continuation == SimpleDomain::ReversedContinuation::Faded)
+          .distance(p);
     }
     return reversedParabolaDistance(p, parabola, options.parabola_blend_order, options.reversed_cap == SimpleDomain::ReversedCap::Sinus,
                                     options.reversed_overlap == SimpleDomain::ReversedOverlap::Normals, ReversedSeamOptions(options));

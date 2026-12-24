@@ -24,7 +24,8 @@ using Separator = SimpleDomain::ZoneSeparator;
 Vec3 left(const Vec3& v) { return Vec3(-v[1], v[0], 0.0); }
 
 StraightenedArc<double> straightened(const Vec3& v0, const Vec3& p1, const Vec3& v1, const SimpleDomain::ParameterOptions& options) {
-  return StraightenedArc<double>(std::array<Vec3, 3>{v0, p1, v1}, straightenedReach(options.reversed_reach), options.line_blend_order);
+  return StraightenedArc<double>(std::array<Vec3, 3>{v0, p1, v1}, straightenedReach(options.reversed_reach), options.line_blend_order,
+                                 options.reversed_continuation == SimpleDomain::ReversedContinuation::Faded);
 }
 
 // The lines of ReversedDistance::Straightened, as polygons, with the domain to the left:
