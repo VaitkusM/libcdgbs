@@ -6,6 +6,7 @@
 
 #include "libcdgbs/SurfGBS.hpp"
 #include "libcdgbs/LoopFlattener.hpp"
+#include "libcdgbs/PolygonalDomain.hpp"
 #include "libcdgbs/TriangleWrapper.hpp"
 #include "libcdgbs/GeomUtil.hpp"
 
@@ -232,6 +233,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::global_inner_loop_scale = params.global_inner_loop_scale;
   SurfGBS::use_h_widths = params.use_h_widths;
   SurfGBS::arclength_sampling = params.arclength_sampling;
+  SurfGBS::domain_type = params.domain_type;
   SurfGBS::simple_domain = params.simple_domain;
   SurfGBS::simple_domain_min_bulge = params.simple_domain_min_bulge;
   SurfGBS::simple_domain_min_reverse_bulge = params.simple_domain_min_reverse_bulge;
@@ -1092,6 +1094,15 @@ bool SurfGBS::compute_domain_boundary()
 
 
 
+  // A polygon takes the place of the developed perimeter here, before
+  // anything is fitted to the domain or measured on it.
+  domain_polygon.clear();
+  domain_type_applied = CURVED;
+  domain_type_problem.clear();
+  if (domain_type != CURVED && !make_polygonal_domain()) {
+    std::cerr << "Warning: the domain is not a polygon: " << domain_type_problem << std::endl;
+  }
+
   // The simplified domain takes the place of the developed one here: the
   // holes are where they belong, and all that follows (the h-widths, the
   // mesh, the parameters, the templates) reads domain_boundary_curves.
@@ -1114,26 +1125,6 @@ bool SurfGBS::compute_domain_boundary()
   update_loop_inward();
 
   return true;
-}
-
-bool SurfGBS::simplify_domain(std::string* why)
-{
-  SimpleDomain::Options options;
-  options.min_bulge = simple_domain_min_bulge;
-  options.min_reverse_bulge = simple_domain_min_reverse_bulge;
-  options.repair_zone_nodes = implicit_reversed_distance == SimpleDomain::ReversedDistance::Capped &&
-                              implicit_reversed_overlap == SimpleDomain::ReversedOverlap::Quarters;
-  options.fit = simple_domain_fit;
-  options.fit_iterations = simple_domain_fit_iterations;
-  options.arc_length_samples = simple_domain_arc_samples;
-  simple_domain_problem.clear();
-  simple_domain_applied =
-    simple_domain_given
-      ? simplifyDomain(domain_boundary_curves, *simple_domain_given, simple_domain_shape, options, &simple_domain_problem)
-      : simplifyDomain(domain_boundary_curves, simple_domain_shape, options, &simple_domain_problem);
-  if (why) { *why = simple_domain_problem; }
-  if (simple_domain_applied) { update_loop_inward(); }
-  return simple_domain_applied;
 }
 
 namespace {
@@ -1161,6 +1152,166 @@ double inwardSignOf(const std::vector<std::vector<std::vector<Eigen::Vector3d> >
 }
 
 } // namespace
+
+bool SurfGBS::make_polygonal_domain(std::string* why)
+{
+  const auto fail = [&](const std::string& text) {
+    domain_type_problem = text;
+    if (why) { *why = text; }
+    return false;
+  };
+  domain_type_problem.clear();
+  if (domain_type != POLYGONAL && domain_type != REGULAR) {
+    return fail("no polygon is asked for");
+  }
+  if (num_loops != 1) {
+    return fail("polygonal domains are for patches without holes");
+  }
+  if (domain_boundary_curves.size() != 1 || boundary_points.size() != 1 || boundary_tangents.size() != 1 ||
+      boundary_normals.size() != 1) {
+    return fail("the boundary has not been sampled");
+  }
+  const size_t n = domain_boundary_curves[0].size();
+  if (n < 3) {
+    return fail("a polygon needs a perimeter of three sides or more");
+  }
+  if (boundary_points[0].size() != n || boundary_tangents[0].size() != n || boundary_normals[0].size() != n) {
+    return fail("the boundary has not been sampled");
+  }
+
+  // Where the samples of every side lie along it in 3D, as fractions of its length.
+  std::vector<double> lengths(n, 0.0);
+  std::vector<std::vector<double> > fractions(n);
+  for (size_t side = 0; side < n; ++side) {
+    const auto& points = boundary_points[0][side];
+    if (points.size() < 2 || points.size() != domain_boundary_curves[0][side].size() ||
+        boundary_tangents[0][side].size() != points.size() || boundary_normals[0][side].size() != points.size()) {
+      return fail("the boundary has not been sampled");
+    }
+    fractions[side].assign(points.size(), 0.0);
+    for (size_t i = 1; i < points.size(); ++i) {
+      lengths[side] += (points[i] - points[i - 1]).norm();
+      fractions[side][i] = lengths[side];
+    }
+    if (!(lengths[side] > 0.0) || !std::isfinite(lengths[side])) {
+      return fail("side " + std::to_string(side) + " has no length");
+    }
+    for (double& f : fractions[side]) { f /= lengths[side]; }
+    fractions[side].back() = 1.0;
+  }
+
+  // The developed perimeter runs counter-clockwise if the normals of the
+  // ribbons are the ones its interior angles are measured about; if it
+  // runs clockwise they are the opposite ones, and so are the angles.
+  const bool clockwise = inwardSignOf(domain_boundary_curves, 0) < 0.0;
+
+  std::vector<PolygonalDomain::Vec2> polygon;
+  if (domain_type == REGULAR) {
+    polygon = PolygonalDomain::regular(n, std::accumulate(lengths.begin(), lengths.end(), 0.0));
+  }
+  else {
+    // The interior angle at the end of every side, as the developed
+    // domain has it (LoopFlattener::normalizeLoopAngles), but between the
+    // tangents of the boundary curves themselves: from the direction in
+    // which the next side leaves the corner to the one back along this
+    // side, about the normal there.
+    std::vector<double> angles(n, 0.0);
+    for (size_t side = 0; side < n; ++side) {
+      const size_t next = (side + 1) % n;
+      const Eigen::Vector3d normal = boundary_normals[0][side].back();
+      const Eigen::Vector3d leaving =
+        GeomUtil::projectToPlane(boundary_tangents[0][next].front(), normal);
+      const Eigen::Vector3d back =
+        GeomUtil::projectToPlane(-boundary_tangents[0][side].back(), normal);
+      if (!(normal.norm() > 0.0) || !(leaving.norm() > 0.0) || !(back.norm() > 0.0) ||
+          !std::isfinite(normal.norm()) || !std::isfinite(leaving.norm()) || !std::isfinite(back.norm())) {
+        return fail("the corner after side " + std::to_string(side) + " has no angle");
+      }
+      const double angle = GeomUtil::getAngle(leaving.normalized(), back.normalized(), normal, false, false);
+      angles[side] = clockwise ? 2.0 * M_PI - angle : angle;
+    }
+    polygon = PolygonalDomain::angular(lengths, angles);
+  }
+  std::string problem;
+  if (polygon.size() != n) {
+    return fail("the sides and corner angles of the boundary give no polygon");
+  }
+  if (!PolygonalDomain::simple(polygon, &problem)) {
+    return fail(problem);
+  }
+  // (Built counter-clockwise: mirrored to run the way the developed perimeter does.)
+  if (clockwise) {
+    for (auto& corner : polygon) { corner.y() = -corner.y(); }
+  }
+
+  // Laid on the corners of the developed perimeter as nearly as a rigid
+  // motion can (least squares: the means of the corners on each other, and
+  // the rotation about them), so that the polygon is where the curved
+  // domain would be.
+  Eigen::Vector2d mean_p(0.0, 0.0), mean_q(0.0, 0.0);
+  for (size_t side = 0; side < n; ++side) {
+    mean_p += polygon[side];
+    mean_q += domain_boundary_curves[0][side].front().head<2>();
+  }
+  mean_p /= double(n);
+  mean_q /= double(n);
+  double sine = 0.0, cosine = 0.0;
+  for (size_t side = 0; side < n; ++side) {
+    const Eigen::Vector2d p = polygon[side] - mean_p;
+    const Eigen::Vector2d q = domain_boundary_curves[0][side].front().head<2>() - mean_q;
+    sine += p.x() * q.y() - p.y() * q.x();
+    cosine += p.dot(q);
+  }
+  const double turn = (sine == 0.0 && cosine == 0.0) ? 0.0 : std::atan2(sine, cosine);
+  const double c = std::cos(turn), s = std::sin(turn);
+  for (auto& corner : polygon) {
+    const Eigen::Vector2d d = corner - mean_p;
+    corner = mean_q + Eigen::Vector2d(c * d.x() - s * d.y(), s * d.x() + c * d.y());
+  }
+
+  // The samples along the straight sides.
+  std::vector<std::vector<Eigen::Vector3d> > curves(n);
+  for (size_t side = 0; side < n; ++side) {
+    const PolygonalDomain::Vec2& a = polygon[side];
+    const PolygonalDomain::Vec2& b = polygon[(side + 1) % n];
+    curves[side].resize(fractions[side].size());
+    for (size_t i = 0; i < fractions[side].size(); ++i) {
+      const double f = fractions[side][i];
+      // (The two ends exactly, so that neighbours share their corner.)
+      const PolygonalDomain::Vec2 p = i == 0 ? a : i + 1 == fractions[side].size() ? b : PolygonalDomain::Vec2((1.0 - f) * a + f * b);
+      curves[side][i] = Eigen::Vector3d(p.x(), p.y(), 0.0);
+    }
+  }
+  domain_polygon.clear();
+  for (size_t side = 0; side < n; ++side) {
+    domain_polygon.push_back(curves[side].front());
+  }
+
+  domain_boundary_curves[0] = std::move(curves);
+  domain_type_applied = domain_type;
+  update_loop_inward();
+  return true;
+}
+
+bool SurfGBS::simplify_domain(std::string* why)
+{
+  SimpleDomain::Options options;
+  options.min_bulge = simple_domain_min_bulge;
+  options.min_reverse_bulge = simple_domain_min_reverse_bulge;
+  options.repair_zone_nodes = implicit_reversed_distance == SimpleDomain::ReversedDistance::Capped &&
+                              implicit_reversed_overlap == SimpleDomain::ReversedOverlap::Quarters;
+  options.fit = simple_domain_fit;
+  options.fit_iterations = simple_domain_fit_iterations;
+  options.arc_length_samples = simple_domain_arc_samples;
+  simple_domain_problem.clear();
+  simple_domain_applied =
+    simple_domain_given
+      ? simplifyDomain(domain_boundary_curves, *simple_domain_given, simple_domain_shape, options, &simple_domain_problem)
+      : simplifyDomain(domain_boundary_curves, simple_domain_shape, options, &simple_domain_problem);
+  if (why) { *why = simple_domain_problem; }
+  if (simple_domain_applied) { update_loop_inward(); }
+  return simple_domain_applied;
+}
 
 void SurfGBS::update_loop_inward()
 {

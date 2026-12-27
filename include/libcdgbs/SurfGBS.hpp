@@ -21,11 +21,36 @@ namespace libcdgbs {
     using Point3D = Geometry::Point3D;
     using VertexHandle = Mesh::VertexHandle;
 
+    /// The shape of the domain that compute_domain_boundary makes.
     enum DomainType {
+      /// The boundary developed into the plane: the sides keep their
+      /// geodesic curvature (as far as the loop closes).
       CURVED,
+      /// A polygon with one straight side per side of the perimeter, the
+      /// lengths of the sides and the corner angles following the boundary
+      /// (PolygonalDomain::angular, after transfinite's DomainAngular; it
+      /// need not be convex).
       POLYGONAL,
+      /// A regular polygon with one side per side of the perimeter and the
+      /// perimeter's length (PolygonalDomain::regular, after transfinite's
+      /// DomainRegular).
       REGULAR
-    } domain_type = CURVED;
+    };
+    /// The shape asked for. From InputParams::domain_type; may be changed
+    /// until compute_domain_boundary runs. A polygon needs a perimeter of
+    /// three sides or more and, for now, a patch without holes; POLYGONAL
+    /// also that its polygon does not intersect itself. Otherwise the
+    /// curved domain is made, and domain_type_problem says why (with a
+    /// warning on std::cerr).
+    DomainType domain_type = CURVED;
+    /// The shape that compute_domain_boundary made.
+    DomainType domain_type_applied = CURVED;
+    /// Why domain_type_applied is CURVED although a polygon was asked for.
+    std::string domain_type_problem;
+    /// The corners of the polygon if domain_type_applied is not CURVED
+    /// (corner k is where side k of the perimeter begins; z = 0); empty
+    /// otherwise.
+    std::vector<Eigen::Vector3d> domain_polygon;
 
     typedef enum {
       GBS,
@@ -309,6 +334,9 @@ namespace libcdgbs {
         /// dropped and the merged side is smooth there; with 0 the control
         /// points are kept and the merged side has the kink in it.
         double merge_angle_tolerance = 5.0;
+        /// The shape of the domain: see SurfGBS::DomainType and
+        /// SurfGBS::domain_type.
+        DomainType domain_type = CURVED;
 
         InputParams() : target_length(3.0),
             merge_smooth_corners(true),
@@ -859,6 +887,18 @@ namespace libcdgbs {
     static bool writeLoops(const std::vector<std::vector<std::vector<Eigen::Vector3d> > >& loops, const std::string filename = "/tmp/boundary.obj", bool edges = true);
 
     bool compute_domain_boundary();
+    /// Replaces the perimeter in domain_boundary_curves, as
+    /// compute_domain_boundary has developed it, by the polygon of
+    /// domain_type (POLYGONAL or REGULAR), and sets domain_polygon and
+    /// domain_type_applied. Every side keeps its samples: they are placed
+    /// along the straight side at the fractions of the side's length in 3D
+    /// at which they lie on the boundary. The polygon runs the way the
+    /// developed perimeter does and is laid on its corners as nearly as a
+    /// rigid motion can (least squares), so that it is where the curved
+    /// domain would be. Called by compute_domain_boundary;
+    /// false, with the curves unchanged and the reason in @p why and in
+    /// domain_type_problem, if there is no such polygon.
+    bool make_polygonal_domain(std::string* why = nullptr);
     bool compute_domain_mesh();
     /// Sets loop_inward from domain_boundary_curves as they are now: the
     /// sign of the area a loop encloses there, counted the other way round

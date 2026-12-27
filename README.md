@@ -220,6 +220,7 @@ default is marked.
 | `hole_fit.diameter_stride` | `--fit-diameter-stride <n>` | 5 | Fitted placement: distances across a hole from every n-th sample (0: none) |
 | `mesh_min_angle` | `--mesh-angle <deg>` | 25 | Smallest angle of the mesh triangles (0: no bound; at most 33) |
 | `mesh_area_factor` | `--mesh-area <x>` | 1 | Largest triangle area, as a multiple of the equilateral triangle of edge `target_length` |
+| `domain_type` | `--domain-type <curved\|polygonal\|regular>` | curved | The shape of the domain: the developed boundary, a polygon with the side lengths and corner angles of the boundary, or a regular polygon (see [doc/domain.md](doc/domain.md#polygonal-domains)) |
 | `simple_domain` | `--simple-domain` \| `--no-simple-domain` | off | Replace the domain by straight lines, parabolas and circles (always done with `implicit_parameters`) |
 | `simple_domain_min_bulge` | `--min-bulge <x>` | 0.1 | Simplified domain: how far the middle control point of the fitted parabola must lie from the chord, towards the domain, as a fraction of the chord length, for the side to become a parabola |
 | `simple_domain_min_reverse_bulge` | `--min-reverse-bulge <x>` | 0.01 | Simplified domain: the same for a side that curves out of the domain, which becomes a reversed parabola (see [doc/domain.md](doc/domain.md#reversed-parabolas)) |
@@ -374,6 +375,7 @@ Examples:
 | `deformation` | `tests/deformation_test.cpp` | Deformation of the local parameters |
 | `constrained_ribbon` | `tests/constrained_ribbon_test.cpp` | Constrained ribbons, control vectors, initial placement |
 | `simple_domain` | `tests/simple_domain_test.cpp` | Simplified domain, implicit local parameters |
+| `polygonal_domain` | `tests/polygonal_domain_test.cpp` | Polygonal and regular domains (`domain_type`) |
 | `hole_sampling` | `tests/hole_sampling_test.cpp` | `uniform_hole_sampling`: the samples of the holes, and the `s` of a hole as the angle around it |
 | `corner_compatibility` | `tests/corner_compatibility_test.cpp` | Corners: the ribbons made to share their control points (derivatives and twists), also for sides of several spans |
 | `c2_merge` | `tests/c2_merge_test.cpp` | `merge_continuity` = 2: merged sides and closed holes joined C2 |
@@ -409,6 +411,7 @@ The main headers:
 |---|---|
 | `SurfGBS.hpp` | The patch: input, pipeline, parameters |
 | `SimpleDomain.hpp` | The simplified domain and the implicit local parameters |
+| `PolygonalDomain.hpp` | The polygons of the polygonal and regular domains |
 | `ConstrainedRibbon.hpp` | Scalar functions and constrained ribbons |
 | `MedialTemplate.hpp`, `TemplatePatch.hpp` | Medial-axis templates and the patches built on them |
 | `LoopFlattener.hpp` | Development of boundary loops, placement of holes |
@@ -434,6 +437,10 @@ The main headers:
 - With the Euclidean distance of the implicit parameters, the distance from
   a parabolic side that turns far can be measured to a point of the arc that
   is not the nearest one (the wrong root of a cubic is selected).
+- Polygonal domains (`domain_type`) need a perimeter of at least three
+  sides and a patch without holes; otherwise, and where the polygon of
+  `POLYGONAL` would intersect itself, the curved domain is used, with a
+  warning.
 - A simplified domain that is not valid (loops that intersect each other or
   themselves, a hole outside the perimeter or inside another hole) is
   refused with a warning, and the curved domain is used instead.

@@ -239,6 +239,21 @@ target_link_libraries(libcdgbs_simple_domain_test libcdgbs)
 add_test(NAME simple_domain COMMAND libcdgbs_simple_domain_test
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 
+add_executable(libcdgbs_polygonal_domain_test tests/polygonal_domain_test.cpp)
+target_precompile_headers(libcdgbs_polygonal_domain_test REUSE_FROM libcdgbs_test)
+target_include_directories(libcdgbs_polygonal_domain_test
+    PRIVATE
+        ${OPENMESH_SOURCE_DIR}
+        ${LIBGEOM_SOURCE_DIR}
+        ${TRIANGLE_BINARY_DIR}
+)
+if(WIN32)
+target_compile_definitions(libcdgbs_polygonal_domain_test PRIVATE NOMINMAX)
+endif()
+target_link_libraries(libcdgbs_polygonal_domain_test libcdgbs)
+add_test(NAME polygonal_domain COMMAND libcdgbs_polygonal_domain_test
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+
 add_executable(libcdgbs_hole_sampling_test tests/hole_sampling_test.cpp)
 target_precompile_headers(libcdgbs_hole_sampling_test REUSE_FROM libcdgbs_test)
 target_include_directories(libcdgbs_hole_sampling_test

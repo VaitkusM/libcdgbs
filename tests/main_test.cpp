@@ -86,6 +86,10 @@ void printUsage(const char* prog) {
         << "                          ... and so that their twist points are one\n"
         << "                          point (each gives way by half)\n"
         << "                          [no-compatible-twists]\n"
+        << "  --domain-type <t>       curved, polygonal (straight sides with the lengths\n"
+        << "                          and corner angles of the boundary) or regular (a\n"
+        << "                          regular polygon); a polygon needs a perimeter of\n"
+        << "                          three sides or more and no holes [curved]\n"
         << "  --simple-domain | --no-simple-domain\n"
         << "                          simplified domain: straight lines and parabolas\n"
         << "                          on the perimeter, circles for the holes\n"
@@ -563,6 +567,15 @@ int main(int argc, char* argv[]) {
                                                                     : libcdgbs::SimpleDomain::Reparameterization::None;
             continue;
         }
+        if (arg == "--domain-type") {
+            const std::string kind = i + 1 < argc ? argv[++i] : "";
+            if (kind != "curved" && kind != "polygonal" && kind != "regular") {
+                std::cerr << "Error: " << arg << " needs curved, polygonal or regular" << std::endl;
+                return 1;
+            }
+            params.domain_type = kind == "polygonal" ? libcdgbs::SurfGBS::POLYGONAL : kind == "regular" ? libcdgbs::SurfGBS::REGULAR : libcdgbs::SurfGBS::CURVED;
+            continue;
+        }
         if (arg == "--fit-by-distance" || arg == "--fit-by-parameter") {
             params.simple_domain_fit = arg == "--fit-by-distance" ? libcdgbs::SimpleDomain::Options::Fit::Distance
                                                                   : libcdgbs::SimpleDomain::Options::Fit::Parameter;
@@ -760,6 +773,7 @@ int main(int argc, char* argv[]) {
               << ", tolerances " << params.hole_fit.step_tolerance << " / " << params.hole_fit.cost_tolerance
               << ", relative " << params.hole_fit.relative << ", rotate " << params.hole_fit.rotate
               << ", diameter stride " << params.hole_fit.diameter_stride << "\n"
+              << "  domain         " << (params.domain_type == libcdgbs::SurfGBS::POLYGONAL ? "polygonal" : params.domain_type == libcdgbs::SurfGBS::REGULAR ? "regular" : "curved") << "\n"
               << "  min bulge      " << params.simple_domain_min_bulge << " (out of the domain: " << params.simple_domain_min_reverse_bulge << ")\n"
               << "  parabola fit   " << (params.simple_domain_fit == libcdgbs::SimpleDomain::Options::Fit::Distance ? "by distance" : "by parameter")
               << ", samples " << (params.simple_domain_arc_samples ? "by arc length" : "at uniform parameters") << "\n"

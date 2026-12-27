@@ -21,12 +21,14 @@ loop of the patch. `SurfGBS::compute_domain_boundary` builds the loops and
    axes.
 3. **Placement of the holes.** The holes are positioned inside the
    perimeter.
-4. **Simplification** (optional). The loops are replaced by straight lines,
+4. **Polygon** (optional, `domain_type`). The perimeter is replaced by a
+   polygon with one straight side per side.
+5. **Simplification** (optional). The loops are replaced by straight lines,
    parabolas and circles.
-5. **Meshing.** The region is triangulated with the samples of the loops as
+6. **Meshing.** The region is triangulated with the samples of the loops as
    its boundary vertices.
 
-The result of steps 1 to 4 is `domain_boundary_curves[loop][side]`, a
+The result of steps 1 to 5 is `domain_boundary_curves[loop][side]`, a
 polyline per side whose points correspond one to one to the samples in 3D.
 `domain_boundary_params[loop][side]` holds the curve parameters of the
 samples; after meshing, `domain_boundary_vertices[loop][side]` are the mesh
@@ -126,6 +128,47 @@ boundary vertices of the mesh; no vertices are added on the loops.
 Because the boundary samples are fixed, the two bounds hold away from the
 loops; at a loop and within about one `target_length` of it, triangles may
 break them.
+
+## Polygonal domains
+
+`domain_type` (`--domain-type`) selects the shape of the domain:
+
+- `CURVED` (the default): the developed perimeter of step 2.
+- `POLYGONAL`: a polygon with one straight side per side of the perimeter,
+  after the angular domain of the transfinite library (`DomainAngular`).
+  The length of a side is the length of its boundary curve (of its
+  samples). The interior angle at a corner is the angle between the
+  tangents of the two boundary curves that meet there, measured in the
+  tangent plane of the ribbon about its normal, so an angle can be above
+  180 degrees. The angles are scaled by one common factor so that they add
+  up to (n − 2) · 180 degrees; the sides are then laid one after the other,
+  and the gap left between the end of the last and the start of the first
+  is closed by moving every corner back by the gap times the fraction of
+  the perimeter that lies before it. Unlike `DomainAngular`, the polygon
+  keeps the size of the boundary and is kept when it is not convex.
+- `REGULAR`: a regular polygon with one side per side of the perimeter and
+  the perimeter's length (`DomainRegular`, but for the size).
+
+The developed perimeter of step 2 is the same construction as `POLYGONAL`
+applied to every sample of the boundary instead of the corners only.
+
+Every side keeps its samples: they are placed along the straight side at
+the fractions of the side's length in 3D at which they lie on the boundary
+curve, so with `arclength_sampling` they are evenly spaced. The polygon runs
+the way the developed perimeter does and is laid on its corners as nearly as
+a rigid motion can (least squares). Everything after this step — the
+automatic h-widths, the simplified domain, the mesh, the harmonic and the
+implicit local parameters, the templates — works on the polygon as on any
+domain; its simplified domain is the polygon itself.
+
+A polygon needs a perimeter of three sides or more and, for now, a patch
+without holes; the polygon of `POLYGONAL` must also not intersect itself.
+Otherwise the curved domain is made, with a warning:
+`SurfGBS::domain_type_applied` tells which shape the domain has,
+`domain_type_problem` why it is not the one asked for, and `domain_polygon`
+has the corners of the polygon. The two constructions on their own are in
+`PolygonalDomain.hpp` (`regular`, `angular`, and `simple`, the test for
+self-intersection).
 
 ## The simplified domain
 
