@@ -581,6 +581,42 @@ are 0.13 and 0.12, the U-shaped sides of `DoubleVB.gbs` and `Pocket.cgb`);
 while one of the two confocal forms that use them is chosen
 (`simple_domain_shape.sideDeviations(options)` at any time).
 
+**Calibrated** (`--calibrated-s`). The blended `s` with one of its two
+distances scaled by a factor that is a function along the side:
+
+    s = c d[i-1] / (c d[i-1] + d[i+1]),    c = c_i(tau)
+    c_i(t) = t / (1 - t) * d[i+1](Q) / d[i-1](Q),   Q = the point t of side i
+
+`tau` is the confocal parameter of the point, as for Confocal. On the side
+`c` is exactly what makes the blended `s` equal to the parameter of the
+side; off it, the two distances count by how they have changed from the
+point of the side that the point belongs to. So `s` is the parameter of the
+side on the side, 0 on the previous side and 1 on the next -- each reached
+with a slope, as the blended `s` reaches them -- and strictly between them
+everywhere else, without a clamp. What spoils the blended `s` along a side
+that turns far (both neighbours across its hollow, their distances growing
+together) is the same at the point and at `Q`, and cancels. The lines of
+constant `s` do not, as a rule, leave the side at right angles.
+
+`c_i` belongs to the side and the domain: `log c_i` is taken at 65 evenly
+spaced parameters of the side and between them by the natural cubic spline
+(`SimpleDomain::SideCalibration`; `sideCalibrations(options)` makes them,
+and `SurfGBS::implicit_parameter_options()` has them for a patch). `s` is
+therefore twice continuously differentiable, whatever the smoothness
+orders are, and on the side it is the parameter to within what the spline
+leaves (`SideCalibration::residual`; below 0.005 on the examples). Where the
+confocal parameter is beyond [0, 1] -- in the part of the domain that a
+neighbour leaning away from the side leaves beyond its end -- it is levelled
+off within a quarter, twice continuously differentiable, and `c` is taken
+at most an eighth beyond the end, by the spline carried on.
+
+Only the parabolas that bulge into the domain take the form. A straight
+side and a reversed parabola keep the blended `s`. A re-parameterization
+(`--reparameterize`) applies as to any other `s`; on a calibrated side the
+function is then one of the side's own parameter, and it exists also where
+the blended `s` of the side has none because it does not rise along the
+side.
+
 **Confocal Shepard** (`--confocal-shepard-s`; the first form of the confocal
 `s`, section 4.2 of the same note). The confocal parameter on the side, 0 on
 the previous side and 1 on the next, interpolated by the inverses of the
@@ -861,7 +897,7 @@ can raise the distortion of the parameter lines on other shapes.
   parameter of the boundary samples, as it is for the harmonic parameters.
   A boundary vertex of the surface mesh lies on the boundary curve, but not
   at the sample of its index. With Foot or Confocal, and on the sides that
-  take the ConfocalShepard form, it is the parameter of
+  take the ConfocalShepard or the Calibrated form, it is the parameter of
   the side's line or parabola at the sample (or its arc length); with a
   re-parameterization it is the parameter asked for, to within the fit.
 - On a hole, the samples of the loop are at equal angles on its circle (at
@@ -911,7 +947,7 @@ parameters are in use, and `implicit_parameters_problem` why not.
   `deviation_threshold`, `reparameterization`, `far_sides`,
   `pullback`, `hole_distance`, `hole_weight`, `hole_partner`, `cut_fade`,
   `angle_weighted_corners`, the three smoothness orders; and what a patch
-  works out once for all its points: `side_deviation`, `side_spline`,
+  works out once for all its points: `side_deviation`, `side_calibration`, `side_spline`,
   `ribbon_parameter`).
 - `SurfGBS::compute_implicit_parameters` computes them at the vertices of
   the domain mesh; `compute_local_parameters` calls it when
@@ -931,7 +967,9 @@ parameters are in use, and `implicit_parameters_problem` why not.
     boundary, where weights are infinite, the shares are their limits;
   - with Foot or Confocal, the parameter along each side and its weight
     `lambda`; with ConfocalBezier and ConfocalShepard, on the sides that
-    take the form, the confocal parameter and the weight it has in `s`.
+    take the form, the confocal parameter and the weight it has in `s`;
+    with Calibrated, on the calibrated sides, the confocal parameter and
+    the factor `c`.
 - The distances are functions of the whole plane, and how one goes on
   beyond the domain tells much about what it does in it.
   `SurfGBS::implicit_parameter_details_at` gives the same details at points
@@ -1000,7 +1038,7 @@ With the defaults there are more differences:
   change.
 
 The Foot and Confocal side parameters, the arc length, the blend power,
-the ConfocalBezier and ConfocalShepard forms, the re-parameterization of
+the ConfocalBezier, ConfocalShepard and Calibrated forms, the re-parameterization of
 `s`, the corners weighted by angle,
 the gradual take-up of the h-widths, the distances from an elliptic hole,
 the choice of the smoothness orders

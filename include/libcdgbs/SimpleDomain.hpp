@@ -402,7 +402,46 @@ struct SimpleDomain {
     /// as a fraction of the length of the side (Side::arcAlong: beyond the
     /// ends along the parabola continued). foot_softness and blend_power
     /// are not used.
-    ConfocalShepard
+    ConfocalShepard,
+    /// The blended s with one of its two distances scaled, by a factor
+    /// that is a function along the side and makes s the parameter of the
+    /// side on the side itself:
+    ///
+    ///     s = c d[i-1] / (c d[i-1] + d[i+1]),    c = c_i(tau),
+    ///     c_i(t) = t / (1 - t) * d[i+1](Q) / d[i-1](Q),  Q = the point t of side i,
+    ///
+    /// with tau the confocal parameter of the point (as for Confocal:
+    /// where the side is met by the parabola through the point that has
+    /// its focus and axis and opens the other way). On the side c is what
+    /// makes the blended s equal to t there; off it, the two distances
+    /// count by how they have changed from the point of the side that the
+    /// point belongs to. So s is the parameter of the side on the side, 0
+    /// on the previous side and 1 on the next -- each reached with a slope,
+    /// as the blended s reaches them --, and strictly between them
+    /// elsewhere, without a clamp. What makes the blended s useless along a
+    /// side that turns far -- both neighbours across its hollow, their
+    /// distances growing together -- is the same at the point and at Q and
+    /// cancels. The lines of constant s do not, as a rule, leave the side
+    /// at right angles.
+    ///
+    /// c_i is a function of the side and the domain: log c_i is sampled
+    /// along the side and taken between the samples by a cubic spline
+    /// (SideCalibration; twice continuously differentiable). Beyond the
+    /// ends of the side -- tau below 0 or above 1, in the part of the
+    /// domain that a neighbour leaning away from the side leaves there --
+    /// tau is levelled off, twice continuously differentiable, within a
+    /// quarter of the side's parameter range, so that c is evaluated at
+    /// most an eighth beyond an end, by the spline carried on.
+    ///
+    /// For the parabolas that bulge into the domain. A straight side and a
+    /// reversed parabola keep the blended s (the confocal parameter of a
+    /// reversed parabola jumps on its axis, which runs through the
+    /// domain), and so does a side without a calibration
+    /// (SideCalibration::applied). reparameterization applies as to any
+    /// other s: on a calibrated side g is then a function of the side's
+    /// own parameter. foot_softness, arc_length, blend_power and the
+    /// deviations are not used.
+    Calibrated
   };
 
   /// How the distance of a point from a hole is measured. All four are 0 on
@@ -657,6 +696,32 @@ struct SimpleDomain {
     double eval(double s) const;
   };
 
+  /// SideParameter::Calibrated: the factor c of one side as a function of
+  /// the parameter along it -- its logarithm at 65 evenly spaced
+  /// parameters, 0 ... 1, and between them the natural cubic spline through
+  /// these (twice continuously differentiable).
+  struct SideCalibration {
+    /// log c at t = k / 64, k = 0 ... 64 (at the two ends, where c is the
+    /// limit of 0 / 0, taken 1e-6 inside); empty if there is none.
+    std::vector<double> values;
+    /// The second derivatives of the spline at those parameters.
+    std::vector<double> second;
+    /// Whether the side has one: a parabola that bulges into the domain,
+    /// with finite values all along.
+    bool applied = false;
+    /// How far the calibrated s is, at worst, from the parameter of the
+    /// side at the parameters half way between the samples (what the
+    /// spline leaves).
+    double residual = 0.0;
+    /// log c at @p t: for t beyond [0, 1] the first or the last piece of
+    /// the spline carried on. 0 without values.
+    double eval(double t) const;
+    /// @p t levelled off beyond [0, 1]: t itself within it; beyond an end
+    /// it goes on for a quarter, slowing down (twice continuously
+    /// differentiable), and stays an eighth beyond the end from there on.
+    static double level(double t);
+  };
+
   struct ParameterOptions {
     Distance distance = Distance::Radial;
     HoleDistance hole_distance = HoleDistance::Radial;
@@ -779,6 +844,12 @@ struct SimpleDomain {
     /// if this is empty. Of another size than the number of sides:
     /// computeParameters fails.
     std::vector<SideSpline> side_spline;
+    /// SideParameter::Calibrated: the calibrations of the sides, as
+    /// sideCalibrations() gives them. As side_spline: they belong to the
+    /// domain; given here they save computeParameters making them at every
+    /// point, which it does if this is empty. Of another size than the
+    /// number of sides: computeParameters fails.
+    std::vector<SideCalibration> side_calibration;
     /// Reparameterization::Ribbon: per side of the perimeter, the parameter
     /// of the boundary curve at parameters of the side's own curve: pairs
     /// {u, parameter}, u rising from 0 to 1 (between them it is taken
@@ -991,6 +1062,9 @@ struct SimpleDomain {
     /// With ConfocalBezier: tau, as it is (not brought into [0, 1]), and
     /// the weight w, for the sides that take the confocal form; 0 and 0 for
     /// those that keep the blended s.
+    /// With Calibrated, for the sides that take the form: tau, as it is,
+    /// and the factor c (0 and 0 for the others, and on a neighbour, where
+    /// s is the blended one).
     /// With ConfocalShepard: tau, as it is (by arc length if that is
     /// chosen), and the share of the side's own weight d[i]^-p in the three,
     /// for the sides that take the form (0 and 0 for the others);
@@ -1038,6 +1112,12 @@ struct SimpleDomain {
   /// whole sides, whatever the h-widths). In [0, 1). Empty for a perimeter
   /// of fewer than three sides.
   std::vector<double> sideDeviations(const ParameterOptions& options) const;
+
+  /// SideParameter::Calibrated: the calibration of every side of the
+  /// perimeter, with the distances of @p options (of the whole sides,
+  /// whatever the h-widths; its side_calibration is not read). Empty for a
+  /// perimeter of fewer than three sides.
+  std::vector<SideCalibration> sideCalibrations(const ParameterOptions& options) const;
 
   /// ParameterOptions::reparameterization: the function g of every side of
   /// the perimeter for @p options (its side_spline is not read; with

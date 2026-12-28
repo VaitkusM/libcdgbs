@@ -1215,6 +1215,81 @@ double chordLength(const EdgeCurve& curve) {
   return (parabola[2] - parabola[0]).norm();
 }
 
+// ---- SimpleDomain::SideParameter::Calibrated ------------------------------
+
+const std::size_t kCalibrationSpans = 64;
+const double kCalibrationInset = 1e-6;   // the ends of a side, where c is 0 / 0, are taken this far inside
+
+// The calibrated s from the two distances and log c.
+double calibratedS(double before, double after, double log_c) {
+  const double c = std::exp(log_c);
+  return c * before / (c * before + after);
+}
+
+// The calibrations of the sides: see SimpleDomain::SideParameter::Calibrated.
+std::vector<SimpleDomain::SideCalibration> calibrationsOf(const SimpleDomain& domain, const std::vector<EdgeCurve>& boundaries,
+                                                          const SimpleDomain::ParameterOptions& options) {
+  const std::size_t n = boundaries.size();
+  std::vector<SimpleDomain::SideCalibration> result;
+  if (n < 3) { return result; }
+  result.resize(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    // (A parabola that bulges into the domain, and one that has a confocal parameter.)
+    if (!std::holds_alternative<Parabola>(boundaries[i]) || domain.sides[i].reversed(domain.perimeter_inward)) { continue; }
+    if (!confocalParabolaParameter(evalEdgeCurve(boundaries[i], 0.5), std::get<Parabola>(boundaries[i]))) { continue; }
+    const std::size_t im = (i + n - 1) % n, ip = (i + 1) % n;
+    const auto ratio = [&](double t, double& before, double& after) {
+      const Vec3 q = evalEdgeCurve(boundaries[i], t);
+      before = sideDistance(q, boundaries[im], options);
+      after = sideDistance(q, boundaries[ip], options);
+      return before > 0 && after > 0 && std::isfinite(before) && std::isfinite(after);
+    };
+    SimpleDomain::SideCalibration calibration;
+    bool sound = true;
+    for (std::size_t k = 0; k <= kCalibrationSpans && sound; ++k) {
+      const double t = std::clamp(double(k) / double(kCalibrationSpans), kCalibrationInset, 1.0 - kCalibrationInset);
+      double before = 0.0, after = 0.0;
+      sound = ratio(t, before, after);
+      const double value = sound ? std::log(t / (1.0 - t)) + std::log(after / before) : 0.0;
+      sound = sound && std::isfinite(value);
+      calibration.values.push_back(value);
+    }
+    if (!sound) { continue; }
+    // The natural cubic spline through the values: its second derivatives, by the tridiagonal system.
+    const std::size_t m = calibration.values.size();
+    const double step = 1.0 / double(kCalibrationSpans);
+    std::vector<double> second(m, 0.0), work(m, 0.0);
+    for (std::size_t k = 1; k + 1 < m; ++k) {
+      const double pivot = 0.5 * second[k - 1] + 2.0;
+      second[k] = -0.5 / pivot;
+      const double slope_change = (calibration.values[k + 1] - 2.0 * calibration.values[k] + calibration.values[k - 1]) / step;
+      work[k] = (6.0 * slope_change / (2.0 * step) - 0.5 * work[k - 1]) / pivot;
+    }
+    for (std::size_t k = m - 1; k-- > 0;) { second[k] = second[k] * second[k + 1] + work[k]; }
+    calibration.second = std::move(second);
+    calibration.applied = true;
+    // What the spline leaves: s on the side, half way between the samples, against the parameter.
+    for (std::size_t k = 0; k < kCalibrationSpans && calibration.applied; ++k) {
+      const double t = (double(k) + 0.5) / double(kCalibrationSpans);
+      double before = 0.0, after = 0.0;
+      if (!ratio(t, before, after)) {
+        calibration.applied = false;
+        break;
+      }
+      const double s = calibratedS(before, after, calibration.eval(t));
+      if (!std::isfinite(s)) { calibration.applied = false; }
+      calibration.residual = std::max(calibration.residual, std::abs(s - t));
+    }
+    if (!calibration.applied) {
+      calibration.values.clear();
+      calibration.second.clear();
+      calibration.residual = 0.0;
+    }
+    result[i] = std::move(calibration);
+  }
+  return result;
+}
+
 // t brought into [0, 1]: clamped if e is 0, else softly (see SideParameter).
 double softClamp(double t, double e) {
   if (!(e > 0)) { return std::clamp(t, 0.0, 1.0); }
@@ -1397,6 +1472,9 @@ std::vector<SimpleDomain::SideSpline> splinesOf(const SimpleDomain& domain, cons
       plain.side_deviation.empty()) {
     plain.side_deviation = deviationsOf(perimeterCurves(domain), plain);
   }
+  if (plain.side_parameter == SimpleDomain::SideParameter::Calibrated && plain.side_calibration.empty()) {
+    plain.side_calibration = calibrationsOf(domain, perimeterCurves(domain), plain);
+  }
   const std::vector<std::size_t> hole_sides(domain.holes.size(), 1);
   const std::size_t count = kSplineSpans + 3;
   for (std::size_t i = 0; i < n; ++i) {
@@ -1540,6 +1618,34 @@ double SimpleDomain::SideSpline::eval(double s) const {
   return value;
 }
 
+double SimpleDomain::SideCalibration::eval(double t) const {
+  const std::size_t m = values.size();
+  if (m < 2 || second.size() != m || !std::isfinite(t)) { return 0.0; }
+  const double scaled = t * double(m - 1);
+  // (The piece of t; beyond the ends the first or the last, carried on.)
+  const std::size_t k = scaled <= 0 ? 0 : std::min(std::size_t(scaled), m - 2);
+  const double step = 1.0 / double(m - 1);
+  const double b = scaled - double(k), a = 1.0 - b;
+  return a * values[k] + b * values[k + 1] + ((a * a * a - a) * second[k] + (b * b * b - b) * second[k + 1]) * step * step / 6.0;
+}
+
+double SimpleDomain::SideCalibration::level(double t) {
+  // Beyond an end, by x = (how far) / (a quarter): x - x^3 + x^4 / 2 quarters, which leaves the
+  // end with the slope 1 and no curvature and is level, without curvature, at x = 1 (at a half).
+  const double reach = 0.25;
+  const auto beyond = [&](double far) {
+    const double x = std::min(far / reach, 1.0);
+    return reach * (x - x * x * x + 0.5 * x * x * x * x);
+  };
+  if (t < 0) { return -beyond(-t); }
+  if (t > 1) { return 1.0 + beyond(t - 1.0); }
+  return t;
+}
+
+std::vector<SimpleDomain::SideCalibration> SimpleDomain::sideCalibrations(const ParameterOptions& options) const {
+  return calibrationsOf(*this, perimeterCurves(*this), options);
+}
+
 std::vector<SimpleDomain::SideSpline> SimpleDomain::sideSplines(const ParameterOptions& options) const {
   return splinesOf(*this, options);
 }
@@ -1569,8 +1675,11 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   const bool shepard = options.side_parameter == SideParameter::ConfocalShepard;
   if (shepard && !(options.shepard_power > 0 && std::isfinite(options.shepard_power))) { return false; }
   if ((bezier || shepard) && !options.side_deviation.empty() && options.side_deviation.size() != n) { return false; }
+  // (Calibrated: the blended s with a factor along the side, on the parabolas that bulge into the domain.)
+  const bool calibrated = options.side_parameter == SideParameter::Calibrated;
+  if (calibrated && !options.side_calibration.empty() && options.side_calibration.size() != n) { return false; }
   // (With a parameter along the side itself: the foot point's or the confocal one.)
-  const bool with_foot = options.side_parameter != SideParameter::Blended && !bezier && !shepard;
+  const bool with_foot = options.side_parameter != SideParameter::Blended && !bezier && !shepard && !calibrated;
   if (with_foot && !(options.foot_softness >= 0 && std::isfinite(options.foot_softness))) { return false; }
   if (with_foot && !(options.blend_power > 0 && std::isfinite(options.blend_power))) { return false; }
   for (const HWidth& width : h_width) {
@@ -1750,7 +1859,7 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   // side and 0 on the two neighbours, where s is then the blended s as it
   // is, 0 or 1 exactly. At the two corners of the side the weight has no
   // limit, but both parts have the same value there (0 or 1).
-  if (details && (with_foot || bezier || shepard)) {
+  if (details && (with_foot || bezier || shepard || calibrated)) {
     details->foot.assign(n, 0.0);
     details->foot_weight.assign(n, 0.0);
   }
@@ -1758,6 +1867,10 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   // the options or found here.
   std::vector<double> deviation;
   if (bezier || shepard) { deviation = options.side_deviation.empty() ? deviationsOf(boundaries, options) : options.side_deviation; }
+  // Calibrated: the calibrations of the sides likewise.
+  std::vector<SideCalibration> made;
+  if (calibrated && options.side_calibration.empty()) { made = calibrationsOf(*this, boundaries, options); }
+  const std::vector<SideCalibration>& calibration = options.side_calibration.empty() ? made : options.side_calibration;
   for (std::size_t i = 0; i < n; ++i) {
     const std::size_t im = (i + n - 1) % n, ip = (i + 1) % n;
     const double blended = d[im] == 0 && d[ip] == 0 ? 0.5 : d[im] / (d[im] + d[ip]);
@@ -1765,6 +1878,39 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
     // (foot point, confocal) jump on its axis, which runs through the domain.
     if (sides[i].reversed(perimeter_inward)) {
       s[0].push_back(blended);
+      continue;
+    }
+    if (calibrated) {
+      double value = blended;
+      // (On a neighbour s is the blended one, 0 or 1 exactly.)
+      if (calibration[i].applied && d[im] > 0 && d[ip] > 0) {
+        // On the side itself the parameter is known, and is s.
+        bool known = false;
+        for (const auto& place : places) {
+          if (place.first == i) {
+            value = place.second;
+            known = true;
+            if (details) {
+              details->foot[i] = place.second;
+              details->foot_weight[i] = std::exp(calibration[i].eval(place.second));
+            }
+          }
+        }
+        if (!known) {
+          if (const auto tau = confocalParabolaParameter(p, std::get<Parabola>(boundaries[i]))) {
+            const double log_c = calibration[i].eval(SideCalibration::level(*tau));
+            const double made_s = calibratedS(d[im], d[ip], log_c);
+            if (std::isfinite(made_s)) {
+              value = made_s;
+              if (details) {
+                details->foot[i] = *tau;
+                details->foot_weight[i] = std::exp(log_c);
+              }
+            }
+          }
+        }
+      }
+      s[0].push_back(value);
       continue;
     }
     if (bezier) {

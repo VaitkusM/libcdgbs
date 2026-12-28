@@ -1399,6 +1399,9 @@ SimpleDomain::ParameterOptions SurfGBS::implicit_parameter_options() const
       options.side_parameter == SimpleDomain::SideParameter::ConfocalShepard) {
     options.side_deviation = simple_domain_shape.sideDeviations(options);
   }
+  if (options.side_parameter == SimpleDomain::SideParameter::Calibrated) {
+    options.side_calibration = simple_domain_shape.sideCalibrations(options);
+  }
   // The re-parameterization of s: the functions of the sides, fitted once. (For the parameter
   // of the boundary curves: what it is at the samples of the sides of the domain.)
   options.reparameterization = implicit_reparameterization;

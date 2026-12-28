@@ -269,6 +269,21 @@ target_link_libraries(libcdgbs_hole_test libcdgbs)
 add_test(NAME hole COMMAND libcdgbs_hole_test
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 
+add_executable(libcdgbs_calibrated_test tests/calibrated_test.cpp)
+target_precompile_headers(libcdgbs_calibrated_test REUSE_FROM libcdgbs_test)
+target_include_directories(libcdgbs_calibrated_test
+    PRIVATE
+        ${OPENMESH_SOURCE_DIR}
+        ${LIBGEOM_SOURCE_DIR}
+        ${TRIANGLE_BINARY_DIR}
+)
+if(WIN32)
+target_compile_definitions(libcdgbs_calibrated_test PRIVATE NOMINMAX)
+endif()
+target_link_libraries(libcdgbs_calibrated_test libcdgbs)
+add_test(NAME calibrated COMMAND libcdgbs_calibrated_test
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+
 add_executable(libcdgbs_hole_sampling_test tests/hole_sampling_test.cpp)
 target_precompile_headers(libcdgbs_hole_sampling_test REUSE_FROM libcdgbs_test)
 target_include_directories(libcdgbs_hole_sampling_test

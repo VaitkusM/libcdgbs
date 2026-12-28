@@ -183,6 +183,10 @@ void printUsage(const char* prog) {
         << "                          the three sides, interpolated by the distances to\n"
         << "                          the power -p; --arc-s applies\n"
         << "  --shepard-power <p>     with --confocal-shepard-s: that power [2]\n"
+        << "  --calibrated-s          ... or the blended s with one distance scaled by a\n"
+        << "                          factor along the side (a function of the confocal\n"
+        << "                          parameter) that makes it the side's parameter on\n"
+        << "                          the side: on the parabolas that bulge into the domain\n"
         << "  --reparameterize parabola|arc|ribbon\n"
         << "                          implicit s: of every side through a spline of one\n"
         << "                          variable, so that on the side it is the parameter\n"
@@ -567,11 +571,12 @@ int main(int argc, char* argv[]) {
             continue;
         }
         if (arg == "--foot-s" || arg == "--blended-s" || arg == "--confocal-s" || arg == "--confocal-bezier-s" ||
-            arg == "--confocal-shepard-s") {
+            arg == "--confocal-shepard-s" || arg == "--calibrated-s") {
             params.implicit_side_parameter = arg == "--foot-s" ? libcdgbs::SimpleDomain::SideParameter::Foot
                                              : arg == "--confocal-s" ? libcdgbs::SimpleDomain::SideParameter::Confocal
                                              : arg == "--confocal-bezier-s" ? libcdgbs::SimpleDomain::SideParameter::ConfocalBezier
                                              : arg == "--confocal-shepard-s" ? libcdgbs::SimpleDomain::SideParameter::ConfocalShepard
+                                             : arg == "--calibrated-s" ? libcdgbs::SimpleDomain::SideParameter::Calibrated
                                                                : libcdgbs::SimpleDomain::SideParameter::Blended;
             continue;
         }
@@ -838,7 +843,8 @@ int main(int argc, char* argv[]) {
               << "  side parameter " << (params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::Foot ? "foot"
                                          : params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::Confocal ? "confocal"
                                          : params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::ConfocalBezier ? "confocal Bezier"
-                                         : params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::ConfocalShepard ? "confocal Shepard" : "blended")
+                                         : params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::ConfocalShepard ? "confocal Shepard"
+                                         : params.implicit_side_parameter == libcdgbs::SimpleDomain::SideParameter::Calibrated ? "calibrated" : "blended")
               << (params.implicit_arc_length ? ", by arc length" : "") << ", blend power " << params.implicit_blend_power
               << ", Shepard power " << params.implicit_shepard_power << "\n"
               << "  cut fade       " << params.implicit_cut_fade << "\n"
