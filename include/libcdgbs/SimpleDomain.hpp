@@ -489,9 +489,10 @@ struct SimpleDomain {
     ///
     /// Not the default: where the two neighbours of a side are short next
     /// to the side itself -- a long side between two short end sides --,
-    /// L[i] is small, g grows fast, and h of the side reaches 1 a short way
-    /// into the domain; a patch can lose its shape there (of the examples:
-    /// DoubleVB.gbs and pd-pocket.mgbs).
+    /// L[i] is short for the depth of the domain, h of the side rises too
+    /// soon, and a patch can lose its shape in its middle (of the examples:
+    /// DoubleVB.gbs and pd-pocket.mgbs; doc/local-parameters.md has the
+    /// numbers).
     Depth
   };
 

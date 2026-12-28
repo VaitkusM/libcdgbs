@@ -782,11 +782,14 @@ inside the blends.
 
 `Depth` is not the default because of what it does where the two
 neighbours of a side are short next to the side itself -- a long side
-between two short end sides: `L[i]` is then small, `g` grows fast with the
-distance from the side, and `h` of the side reaches 1 a short way into the
-domain. Of the examples, the long concave sides of `DoubleVB.gbs` and
-`pd-pocket.mgbs` are such sides, and their patches lose their shape in the
-middle with it.
+between two short end sides: `L[i]` is then short for the depth of the
+domain, and `h` of the side rises sooner. Of the examples, the long concave
+sides of `DoubleVB.gbs` and `pd-pocket.mgbs` are such sides (chords of 333
+between neighbours of 73 and 74, and of 5.98 between neighbours of 1.14):
+on the line from the middle of the side across the domain `g` reaches 2.2
+and 3.7, and `h` of the side passes 0.9 at 0.61 and 0.68 of the way across
+instead of 0.81 and 0.84. Their patches lose their shape in the middle with
+it.
 
 **Gradual take-up** (`implicit_cut_fade`, `--cut-fade <x>`, in [0, 1],
 default 0: off). At a width of exactly 1 a neighbour is whole. Just below 1 it is cut,
