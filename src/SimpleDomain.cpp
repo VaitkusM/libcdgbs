@@ -324,7 +324,9 @@ bool confocalAnomaly(const SimpleDomain::Circle& e, const Vec3& point, double& t
   const double c2 = e.major * e.major - e.minor * e.minor;
   // (The discriminant (u^2 + v^2 + c^2)^2 - 4 c^2 u^2, without the difference.)
   const double q = u * u + v * v - c2, root = std::sqrt(q * q + 4 * c2 * v * v);
-  const double A2 = 0.5 * (u * u + v * v + c2 + root), B2 = 0.5 * (q + root);
+  // (B^2 = (q + root) / 2; beside the segment between the foci, where q < 0, in the form
+  // without the difference.)
+  const double A2 = 0.5 * (u * u + v * v + c2 + root), B2 = q < 0 ? 2 * c2 * v * v / (root - q) : 0.5 * (q + root);
   if (!(B2 > 0) || !(A2 > 0) || !std::isfinite(A2)) { return false; }
   t = std::atan2(v * std::sqrt(A2), u * std::sqrt(B2));
   return std::isfinite(t);
@@ -778,7 +780,24 @@ bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, SimpleDomain& shape,
   if (!fitted.fit(loops, options, why)) { return false; }
   repairReversedSides(fitted, options.repair_zone_nodes);
   std::vector<SimpleDomain::Loop> simplified = loops;
-  return sampleAndCheck(loops, simplified, fitted, shape, why);
+  std::string problem;
+  if (sampleAndCheck(loops, simplified, fitted, shape, &problem)) { return true; }
+  // An ellipse reaches farther than the circle of its hole (the best ellipse of a hole that is
+  // no ellipse -- a slot -- is longer than the hole): where the domain is not valid with the
+  // ellipses, the holes are circles, as they are without them.
+  const bool ellipses = std::any_of(fitted.holes.begin(), fitted.holes.end(), [](const SimpleDomain::Circle& hole) { return hole.ellipse; });
+  if (ellipses) {
+    SimpleDomain::Options circles = options;
+    circles.min_ellipse = std::numeric_limits<double>::infinity();
+    SimpleDomain round;
+    if (round.fit(loops, circles, nullptr)) {
+      repairReversedSides(round, options.repair_zone_nodes);
+      simplified = loops;
+      if (sampleAndCheck(loops, simplified, round, shape, nullptr)) { return true; }
+    }
+  }
+  shape = SimpleDomain();
+  return fail(why, problem);
 }
 
 bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, const SimpleDomainGiven& given, SimpleDomain& shape,
@@ -791,6 +810,14 @@ bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, const SimpleDomainGi
   const std::size_t n = fitted.sides.size();
   if (given.sides.size() != n || given.holes.size() != fitted.holes.size()) {
     return fail(why, "the simplified domain given does not have the sides and holes of the domain");
+  }
+  // (The holes as circles: where the first sample of a hole lies as seen from its centre,
+  // whatever the hole was fitted as.)
+  SimpleDomain round;
+  {
+    SimpleDomain::Options circles = options;
+    circles.min_ellipse = std::numeric_limits<double>::infinity();
+    if (!round.fit(loops, circles, why)) { return false; }
   }
   const auto flat = [](const Vec3& p) { return Vec3(p[0], p[1], 0.0); };
   std::vector<SimpleDomain::Loop> simplified = loops;
@@ -822,9 +849,8 @@ bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, const SimpleDomainGi
       return fail(why, "hole " + std::to_string(k + 1) + " of the simplified domain given needs a finite other radius, 0 or more, and a finite angle");
     }
     SimpleDomain::Circle& hole = fitted.holes[k];
-    // (The direction of the first sample: as it was seen from the centre of the fitted hole.)
-    const Vec3 first = hole.eval(0.0) - hole.center;
-    const double direction = hole.ellipse ? std::atan2(first[1], first[0]) : hole.start_angle;
+    // (The direction of the first sample: as it is seen from the mean of the samples of the loop.)
+    const double direction = round.holes[k].start_angle;
     hole.center = center;
     if (other > 0 && other != radius) {
       const double major = std::max(radius, other), minor = std::min(radius, other);

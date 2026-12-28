@@ -457,6 +457,17 @@ The main headers:
 
 For users of earlier versions:
 
+- A hole of the simplified domain becomes an ellipse instead of a circle if
+  it is clearly longer than wide (`simple_domain_min_ellipse`, see
+  [doc/domain.md](doc/domain.md#elliptic-holes)); this changes the domain,
+  and with it the patch, whichever local parameters are used.
+  `--min-ellipse inf` gives the earlier result.
+- With the implicit parameters, a hole counts in `h` with the weight
+  `1 / (d (d + r))` (`implicit_hole_weight`, see
+  [doc/local-parameters.md](doc/local-parameters.md#holes)), and its own
+  `h` has no square root; this changes the implicit parameters of every
+  patch with holes. `--hole-weight square` gives the earlier result.
+
 - With the implicit parameters, the distance from a straight side is a
   twice continuously differentiable one (`implicit_line_distance`, see
   [doc/local-parameters.md](doc/local-parameters.md#distances)), which

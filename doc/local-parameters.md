@@ -698,8 +698,9 @@ normal there),
 
 There is no constant to tune. For a circle it is the distance from the
 circle exactly; for an ellipse it is within a few percent of the Euclidean
-distance (in `tests/hole_test.cpp`, on confocal ellipses up to eight times
-the minor axis: at most 0.1% for `a : b = 2`, 1.7% for 5, 3% for 8). The
+distance (the note measures at most 0.1%, 2.0% and 4.8% for
+`a : b = 2`, 5 and 8; `tests/hole_test.cpp` prints what it finds on its own
+points, and requires 0.2%, 3% and 6%). The
 code forms `d0 cos phi` without dividing by `d0`, which gives the sign
 inside the hole and no `0 / 0` on the edge. On the segment between the foci
 (inside the hole) the distance has no value.
@@ -728,11 +729,16 @@ corner counted for its two sides the shares add up to one:
 
     (1/2) sum over the sides of (1 - h) + sum over the holes of (1 - h) = 1
 
-(without far sides counted for more, below). `implicit_hole_partner`
+(with all h-widths 1 and without far sides counted for more, below: a side
+with an h-width below 1 has a sum of its own). The weight goes by the size
+of `d`, as `1 / d^2` does, so that it stays positive at a point of the mesh
+that lies just inside the hole, between an edge of its polygon and its
+arc. `implicit_hole_partner`
 (`--hole-partner <x>`, default 1): smaller, and `h` of the hole starts more
 level (0: the weight `1 / d^2`, without the root); larger, and it starts
 more steeply. The weight of a hole is the same in `h` of the sides and in
-`h` of the holes. ("M6" in the note; `Square` is its "M5".)
+`h` of the holes. ("M6" in the note, and with `hole_partner` 0 its "M3";
+`Square` is the "M5" of its version 1.3.)
 
 ### h-widths in the implicit parameters
 
@@ -755,7 +761,9 @@ point is from side `i`:
 | `Pullback` (default) | `--far-sides pullback` | Only for a side `i` with an h-width below 1: the sides that are neither `i` nor one of its two neighbours | `1 + implicit_pullback * d[i] / L`, `L` the mean length of the near pieces of the two neighbours |
 | `Depth` | `--far-sides depth` | For every side `i`: the sides more than two away around the perimeter (all but `i - 2 ... i + 2`; none in a perimeter of five sides or fewer) | `g = 1 + implicit_repulsion * d[i] / L[i]`, `L[i]` the mean length of the chords of the two neighbours of side `i` |
 
-`Depth` is the "M8" of the note "Ellipszis lyukak" (v1.4, section 4.2). A
+`Depth` is the repulsion of the sides in "M8" of the note "Ellipszis
+lyukak" (v1.4, section 4.2); M8 is it together with the weight of the holes
+with a partner. A
 corner weight `1 / (d[j-1] d[j])` of the sum is multiplied by `g` for each
 of its two sides that is far; the two corners of side `i` itself, the
 weights of the holes, and `h` of the holes are as without. On side `i`
@@ -834,7 +842,7 @@ a side that faces the point.
   gradient cannot be had.
 - The same weights count in `h` of the holes. `s` does not change.
 - The gradients are those of the distances as the settings measure them,
-  before the pullback, and are taken by central differences over a step
+  before the pullback or the repulsion, and are taken by central differences over a step
   of 3e-5 of the size of the perimeter (long enough for the rounding of
   the distances not to show, short enough for the difference to be the
   gradient to about eight digits): five times the distances per point.
@@ -867,11 +875,13 @@ can raise the distortion of the parameter lines on other shapes.
   the samples are not at equal steps of the parameter (they are placed by
   arc length by default) the pieces have different slopes, so the
   derivative of `s` jumps on the ray from the centre of the circle through
-  every sample, and the patch has a crease there that fades away from the
+  every sample (around an ellipse: on the hyperbola through the sample that
+  has its foci), and the patch has a crease there that fades away from the
   hole. With `uniform_hole_sampling` (`--uniform-holes`,
   [domain.md](domain.md#sampling)) sample `k` of `K` is at the loop
-  parameter `k / K`: `s` is then the angle itself, in turns from the start
-  of the loop, with no map and no crease.
+  parameter `k / K`: `s` is then the angle itself (the eccentric anomaly of
+  an ellipse), in turns from the start of the loop, with no map and no
+  crease.
 - A hole is taken as one closed loop: all its sides share one pair, as for
   the loops without corners of the harmonic parameters.
 - The deformation is applied afterwards, as for the harmonic parameters.
@@ -963,7 +973,9 @@ in the `side-params` branch of
 [his fork](https://github.com/salvipeter/libcdgbs)). At the interior
 vertices of the domain meshes of the examples the values are identical to
 his for all three distances if the distance from a straight side is set
-to his (`implicit_line_distance = Segment`), with these exceptions:
+to his (`implicit_line_distance = Segment`) and, for a patch with holes,
+the holes are circles (`simple_domain_min_ellipse` at infinity) with his
+weight (`implicit_hole_weight = Square`), with these exceptions:
 
 - the `s` of a hole increases in the direction of the loop;
 - the pullback there scales the distances numbered 3 to (count − 3) of a
@@ -1004,4 +1016,6 @@ the loop's parameter, as the default here does) are additions.
 ## Tests
 
 `tests/h_widths_test.cpp` (h-widths), `tests/deformation_test.cpp`
-(deformation) and `tests/simple_domain_test.cpp` (implicit parameters).
+(deformation), `tests/simple_domain_test.cpp` (implicit parameters) and
+`tests/hole_test.cpp` (the distances from a hole, its weight, the far sides
+by depth).

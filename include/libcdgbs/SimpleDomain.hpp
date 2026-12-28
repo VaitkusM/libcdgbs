@@ -110,8 +110,9 @@ struct SimpleDomain {
     /// of the direction from the centre; for an ellipse the eccentric
     /// anomaly of the point where it is met by the hyperbola through
     /// @p point that has its foci (those hyperbolas leave the ellipse at
-    /// right angles). 0 where there is none (the centre of a circle, the
-    /// segment between the foci of an ellipse).
+    /// right angles). Where there is none: 0 on the segment between the
+    /// foci of an ellipse; at the centre of a circle, the parameter of the
+    /// direction of the x axis.
     double parameter(const Vec3& point) const;
     /// Whether @p point is inside the hole or on its edge.
     bool covers(const Vec3& point) const;
@@ -437,8 +438,8 @@ struct SimpleDomain {
     ///     cos phi = ((A - a) b cos^2 t + (B - b) a sin^2 t) / (d0 N),
     ///     d = (d0^2 + 2 rho d0 cos phi) / (sqrt(rho^2 + d0^2 + 2 rho d0 cos phi) + rho).
     /// In closed form, no constant to tune; within a few percent of the
-    /// Euclidean distance (5% at worst for a : b = 8), and exactly that
-    /// distance for a circle. Not defined on the segment between the foci
+    /// Euclidean distance (the note measures at most 0.1%, 2.0% and 4.8%
+    /// for a : b = 2, 5 and 8), and exactly that distance for a circle. Not defined on the segment between the foci
     /// (inside the hole).
     Radial
   };
@@ -447,7 +448,7 @@ struct SimpleDomain {
   /// with d its distance (HoleDistance).
   enum class HoleWeight {
     /// w = 1 / d^2, and h of the hole sqrt(1 - w / sum of all w): the form
-    /// of P. Salvi's implementation ("M5"). (With an exact distance the
+    /// of P. Salvi's implementation ("M5" in v1.3 of the note below). (With an exact distance the
     /// weight alone would make h of the hole start level at its edge, hence
     /// the root.)
     Square,
@@ -457,7 +458,10 @@ struct SimpleDomain {
     /// and h of the hole 1 - w / sum of all w, without a root. Next to the
     /// hole w is about 1 / (d r), as the weight of a corner is next to one
     /// of its sides, so h starts linearly; far from it w is about 1 / d^2.
-    /// With hole_partner = 0: 1 / d^2 without the root.
+    /// With hole_partner = 0: 1 / d^2 without the root (the note's "M3").
+    /// The weight goes by the size of d, as 1 / d^2 does: a point of a
+    /// domain mesh between an edge of the polygon of a hole and its arc is
+    /// just inside the hole, where d is negative.
     Partner
   };
 
@@ -470,8 +474,9 @@ struct SimpleDomain {
     /// (ParameterOptions::pullback), L the mean length of the near pieces
     /// of the two neighbours. The form of P. Salvi's implementation.
     Pullback,
-    /// For every side, whatever its h-widths ("M8", the note "Ellipszis
-    /// lyukak", v1.4, section 4.2): the sides more than two away from side
+    /// For every side, whatever its h-widths (the repulsion of the sides in
+    /// "M8" of the note "Ellipszis lyukak", v1.4, section 4.2; M8 is this
+    /// together with HoleWeight::Partner): the sides more than two away from side
     /// i around the perimeter -- all but i - 2 ... i + 2, so none of a
     /// perimeter of five sides or fewer -- have their distances divided by
     ///     g = 1 + repulsion * d[i] / L[i],
@@ -825,7 +830,7 @@ struct SimpleDomain {
     /// affected.
     ///
     /// The gradients are those of the distances as ParameterOptions measures
-    /// them (before the pullback), taken by central differences over a step
+    /// them (before the pullback or the repulsion), taken by central differences over a step
     /// of 3e-5 of the size of the perimeter: h is then as many times
     /// differentiable as the distances are, but with the option its
     /// derivatives of the highest order change within that step where
@@ -1060,8 +1065,12 @@ bool isValidDomain(const std::vector<SimpleDomain::Loop>& loops, std::string* wh
 /// Replaces @p loops by their simplified domain: fit, repair, sample, and a
 /// check that the result is still a valid domain whose loops run as before
 /// (straightening the sides can make them cross, as can a circle that is
-/// wider than the hole it replaces, or an ellipse). On failure the loops are left as they
-/// are, @p shape is empty and @p why tells the reason.
+/// wider than the hole it replaces, or an ellipse). If the result is not
+/// valid with holes that are ellipses, it is made with all holes as circles
+/// instead (the best ellipse of a hole that is no ellipse -- a slot -- is
+/// longer than the hole, and than its circle). On failure the loops are
+/// left as they are, @p shape is empty and @p why tells the reason (that of
+/// the first attempt).
 ///
 /// The repair: a reversed parabola that is not acceptable
 /// (SimpleDomain::acceptable, with zone nodes if
@@ -1103,7 +1112,8 @@ struct SimpleDomainGiven {
 /// simplifyDomain() with the curves @p given instead of fitted: the samples
 /// of @p loops are placed on them as on fitted ones (the corners of the
 /// perimeter go where the given sides have them; a hole keeps the direction
-/// of its first sample as seen from its centre, and the way it runs; an
+/// of its first sample -- as it is seen from the mean of the samples of the
+/// loop, the centre of its fitted circle --, and the way it runs; an
 /// ellipse that has the axes of the fitted one -- moved, at most -- keeps
 /// the eccentric anomaly at which its samples start, so that the fitted
 /// curves given again are the fitted domain exactly). What is given must have the
@@ -1116,7 +1126,9 @@ struct SimpleDomainGiven {
 /// reversed one); one whose middle control point is on its chord is taken as
 /// the straight line. Reversed parabolas are repaired as fitted ones are, so
 /// the curves of @p shape need not be the given ones: @p shape.repairs tells.
-/// Of @p options only arc_length_samples has a say.
+/// Of @p options arc_length_samples and repair_zone_nodes have a say;
+/// min_ellipse only in that the fitted hole must be an ellipse for the same
+/// ellipse given again to be recognized.
 bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, const SimpleDomainGiven& given, SimpleDomain& shape,
                     const SimpleDomain::Options& options = SimpleDomain::Options(),
                     std::string* why = nullptr);

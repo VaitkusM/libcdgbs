@@ -847,7 +847,9 @@ double holeDistance(const SimpleDomain::Circle& hole, const Vec3& point, SimpleD
   // (u^2 + v^2 + c^2)^2 - 4 c^2 u^2 without the difference.)
   const double c2 = a * a - b * b;
   const double q = u * u + v * v - c2, root = std::sqrt(q * q + 4 * c2 * v * v);
-  const double A = std::sqrt(0.5 * (u * u + v * v + c2 + root)), B = std::sqrt(0.5 * (q + root));
+  // (B^2 = (q + root) / 2; beside the segment between the foci, where q < 0, in the form
+  // without the difference.)
+  const double A = std::sqrt(0.5 * (u * u + v * v + c2 + root)), B = std::sqrt(q < 0 ? 2 * c2 * v * v / (root - q) : 0.5 * (q + root));
   const double ct = u / A, st = v / B;
   const double d0_squared = (A - a) * (A - a) * ct * ct + (B - b) * (B - b) * st * st;
   const double N = std::sqrt(b * b * ct * ct + a * a * st * st);
@@ -893,9 +895,12 @@ double weightShare(const std::vector<double>& d, std::size_t n, std::initializer
         std::size_t j_1 = (j + n - 1) % n;
         w[j] = 1 / (d[j_1] * d[j]);
         if (corner) { w[j] *= (*corner)[j]; }
-      } else if (partner)
-        w[j] = 1 / (d[j] * (d[j] + partnerOf(j)));
-      else
+      } else if (partner) {
+        // (By the size of the distance, as 1 / d^2 goes: a point of the mesh between an edge
+        // of a hole's polygon and its arc is just inside the hole, where the distance is negative.)
+        const double size = std::abs(d[j]);
+        w[j] = 1 / (size * (size + partnerOf(j)));
+      } else
         w[j] = 1 / (d[j] * d[j]);
     } else {
       double product = 1;
@@ -905,13 +910,13 @@ double weightShare(const std::vector<double>& d, std::size_t n, std::initializer
           product *= d[k];
         } else {
           if (k == j) { continue; }
-          product *= partnerOf(k) > 0 ? d[k] : d[k] * d[k];
+          product *= partnerOf(k) > 0 ? std::abs(d[k]) : d[k] * d[k];
         }
       }
       w[j] = product;
       if (corner && j < n) { w[j] *= (*corner)[j]; }
       // (What is left of the weight of a hole with a partner, the pole 1 / d taken out.)
-      if (j >= n && partnerOf(j) > 0) { w[j] /= d[j] + partnerOf(j); }
+      if (j >= n && partnerOf(j) > 0) { w[j] /= std::abs(d[j]) + partnerOf(j); }
     }
     sum += w[j];
   }

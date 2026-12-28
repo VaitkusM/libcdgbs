@@ -473,7 +473,7 @@ void testHoles() {
                     rising = rising && std::remainder(b - a, 1.0) > 0;
                 }
                 check(in_range && rising, name + ": the parameter is in [0, 1) and rises along the loop");
-                check(ellipse.parameter(Vec3(e.cx, e.cy, 0)) == 0.0, name + ": no parameter at the centre: 0");
+                check(ellipse.parameter(ellipse.center) == 0.0, name + ": no parameter at the centre: 0");
 
                 // Inside and outside.
                 bool covers = true;
@@ -501,9 +501,11 @@ void testHoles() {
         check(!simplifyDomain(loops, shape, negative, &why) && !why.empty() && loops == before, "a negative threshold is refused (" + why + ")");
         negative.min_ellipse = std::numeric_limits<double>::quiet_NaN();
         check(!simplifyDomain(loops, shape, negative, &why) && loops == before, "a threshold that is not a number is refused");
-        // An ellipse through the perimeter.
+        // An ellipse through the perimeter: the circle of the hole instead, which fits
+        // (as it did before there were ellipses; testReviewed() has more of this).
         std::vector<Loop> wide = {polygonLoop(square(20), 8), ellipseLoop({10, 10, 12, 2, 0}, 1, 24, 0, 1)};
-        check(!simplifyDomain(wide, shape, SimpleDomain::Options(), &why) && !why.empty(), "an ellipse through the perimeter is refused (" + why + ")");
+        check(simplifyDomain(wide, shape, SimpleDomain::Options(), &why) && shape.holes.size() == 1 && !shape.holes[0].ellipse,
+              "an ellipse through the perimeter: the circle instead");
     }
 }
 
@@ -1180,6 +1182,132 @@ void testWeights() {
     }
 }
 
+// ---- What the review of 2026-12-28 found ------------------------------------
+
+void testReviewed() {
+    // A slot: its best ellipse is longer than the slot. In the middle of the domain the hole
+    // is that ellipse; with an end next to a side, where the ellipse would cross the
+    // perimeter and the circle does not, all holes are circles, as they were without ellipses.
+    {
+        const auto slot = [](double cx, double cy) {
+            return polygonLoop({Vec3(cx - 3, cy - 1, 0), Vec3(cx - 3, cy + 1, 0), Vec3(cx + 3, cy + 1, 0), Vec3(cx + 3, cy - 1, 0)}, 10);
+        };
+        std::vector<Loop> middle = {polygonLoop(square(20), 8), slot(10, 10)};
+        SimpleDomain shape;
+        std::string why;
+        check(simplifyDomain(middle, shape, SimpleDomain::Options(), &why) && shape.holes.size() == 1 && shape.holes[0].ellipse,
+              "a slot in the middle: an ellipse (" + why + ")");
+        if (shape.holes.size() == 1) {
+            std::cout << "slot of 6 x 2: ellipse " << 2 * shape.holes[0].major << " x " << 2 * shape.holes[0].minor << std::endl;
+            check(shape.holes[0].major > 3.3 && shape.holes[0].major < 3.7, "the ellipse of a slot is about a sixth longer than the slot");
+        }
+        const std::vector<Loop> at_side = {polygonLoop(square(20), 8), slot(3.3, 10)};
+        SimpleDomain::Options circles;
+        circles.min_ellipse = kInfinity;
+        std::vector<Loop> with_circles = at_side, by_default = at_side;
+        SimpleDomain round, fallen;
+        check(simplifyDomain(with_circles, round, circles, &why), "a slot next to a side, as a circle: simplified (" + why + ")");
+        check(simplifyDomain(by_default, fallen, SimpleDomain::Options(), &why), "a slot next to a side: simplified (" + why + ")");
+        check(fallen.holes.size() == 1 && !fallen.holes[0].ellipse && round.holes.size() == 1 && fallen.holes[0].radius == round.holes[0].radius &&
+                  fallen.holes[0].center == round.holes[0].center && by_default == with_circles,
+              "... with the circle that it has without ellipses, where the ellipse would cross the perimeter");
+        // Where neither fits, the reason is that of the ellipse, and nothing is changed.
+        std::vector<Loop> neither = {polygonLoop(square(20), 8), slot(3.3, 1.5)};
+        const std::vector<Loop> before = neither;
+        check(!simplifyDomain(neither, shape, SimpleDomain::Options(), &why) && !why.empty() && neither == before && shape.holes.empty() && shape.sides.empty(),
+              "a slot in a corner, where neither fits: refused (" + why + ")");
+    }
+    // A point of the domain's mesh can lie just inside a hole: between an edge of its polygon
+    // and its arc. The parameters are in [0, 1] there, with either weight, also with h-widths
+    // and their fade; h of the hole goes by the size of the distance.
+    {
+        const TwoHoles made = twoHoles({Vec3(0, 0, 0), Vec3(30, -6, 0), Vec3(52, 10, 0), Vec3(50, 34, 0), Vec3(22, 44, 0), Vec3(-6, 28, 0)},
+                                       {14, 14, 5, 2, 0.4}, {32, 26, 4, 2, -0.7});
+        check(made.ok, "inside a hole: the domain");
+        if (made.ok) {
+            const Ellipse e = ellipseOf(made.shape.holes[0]);
+            Ellipse normal = e;
+            normal.cx = normal.cy = 0;
+            normal.a = e.b;
+            normal.b = e.a;
+            bool fine = true;
+            double asymmetry = 0;
+            for (const bool faded : {false, true}) {
+                for (const SimpleDomain::HoleWeight weight : {SimpleDomain::HoleWeight::Partner, SimpleDomain::HoleWeight::Square}) {
+                    SimpleDomain::ParameterOptions options;
+                    options.hole_weight = weight;
+                    options.cut_fade = faded ? 0.5 : 0.0;
+                    const std::vector<SimpleDomain::HWidth> widths(6, {faded ? 0.8 : 1.0, faded ? 0.7 : 1.0});
+                    for (int k = 0; k < 24; ++k) {
+                        const double t = 0.1 + 2 * kPi * k / 24;
+                        const Vec3 q = e.at(t), n = normal.at(t).normalized();
+                        double h_of[2] = {0, 0};
+                        for (int side = 0; side < 2; ++side) {
+                            std::vector<std::vector<double> > s, h;
+                            if (!made.shape.computeParameters(q + (side == 0 ? -1e-3 : 1e-3) * n, widths, {1, 1}, options, s, h)) {
+                                fine = false;
+                                continue;
+                            }
+                            for (const auto& loop : h) {
+                                for (const double x : loop) { fine = fine && x >= 0 && x <= 1; }
+                            }
+                            h_of[side] = h[1][0];
+                        }
+                        if (weight == SimpleDomain::HoleWeight::Partner && !faded) { asymmetry = std::max(asymmetry, std::abs(h_of[0] / h_of[1] - 1)); }
+                    }
+                }
+            }
+            check(fine, "just inside a hole the parameters are defined and in [0, 1]");
+            checkNear(asymmetry, 0.0, 0.02, "h of a hole is the same a little inside and a little outside its edge");
+        }
+    }
+    // A circle given by hand does not depend on what the hole would have been fitted as.
+    {
+        const Ellipse e{10, 9, 4, 1.5, 0.6};
+        // (Unevenly sampled, so that the first sample is not where the fitted ellipse begins.)
+        Loop hole;
+        Edge edge;
+        for (int k = 0; k <= 30; ++k) { edge.push_back(e.at(0.9 + 2 * kPi * ((k % 30) + 0.4 * std::sin(0.7 * (k % 30))) / 30)); }
+        hole.push_back(edge);
+        const std::vector<Loop> loops = {polygonLoop(square(20), 8), hole};
+        std::vector<std::vector<Loop> > placed;
+        for (const double min_ellipse : {0.0, kInfinity}) {
+            SimpleDomain::Options options;
+            options.min_ellipse = min_ellipse;
+            SimpleDomain fitted, shape;
+            std::vector<Loop> fitted_loops = loops, given_loops = loops;
+            check(simplifyDomain(fitted_loops, fitted, options) && fitted.holes[0].ellipse == (min_ellipse == 0.0), "given circle: fitted");
+            SimpleDomainGiven given;
+            for (const auto& side : fitted.sides) { given.sides.push_back({side.parabola, side.points}); }
+            given.holes.assign(1, {});
+            given.holes[0].center = Vec3(10.5, 9.5, 0);
+            given.holes[0].radius = 2.0;
+            check(simplifyDomain(given_loops, given, shape, options) && !shape.holes[0].ellipse, "given circle: simplified");
+            placed.push_back(given_loops);
+        }
+        check(placed.size() == 2 && placed[0] == placed[1], "a circle given by hand has the same samples whether its hole was fitted as an ellipse or not");
+    }
+    // A very thin ellipse: the parameter beside the segment between its foci.
+    {
+        Hole thin;
+        thin.ellipse = true;
+        thin.major = 1000;
+        thin.minor = 1;
+        thin.radius = 640;
+        thin.turn = 1;
+        double worst = 0;
+        for (int k = 1; k < 40; ++k) {
+            const double t = kPi * k / 40;  // (the upper half: beside the foci for t about pi / 2)
+            for (const double B : {1.0, 1.5, 4.0}) {
+                const double A = std::sqrt(B * B + 1000.0 * 1000.0 - 1.0);
+                const double got = thin.parameter(Vec3(A * std::cos(t), B * std::sin(t), 0));
+                worst = std::max(worst, std::abs(std::remainder(got - t / (2 * kPi), 1.0)));
+            }
+        }
+        checkNear(worst, 0.0, 1e-12, "the parameter around an ellipse of 1000 : 1");
+    }
+}
+
 // ---- The examples ----------------------------------------------------------
 
 bool read(SurfGBS& surf, const std::string& name, const SurfGBS::InputParams& params) {
@@ -1332,6 +1460,7 @@ int main() {
     testGiven();
     testDistances();
     testWeights();
+    testReviewed();
     testExamples();
     if (failures) {
         std::cerr << failures << " check(s) failed" << std::endl;

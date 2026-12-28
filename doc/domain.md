@@ -234,7 +234,10 @@ The hole becomes this ellipse if
 
 the circle being the one described above; otherwise it stays that circle,
 exactly as without the option. No ellipse is fitted to fewer than five
-samples.
+samples. The best ellipse of a hole that is not elliptic reaches beyond it
+(that of a slot is about a sixth longer than the slot); if the simplified
+domain is not [valid](#validity) with the ellipses, it is made with all
+holes as circles instead.
 
 The samples of an elliptic hole are placed at equal steps of the eccentric
 anomaly `t` -- the angle of the point `(a cos t, b sin t)` in the frame of
@@ -260,8 +263,9 @@ place of the fitted ones — curves set by hand, say. It is set
 after `load_ribbons`, which clears it, and before the domain is simplified.
 The samples are placed on the given curves exactly as on fitted ones, with
 the corners of the perimeter where the given sides have them; a hole keeps
-the direction of its first sample and the way it runs (the fitted ellipse
-given again, or moved, keeps the place on it where its samples start). `simple_domain_fit`
+the direction of its first sample -- as seen from the mean of the samples of
+its loop -- and the way it runs (the fitted ellipse given again, or moved,
+keeps the place on it where its samples start). `simple_domain_fit`
 and `simple_domain_min_bulge` then decide nothing, `simple_domain_arc_samples`
 still does.
 
@@ -298,7 +302,7 @@ parabola élek*, v1.3, 2026):
   meets `T1`, and where `N1` meets `T0`, that distance has two different
   values prescribed (`SimpleDomain::zoneNodes`), so neither point may be in
   the domain (inside the perimeter of the simplified domain and outside its
-  circles: `SimpleDomain::contains`). An arc that is symmetric, or
+  holes: `SimpleDomain::contains`). An arc that is symmetric, or
   moderately curved, has these points far away or not at all. The default
   overlap, `ReversedOverlap::Normals`, has no such nodes.
 
