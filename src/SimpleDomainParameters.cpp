@@ -1561,7 +1561,6 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   if (n < 3 || hole_sides.size() != num_holes || (!h_width.empty() && h_width.size() != n)) { return false; }
   if (!point.allFinite() || !(options.pullback >= 0 && std::isfinite(options.pullback))) { return false; }
   if (!(options.cut_fade >= 0 && options.cut_fade <= 1)) { return false; }
-  if (!(options.repulsion >= 0 && std::isfinite(options.repulsion))) { return false; }
   if (!(options.hole_partner >= 0 && std::isfinite(options.hole_partner))) { return false; }
   // (ConfocalBezier: the blended s, with the confocal parameter mixed in on the sides that need it.)
   const bool bezier = options.side_parameter == SideParameter::ConfocalBezier;
@@ -1612,9 +1611,8 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
     for (const Circle& hole : holes) { partner_radius.push_back(options.hole_partner * hole.radius); }
   }
   const std::vector<double>* partner = options.hole_weight == HoleWeight::Partner ? &partner_radius : nullptr;
-  // FarSides::Depth: whether there are sides that it acts on.
-  const bool depth = options.far_sides == FarSides::Depth;
-  const bool repelled = depth && options.repulsion > 0 && n > 5;
+  // FarSides::M8: the sides up to two places from a side are not pulled back.
+  const bool beyond_two = options.far_sides == FarSides::M8;
   std::vector<double> d;
   for (std::size_t i = 0; i < n; ++i) {
     d.push_back(onPiece(i, 0.0, 1.0) ? 0.0 : sideDistance(p, boundaries[i], options));
@@ -1669,7 +1667,7 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   // h of the sides of the perimeter.
   for (std::size_t i = 0; i < n; ++i) {
     const double hl = h_width.empty() ? 1.0 : h_width[i][0], hr = h_width.empty() ? 1.0 : h_width[i][1];
-    if (!(hl < 1) && !(hr < 1) && !repelled) {
+    if (!(hl < 1) && !(hr < 1)) {
       h[0].push_back(1 - weightShare(d, n, {i, (i + 1) % n}, details ? &shares : nullptr, whole_corner, partner));
       if (details) {
         std::vector<Entry> view;
@@ -1692,26 +1690,18 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
     // How far the two neighbours count as cut (1: as they are cut).
     const double mu_l = cutShare(hl, options.cut_fade, options.cut_fade_order), mu_r = cutShare(hr, options.cut_fade, options.cut_fade_order);
     const double pullback = options.cut_fade > 0 ? options.pullback * std::max(mu_l, mu_r) : options.pullback;
-    if (depth) {
-      // The sides more than two away from side i, whole as they are (the
-      // pieces of the two neighbours are not among them).
-      if (repelled) {
-        const double L = (chordLength(boundaries[(i + n - 1) % n]) + chordLength(boundaries[(i + 1) % n])) / 2;
-        const double g = 1 + options.repulsion * d1[0] / L;
-        for (std::size_t k = 1; k < b.size(); ++k) {
-          const std::size_t ahead = (b[k].side + n - i) % n;
-          if (std::min(ahead, n - ahead) > 2) { d1[k] /= g; }
-        }
-      }
-    } else if (pullback > 0) {
+    if (pullback > 0) {
       // The fork scales d1[3 .. size - 3] of the distances that include the
       // holes', which is this set only when both neighbours are cut and
       // there are no holes; here it is always the sides that are not the
-      // side or its neighbours, and never a hole.
+      // side or its neighbours, and never a hole. With FarSides::M8: not the
+      // two sides beyond the neighbours either.
       const double L = (edgeLength(b.back().curve) + edgeLength(b[1].curve)) / 2;
       const std::size_t next = (i + 1) % n, previous = (i + n - 1) % n;
       for (std::size_t k = 1; k < b.size(); ++k) {
-        if (b[k].side != next && b[k].side != previous) { d1[k] /= 1 + pullback * d1[0] / L; }
+        const std::size_t ahead = (b[k].side + n - i) % n;
+        const bool far = beyond_two ? std::min(ahead, n - ahead) > 2 : b[k].side != next && b[k].side != previous;
+        if (far) { d1[k] /= 1 + pullback * d1[0] / L; }
       }
     }
     const std::size_t pieces = d1.size();

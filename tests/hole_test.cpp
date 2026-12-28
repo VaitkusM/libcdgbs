@@ -6,8 +6,9 @@
 //  - the samples, the parameter and the inside of an elliptic hole, and
 //    ellipses given by hand (SimpleDomainGiven);
 //  - the four distances of SimpleDomain::HoleDistance;
-//  - HoleWeight::Partner ("M6") and FarSides::Depth ("M8"), against the
-//    formulas of the note "Ellipszis lyukak" (v1.4) written out here;
+//  - HoleWeight::Partner ("M6"), against the formulas of the note
+//    "Ellipszis lyukak" (v1.4) written out here, and FarSides::M8, the
+//    pullback with the far sides of its "M8";
 //  - the examples with holes under the defaults.
 //
 // Run from the tests directory (the examples are read as ../examples/...).
@@ -804,10 +805,10 @@ void testDistances() {
 
 // ---- The weights -----------------------------------------------------------
 
-// The options with the far sides by depth ("M8"), which are not the default.
+// The options with the far sides of "M8" (those more than two places away), which are not the default.
 SimpleDomain::ParameterOptions byDepth() {
     SimpleDomain::ParameterOptions options;
-    options.far_sides = SimpleDomain::FarSides::Depth;
+    options.far_sides = SimpleDomain::FarSides::M8;
     return options;
 }
 
@@ -869,12 +870,12 @@ void testWeights() {
         const SimpleDomain::ParameterOptions options;
         const SurfGBS::InputParams params;
         const SurfGBS surf;
-        check(options.hole_weight == Weight::Partner && options.hole_partner == 1.0 && options.far_sides == Far::Pullback && options.repulsion == 1.0 &&
+        check(options.hole_weight == Weight::Partner && options.hole_partner == 1.0 && options.far_sides == Far::Pullback &&
                   options.pullback == 2.0,
               "the defaults of the options: the partner of the holes and the far sides by the pullback");
         check(params.implicit_hole_weight == Weight::Partner && params.implicit_hole_partner == 1.0 && params.implicit_far_sides == Far::Pullback &&
-                  params.implicit_repulsion == 1.0 && surf.implicit_hole_weight == Weight::Partner && surf.implicit_hole_partner == 1.0 &&
-                  surf.implicit_far_sides == Far::Pullback && surf.implicit_repulsion == 1.0,
+                  surf.implicit_hole_weight == Weight::Partner && surf.implicit_hole_partner == 1.0 &&
+                  surf.implicit_far_sides == Far::Pullback,
               "the same defaults in InputParams and SurfGBS");
     }
 
@@ -922,11 +923,13 @@ void testWeights() {
 
         const std::vector<std::size_t> hole_sides = {1, 1};
         for (const double partner : {1.0, 0.5, 2.0, 0.0}) {
-            for (const double c : {1.0, 0.0, 2.5}) {
-                const std::string with = name + ", r = " + num(partner) + ", c = " + num(c);
-                SimpleDomain::ParameterOptions options = byDepth();
+            // (Without h-widths below 1 no side is pulled back, whichever sides are far: the note's
+            // formulas without its repulsion, c = 0, which is its "M6".)
+            for (const bool m8_sides : {false, true}) {
+                const double c = 0.0;
+                const std::string with = name + ", r = " + num(partner) + (m8_sides ? ", the far sides of M8" : "");
+                SimpleDomain::ParameterOptions options = m8_sides ? byDepth() : SimpleDomain::ParameterOptions();
                 options.hole_partner = partner;
-                options.repulsion = c;
                 const std::vector<double> r = {partner * shape.holes[0].radius, partner * shape.holes[1].radius};
                 double worst = 0, unity = 0, least_unity = 1, m8_above_m6 = 0;
                 bool range = true;
@@ -955,23 +958,17 @@ void testWeights() {
                 }
                 checkNear(worst, 0.0, 1e-12, with + ": h of the sides and of the holes is that of the note");
                 check(range, with + ": h is in [0, 1]");
-                check(m8_above_m6 <= 1e-15, with + ": the repulsion does not raise the note's h of a side");
-                // WS' = half the sum over the sides + the sum over the holes: 1
-                // without far sides (M6), at most 1 with them.
-                if (c == 0 || N <= 5) {
-                    checkNear(unity, 0.0, 1e-12, with + ": the shares add up to 1 (each corner counted for two sides)");
-                } else {
-                    check(least_unity < 1 - 1e-6 && least_unity > 0.5, with + ": with far sides the shares add up to less than 1 (" + num(least_unity) + " at least)");
-                }
+                check(m8_above_m6 <= 1e-15 && least_unity > 0.5, with + ": (the note's formulas)");
+                // WS' = half the sum over the sides + the sum over the holes: 1.
+                checkNear(unity, 0.0, 1e-12, with + ": the shares add up to 1 (each corner counted for two sides)");
             }
         }
 
-        // Nothing is far in a perimeter of five sides or fewer, or with c = 0: the very numbers.
+        // Without h-widths below 1 nothing is pulled back: the very numbers, whichever sides are far.
         {
-            SimpleDomain::ParameterOptions depth = byDepth(), none = byDepth(), cut;
-            none.repulsion = 0;
-            cut.far_sides = Far::Pullback;
-            bool same_as_none = true, same_as_cut = true, differs = false;
+            SimpleDomain::ParameterOptions depth = byDepth(), cut, none = byDepth();
+            none.pullback = 0;
+            bool same = true;
             for (const Vec3& p : points) {
                 std::vector<std::vector<double> > s, h, s0, h0, s1, h1;
                 const bool ok = shape.computeParameters(p, {}, hole_sides, depth, s, h) && shape.computeParameters(p, {}, hole_sides, none, s0, h0) &&
@@ -980,17 +977,9 @@ void testWeights() {
                     check(false, name + ": parameters");
                     break;
                 }
-                same_as_none = same_as_none && h == h0 && s == s0;
-                // (Without h-widths below 1 the pullback of the cut sides does nothing.)
-                same_as_cut = same_as_cut && h0 == h1 && s0 == s1;
-                differs = differs || h != h0;
+                same = same && h == h0 && s == s0 && h == h1 && s == s1;
             }
-            check(same_as_cut, name + ": without a repulsion, as with the pullback (which does nothing without h-widths)");
-            if (N <= 5) {
-                check(same_as_none, name + ": no side is far in a perimeter of " + std::to_string(N) + " sides");
-            } else {
-                check(differs, name + ": far sides change h in a perimeter of " + std::to_string(N) + " sides");
-            }
+            check(same, name + ": without h-widths the far sides do not matter");
             // s is not touched by any of it.
             SimpleDomain::ParameterOptions square_weight = depth;
             square_weight.hole_weight = Weight::Square;
@@ -1023,7 +1012,7 @@ void testWeights() {
 
         // On the boundary. A side: its h is 0, that of the holes and of the
         // sides that are not its neighbours 1. A hole: its h is 0, all others 1.
-        // (With the far sides by depth, and with the pullback.)
+        // (With the far sides of M8, and with those of the pullback.)
         for (const bool by_depth : {true, false}) {
             const SimpleDomain::ParameterOptions options = by_depth ? byDepth() : SimpleDomain::ParameterOptions();
             bool on_side = true, on_hole = true, at_corner = true;
@@ -1085,65 +1074,61 @@ void testWeights() {
             check(holeH(step, 0.0) / step < 1e-2 * slope, name + ": without (r = 0), level");
         }
 
-        // With h-widths below 1: the sides more than two away are nearer by g,
-        // the pieces of the neighbours and everything else as they are.
-        if (N >= 6) {
-            SimpleDomain::ParameterOptions options = byDepth();
-            options.repulsion = 1.5;
-            std::vector<SimpleDomain::HWidth> widths(N, {0.6, 0.45});
-            bool as_defined = true, finite = true;
-            std::size_t checked = 0;
-            for (const Vec3& p : points) {
-                std::vector<std::vector<double> > s, h;
-                SimpleDomain::ParameterDetails details;
-                if (!shape.computeParameters(p, widths, hole_sides, options, s, h, nullptr, &details)) {
-                    finite = false;
-                    break;
-                }
-                for (std::size_t i = 0; i < N; ++i) {
-                    const auto& view = details.views[0][i];
-                    // (The side, its next neighbour in two pieces, the others, the previous one in two pieces, the two holes.)
-                    if (view.size() != N + 2 + 2) {
-                        as_defined = false;
-                        continue;
+        // With h-widths below 1: the far sides are nearer by g = 1 + pullback d / L, with L the
+        // mean length of the near pieces of the two neighbours (the sides are straight here: a
+        // near piece is its width's share of its side); the pieces of the neighbours and
+        // everything else are as they are. The far sides: all but the neighbours (Pullback), or
+        // those more than two places away (M8) -- the one difference between the two.
+        {
+            const double hl = 0.6, hr = 0.45, strength = 1.5;
+            const std::vector<SimpleDomain::HWidth> widths(N, {hl, hr});
+            std::vector<std::vector<double> > h_of[2];
+            for (const bool m8_sides : {false, true}) {
+                SimpleDomain::ParameterOptions options = m8_sides ? byDepth() : SimpleDomain::ParameterOptions();
+                options.pullback = strength;
+                bool as_defined = true, finite = true;
+                std::size_t far_entries = 0, checked = 0;
+                for (const Vec3& p : points) {
+                    std::vector<std::vector<double> > s, h;
+                    SimpleDomain::ParameterDetails details;
+                    if (!shape.computeParameters(p, widths, hole_sides, options, s, h, nullptr, &details)) {
+                        finite = false;
+                        break;
                     }
-                    const double L = (made.chord[(i + N - 1) % N] + made.chord[(i + 1) % N]) / 2, g = 1 + 1.5 * details.distance[i] / L;
-                    for (const auto& entry : view) {
-                        if (entry.loop != 0) { continue; }
-                        const std::size_t ahead = (entry.side + N - i) % N;
-                        const bool far = std::min(ahead, N - ahead) > 2;
-                        const bool whole = entry.from == 0.0 && entry.to == 1.0;
-                        if (far) {
-                            as_defined = as_defined && whole && std::abs(entry.distance * g - details.distance[entry.side]) <= 1e-12 * details.distance[entry.side];
-                        } else if (whole) {
-                            as_defined = as_defined && entry.distance == details.distance[entry.side];
+                    h_of[m8_sides ? 1 : 0].push_back(h[0]);
+                    for (std::size_t i = 0; i < N; ++i) {
+                        const auto& view = details.views[0][i];
+                        // (The side, its next neighbour in two pieces, the others, the previous one in two pieces, the two holes.)
+                        if (view.size() != N + 2 + 2) {
+                            as_defined = false;
+                            continue;
                         }
-                        ++checked;
+                        const double L = (hl * made.chord[(i + N - 1) % N] + hr * made.chord[(i + 1) % N]) / 2, g = 1 + strength * details.distance[i] / L;
+                        for (const auto& entry : view) {
+                            if (entry.loop != 0) { continue; }
+                            const std::size_t ahead = (entry.side + N - i) % N;
+                            const bool far = std::min(ahead, N - ahead) > (m8_sides ? 2u : 1u);
+                            const bool whole = entry.from == 0.0 && entry.to == 1.0;
+                            if (far) {
+                                ++far_entries;
+                                as_defined = as_defined && whole && std::abs(entry.distance * g - details.distance[entry.side]) <= 1e-12 * details.distance[entry.side];
+                            } else if (whole) {
+                                as_defined = as_defined && entry.distance == details.distance[entry.side];
+                            }
+                            ++checked;
+                        }
+                        finite = finite && h[0][i] >= 0 && h[0][i] <= 1;
                     }
-                    finite = finite && h[0][i] >= 0 && h[0][i] <= 1;
                 }
+                const std::string which = name + (m8_sides ? ", with h-widths, the far sides of M8" : ", with h-widths, the far sides of the pullback");
+                check(finite, which + ": parameters in [0, 1]");
+                check(as_defined && checked > 0, which + ": the far sides are nearer by 1 + pullback d / L, the others as they are");
+                // (Far: N - 3 sides of the pullback, N - 5 of M8, for each of the N sides at every point.)
+                const std::size_t expected = N > (m8_sides ? 5u : 3u) ? (N - (m8_sides ? 5u : 3u)) * N * points.size() : 0u;
+                check(finite && far_entries == expected, which + ": " + std::to_string(far_entries) + " far entries (" + std::to_string(expected) + ")");
             }
-            check(finite, name + ", with h-widths: parameters in [0, 1]");
-            check(as_defined && checked > 0, name + ", with h-widths: the far sides are nearer by g, the others as they are");
-            // The pullback, the default.
-            SimpleDomain::ParameterOptions cut;
-            check(cut.far_sides == Far::Pullback, "the pullback is the default");
-            bool pulled = true;
-            for (const Vec3& p : points) {
-                std::vector<std::vector<double> > s, h;
-                SimpleDomain::ParameterDetails details;
-                if (!shape.computeParameters(p, widths, hole_sides, cut, s, h, nullptr, &details)) {
-                    pulled = false;
-                    break;
-                }
-                // (All but the pieces of the two neighbours, by 1 + pullback d / L with L of the near pieces.)
-                const auto& view = details.views[0][0];
-                for (const auto& entry : view) {
-                    if (entry.loop != 0 || entry.side == 0 || entry.side == 1 || entry.side == N - 1) { continue; }
-                    pulled = pulled && entry.distance < details.distance[entry.side];
-                }
-            }
-            check(pulled, name + ", with h-widths: FarSides::Pullback pulls back all sides but the neighbours");
+            // The two differ where there are sides two places away (four sides or more).
+            check((h_of[0] != h_of[1]) == (N >= 4) && !h_of[0].empty(), name + ", with h-widths: the two choices of far sides differ");
         }
 
         // With the corners weighted by angle: defined, in range, and the boundary values stay.
@@ -1170,8 +1155,6 @@ void testWeights() {
         const Vec3 p(20, 8, 0);
         for (const double bad : {-0.5, std::numeric_limits<double>::quiet_NaN(), kInfinity}) {
             SimpleDomain::ParameterOptions options;
-            options.repulsion = bad;
-            check(made.ok && !made.shape.computeParameters(p, {}, {1, 1}, options, s, h), "a repulsion of " + num(bad) + " is refused");
             options = SimpleDomain::ParameterOptions();
             options.hole_partner = bad;
             check(made.ok && !made.shape.computeParameters(p, {}, {1, 1}, options, s, h), "a partner of " + num(bad) + " is refused");
@@ -1355,16 +1338,16 @@ void testExamples() {
     for (const char* example : names) {
         for (const int variant : {0, 1, 2, 3, 4}) {
             // 0: the defaults; 1: every hole an ellipse; 2: harmonic parameters on the simplified domain; 3: the Euclidean distance;
-            // 4: the far sides by depth.
+            // 4: the far sides of M8.
             SurfGBS::InputParams params;
             params.target_length = 6.0;
             params.simple_domain = true;
             params.implicit_parameters = variant != 2;
             if (variant == 1) { params.simple_domain_min_ellipse = 0.0; }
             if (variant == 3) { params.implicit_hole_distance = SimpleDomain::HoleDistance::Euclidean; }
-            if (variant == 4) { params.implicit_far_sides = SimpleDomain::FarSides::Depth; }
+            if (variant == 4) { params.implicit_far_sides = SimpleDomain::FarSides::M8; }
             const std::string name = std::string(example) +
-                                     (variant == 0 ? "" : variant == 1 ? ", all ellipses" : variant == 2 ? ", harmonic" : variant == 3 ? ", Euclidean" : ", far sides by depth");
+                                     (variant == 0 ? "" : variant == 1 ? ", all ellipses" : variant == 2 ? ", harmonic" : variant == 3 ? ", Euclidean" : ", far sides of M8");
             SurfGBS surf;
             const bool built = build(surf, example, params);
             check(built, name + ": built");

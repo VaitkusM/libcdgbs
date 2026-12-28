@@ -266,12 +266,9 @@ namespace libcdgbs {
         /// See SimpleDomain::ParameterOptions::pullback (not the drawback
         /// of the blends).
         double implicit_pullback = 2.0;
-        /// With implicit_parameters: which sides count as nearer than they
-        /// are in h of a side, and by how much: see SimpleDomain::FarSides
-        /// and ParameterOptions::repulsion. (implicit_pullback is that of
-        /// FarSides::Pullback, the default.)
+        /// With implicit_parameters: which sides the pullback takes as far:
+        /// see SimpleDomain::FarSides.
         SimpleDomain::FarSides implicit_far_sides = SimpleDomain::FarSides::Pullback;
-        double implicit_repulsion = 1.0;
         /// With implicit_parameters: the distance from a hole, what a hole
         /// counts for in h, and its partner: see SimpleDomain::HoleDistance,
         /// HoleWeight and ParameterOptions::hole_partner.
@@ -514,7 +511,6 @@ namespace libcdgbs {
     int implicit_reversed_delta_power = 4;
     double implicit_pullback = 2.0;
     SimpleDomain::FarSides implicit_far_sides = SimpleDomain::FarSides::Pullback;
-    double implicit_repulsion = 1.0;
     SimpleDomain::HoleDistance implicit_hole_distance = SimpleDomain::HoleDistance::Radial;
     SimpleDomain::HoleWeight implicit_hole_weight = SimpleDomain::HoleWeight::Partner;
     double implicit_hole_partner = 1.0;

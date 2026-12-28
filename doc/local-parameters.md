@@ -729,8 +729,8 @@ corner counted for its two sides the shares add up to one:
 
     (1/2) sum over the sides of (1 - h) + sum over the holes of (1 - h) = 1
 
-(with all h-widths 1 and without far sides counted for more, below: a side
-with an h-width below 1 has a sum of its own). The weight goes by the size
+(with all h-widths 1: a side with an h-width below 1 has a sum of its
+own). The weight goes by the size
 of `d`, as `1 / d^2` does, so that it stays positive at a point of the mesh
 that lies just inside the hole, between an edge of its polygon and its
 arc. `implicit_hole_partner`
@@ -750,46 +750,39 @@ piece counts as the neighbour. The widths are those described
 ### Far sides
 
 In `h` of side `i` every corner of the perimeter lowers the share of the
-side, also those of sides far away around the perimeter. Where such a side
-is near in the plane -- the other leg of a hairpin -- it holds the
-iso-lines of `h` back. `implicit_far_sides` (`SimpleDomain::FarSides`) lets
-the far sides count as nearer than they are, the more so the farther the
-point is from side `i`:
+side, also those of sides far away around the perimeter. For a side with an
+h-width below 1, and for such sides only, the *pullback* lets the far sides
+count as nearer than they are, the more so the farther the point is from
+side `i`: their distances are divided by
 
-| Value | Option | Which sides, and when | Their distances are divided by |
-|---|---|---|---|
-| `Pullback` (default) | `--far-sides pullback` | Only for a side `i` with an h-width below 1: the sides that are neither `i` nor one of its two neighbours | `1 + implicit_pullback * d[i] / L`, `L` the mean length of the near pieces of the two neighbours |
-| `Depth` | `--far-sides depth` | For every side `i`: the sides more than two away around the perimeter (all but `i - 2 ... i + 2`; none in a perimeter of five sides or fewer) | `g = 1 + implicit_repulsion * d[i] / L[i]`, `L[i]` the mean length of the chords of the two neighbours of side `i` |
+    1 + implicit_pullback * d[i] / L,
 
-`Depth` is the repulsion of the sides in "M8" of the note "Ellipszis
-lyukak" (v1.4, section 4.2); M8 is it together with the weight of the holes
-with a partner. A
-corner weight `1 / (d[j-1] d[j])` of the sum is multiplied by `g` for each
-of its two sides that is far; the two corners of side `i` itself, the
-weights of the holes, and `h` of the holes are as without. On side `i`
-`g = 1`, so `h` on the boundary does not change, and `h` of a side is never
-below what it is without the option. `L[i]` is taken of the whole
-neighbours also where an h-width cuts them (the pieces of a neighbour are
-never far). The shares of the sides and holes then add up to less than one
-where the option acts. `implicit_repulsion` (`--repulsion <x>`, default 1;
-0 switches it off) is the note's `c`.
+with `L` the mean length of the near pieces of the two neighbours of side
+`i`, before the weights of `h` of side `i` are formed. This makes `h` of a
+narrowed side reach 1 sooner in the interior, as the cut makes it do along
+the neighbours. `implicit_pullback` (`--pullback <x>`, default 2; 0 switches
+it off) is unrelated to the *drawback* of the blend functions
+([blending.md](blending.md#drawback)), which scales `h` inside the blends.
 
-`Pullback` (`implicit_pullback`, `--pullback <x>`, default 2; 0 switches it
-off) is the form of P. Salvi's implementation: it makes `h` of a side with
-an h-width reach 1 sooner. Neither is related to the *drawback* of the
-blend functions ([blending.md](blending.md#drawback)), which scales `h`
-inside the blends.
+`implicit_far_sides` (`SimpleDomain::FarSides`) says which sides are far:
 
-`Depth` is not the default because of what it does where the two
-neighbours of a side are short next to the side itself -- a long side
-between two short end sides: `L[i]` is then short for the depth of the
-domain, and `h` of the side rises sooner. Of the examples, the long concave
-sides of `DoubleVB.gbs` and `pd-pocket.mgbs` are such sides (chords of 333
-between neighbours of 73 and 74, and of 5.98 between neighbours of 1.14):
-on the line from the middle of the side across the domain `g` reaches 2.2
-and 3.7, and `h` of the side passes 0.9 at 0.61 and 0.68 of the way across
-instead of 0.81 and 0.84. Their patches lose their shape in the middle with
-it.
+| Value | Option | The far sides of side `i` |
+|---|---|---|
+| `Pullback` (default) | `--far-sides pullback` | All but `i` and its two neighbours: P. Salvi's implementation |
+| `M8` | `--far-sides m8` | All but `i - 2 ... i + 2`: the sides more than two places away, as in "M8" of the note "Ellipszis lyukak" (v1.4, section 4.2). None in a perimeter of five sides or fewer |
+
+The pieces cut off the neighbours are far in neither. The holes, and `h` of
+the holes, are not affected by either.
+
+The two differ in this choice alone. M8 as the note has it differs in more:
+it pulls back for every side, whatever its h-widths, by
+`1 + c d[i] / L[i]` with `L[i]` the mean chord of the whole neighbours and
+`c = 1`. In that form (implemented for a short time in December 2026) `h` of
+a long side between two short ones rose too soon -- on `DoubleVB.gbs` and
+`pd-pocket.mgbs` the long concave side has neighbours a fifth of its
+length, and its `h` passed 0.9 at 0.61 and 0.68 of the way across the
+domain instead of 0.81 and 0.84 --, and the patches lost their shape in the
+middle. What is kept of it is its choice of the far sides.
 
 **Gradual take-up** (`implicit_cut_fade`, `--cut-fade <x>`, in [0, 1],
 default 0: off). At a width of exactly 1 a neighbour is whole. Just below 1 it is cut,
@@ -845,7 +838,7 @@ a side that faces the point.
   gradient cannot be had.
 - The same weights count in `h` of the holes. `s` does not change.
 - The gradients are those of the distances as the settings measure them,
-  before the pullback or the repulsion, and are taken by central differences over a step
+  before the pullback, and are taken by central differences over a step
   of 3e-5 of the size of the perimeter (long enough for the rounding of
   the distances not to show, short enough for the difference to be the
   gradient to about eight digits): five times the distances per point.
@@ -899,7 +892,7 @@ The harmonic parameters are used instead if
 - the domain could not be simplified,
 - a parameter is not finite at a vertex (possible with the radial
   distance), or
-- an option is out of range: `implicit_pullback`, `implicit_repulsion` or
+- an option is out of range: `implicit_pullback` or
   `implicit_hole_partner` below 0,
   `implicit_cut_fade` outside [0, 1], with the Foot or Confocal
   parameter `implicit_foot_softness` below 0 or `implicit_blend_power` not
@@ -915,7 +908,7 @@ parameters are in use, and `implicit_parameters_problem` why not.
   of the domain, with a `SimpleDomain::ParameterOptions` that holds the
   settings above (`distance`, `line_distance`, `side_parameter`,
   `foot_softness`, `arc_length`, `blend_power`, `shepard_power`,
-  `deviation_threshold`, `reparameterization`, `far_sides`, `repulsion`,
+  `deviation_threshold`, `reparameterization`, `far_sides`,
   `pullback`, `hole_distance`, `hole_weight`, `hole_partner`, `cut_fade`,
   `angle_weighted_corners`, the three smoothness orders; and what a patch
   works out once for all its points: `side_deviation`, `side_spline`,
@@ -1021,4 +1014,4 @@ the loop's parameter, as the default here does) are additions.
 `tests/h_widths_test.cpp` (h-widths), `tests/deformation_test.cpp`
 (deformation), `tests/simple_domain_test.cpp` (implicit parameters) and
 `tests/hole_test.cpp` (the distances from a hole, its weight, the far sides
-by depth).
+of M8).

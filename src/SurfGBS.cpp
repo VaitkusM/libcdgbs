@@ -251,7 +251,6 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::implicit_reversed_delta_power = params.implicit_reversed_delta_power;
   SurfGBS::implicit_pullback = params.implicit_pullback;
   SurfGBS::implicit_far_sides = params.implicit_far_sides;
-  SurfGBS::implicit_repulsion = params.implicit_repulsion;
   SurfGBS::implicit_hole_distance = params.implicit_hole_distance;
   SurfGBS::implicit_hole_weight = params.implicit_hole_weight;
   SurfGBS::implicit_hole_partner = params.implicit_hole_partner;
@@ -1382,7 +1381,6 @@ SimpleDomain::ParameterOptions SurfGBS::implicit_parameter_options() const
   options.reversed_delta_power = implicit_reversed_delta_power;
   options.pullback = implicit_pullback;
   options.far_sides = implicit_far_sides;
-  options.repulsion = implicit_repulsion;
   options.hole_distance = implicit_hole_distance;
   options.hole_weight = implicit_hole_weight;
   options.hole_partner = implicit_hole_partner;

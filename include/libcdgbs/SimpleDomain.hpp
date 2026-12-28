@@ -465,35 +465,24 @@ struct SimpleDomain {
     Partner
   };
 
-  /// Which sides of the perimeter count as nearer than they are in h of a
-  /// side i, and when ("pulled back", "repelled").
+  /// The pullback (ParameterOptions::pullback): for a side i with an h-width
+  /// below 1, the far sides count as nearer than they are in h of the side
+  /// -- their distances are divided by 1 + pullback * d[i] / L, L the mean
+  /// length of the near pieces of the two neighbours of side i. This says
+  /// which sides are far.
   enum class FarSides {
-    /// The pullback. Only for a side with an h-width below 1: the sides that
-    /// are neither the side itself nor one of its two neighbours, their
-    /// distances divided by 1 + pullback * d[i] / L
-    /// (ParameterOptions::pullback), L the mean length of the near pieces
-    /// of the two neighbours. The form of P. Salvi's implementation.
+    /// All but the side itself and its two neighbours: the form of
+    /// P. Salvi's implementation.
     Pullback,
-    /// For every side, whatever its h-widths (the repulsion of the sides in
-    /// "M8" of the note "Ellipszis lyukak", v1.4, section 4.2; M8 is this
-    /// together with HoleWeight::Partner): the sides more than two away from side
-    /// i around the perimeter -- all but i - 2 ... i + 2, so none of a
-    /// perimeter of five sides or fewer -- have their distances divided by
-    ///     g = 1 + repulsion * d[i] / L[i],
-    /// L[i] the mean length of the chords of the two neighbours of side i
-    /// (whole, also where an h-width cuts them). So a corner weight
-    /// 1 / (d[j-1] d[j]) of the sum is multiplied by g for each of its two
-    /// sides that is far; the two corners of side i itself, the holes and h
-    /// of the holes are as without. pullback is not used. With
-    /// repulsion = 0: no side counts as nearer.
-    ///
-    /// Not the default: where the two neighbours of a side are short next
-    /// to the side itself -- a long side between two short end sides --,
-    /// L[i] is short for the depth of the domain, h of the side rises too
-    /// soon, and a patch can lose its shape in its middle (of the examples:
-    /// DoubleVB.gbs and pd-pocket.mgbs; doc/local-parameters.md has the
-    /// numbers).
-    Depth
+    /// All but the side itself and the two sides on either side of it: the
+    /// sides more than two places away around the perimeter, as in "M8" of
+    /// the note "Ellipszis lyukak" (v1.4, section 4.2). None in a perimeter
+    /// of five sides or fewer. (Of M8 this is the choice of the sides only:
+    /// when the pullback acts, its factor and its strength are the same for
+    /// both. M8 itself pulls back for every side, with the whole neighbours
+    /// in L and a strength of 1; that made h of a long side between two
+    /// short ones rise too soon, and is not implemented any more.)
+    M8
   };
 
   /// How the distance of a point from a straight side is measured.
@@ -678,8 +667,6 @@ struct SimpleDomain {
     /// starts more steeply and is crowded there.
     double hole_partner = 1.0;
     FarSides far_sides = FarSides::Pullback;
-    /// FarSides::Depth: c of g = 1 + c d[i] / L[i]; 0 or more. 1 in the note.
-    double repulsion = 1.0;
     LineDistance line_distance = LineDistance::Smooth;
     ReversedDistance reversed_distance = ReversedDistance::Capped;
     /// ReversedDistance::Straightened: how far from the arc it still
@@ -746,9 +733,10 @@ struct SimpleDomain {
     /// this is empty (some thirty distances a side). Of another size than
     /// the number of sides: computeParameters fails.
     std::vector<double> side_deviation;
-    /// FarSides::Pullback. Only for a side with an h-width below 1: the distances of the sides
+    /// Only for a side with an h-width below 1: the distances of the far
+    /// sides (FarSides: by default the sides
     /// of the perimeter that are neither the side itself nor one of its two
-    /// neighbours are divided by 1 + pullback * d / L, d being the distance
+    /// neighbours) are divided by 1 + pullback * d / L, d being the distance
     /// from the side and L the mean length of the two neighbours (of their
     /// near pieces). The far sides then seem nearer the farther the point
     /// is from the side, and h reaches 1 sooner. 0: off. (Not to be
@@ -831,7 +819,7 @@ struct SimpleDomain {
     /// affected.
     ///
     /// The gradients are those of the distances as ParameterOptions measures
-    /// them (before the pullback or the repulsion), taken by central differences over a step
+    /// them (before the pullback), taken by central differences over a step
     /// of 3e-5 of the size of the perimeter: h is then as many times
     /// differentiable as the distances are, but with the option its
     /// derivatives of the highest order change within that step where
@@ -974,7 +962,7 @@ struct SimpleDomain {
       /// The distance of the point from the curve as the formulas take
       /// it: measured the way ParameterOptions::distance (hole_distance) says, zero on the
       /// curve the point is known to be on (On), and for the sides that
-      /// the pullback or the repulsion acts on (FarSides) divided by its factor.
+      /// the pullback acts on (FarSides) divided by its factor.
       double distance = 0.0;
       /// The weight of the entry as a share of the sum of all weights of
       /// the view: 1 / (d of the entry before * d of the entry) for a
@@ -1027,7 +1015,7 @@ struct SimpleDomain {
   /// of the perimeter, the widths towards the previous and the next side,
   /// each in (0, 1]; empty: all 1. @p on: see On. Needs a perimeter of at
   /// least three sides. False if the arguments do not fit the domain (the
-  /// pullback, the repulsion, the partner of the holes or the foot softness
+  /// pullback, the partner of the holes or the foot softness
   /// negative, a blend power that is not above 0, a cut fade outside [0, 1]
   /// among them) or a
   /// parameter is not finite (s and h are then not to be used). @p details,
