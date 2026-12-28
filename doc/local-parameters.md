@@ -752,8 +752,8 @@ point is from side `i`:
 
 | Value | Option | Which sides, and when | Their distances are divided by |
 |---|---|---|---|
-| `Depth` (default) | `--far-sides depth` | For every side `i`: the sides more than two away around the perimeter (all but `i - 2 ... i + 2`; none in a perimeter of five sides or fewer) | `g = 1 + implicit_repulsion * d[i] / L[i]`, `L[i]` the mean length of the chords of the two neighbours of side `i` |
-| `Cut` | `--far-sides cut` | Only for a side `i` with an h-width below 1: the sides that are neither `i` nor one of its two neighbours | `1 + implicit_pullback * d[i] / L`, `L` the mean length of the near pieces of the two neighbours |
+| `Pullback` (default) | `--far-sides pullback` | Only for a side `i` with an h-width below 1: the sides that are neither `i` nor one of its two neighbours | `1 + implicit_pullback * d[i] / L`, `L` the mean length of the near pieces of the two neighbours |
+| `Depth` | `--far-sides depth` | For every side `i`: the sides more than two away around the perimeter (all but `i - 2 ... i + 2`; none in a perimeter of five sides or fewer) | `g = 1 + implicit_repulsion * d[i] / L[i]`, `L[i]` the mean length of the chords of the two neighbours of side `i` |
 
 `Depth` is the "M8" of the note "Ellipszis lyukak" (v1.4, section 4.2). A
 corner weight `1 / (d[j-1] d[j])` of the sum is multiplied by `g` for each
@@ -766,10 +766,19 @@ never far). The shares of the sides and holes then add up to less than one
 where the option acts. `implicit_repulsion` (`--repulsion <x>`, default 1;
 0 switches it off) is the note's `c`.
 
-`Cut` is the former behaviour (`implicit_pullback`, `--pullback <x>`,
-default 2; 0 switches it off): it makes `h` of a side with an h-width
-reach 1 sooner. Neither is related to the *drawback* of the blend functions
-([blending.md](blending.md#drawback)), which scales `h` inside the blends.
+`Pullback` (`implicit_pullback`, `--pullback <x>`, default 2; 0 switches it
+off) is the form of P. Salvi's implementation: it makes `h` of a side with
+an h-width reach 1 sooner. Neither is related to the *drawback* of the
+blend functions ([blending.md](blending.md#drawback)), which scales `h`
+inside the blends.
+
+`Depth` is not the default because of what it does where the two
+neighbours of a side are short next to the side itself -- a long side
+between two short end sides: `L[i]` is then small, `g` grows fast with the
+distance from the side, and `h` of the side reaches 1 a short way into the
+domain. Of the examples, the long concave sides of `DoubleVB.gbs` and
+`pd-pocket.mgbs` are such sides, and their patches lose their shape in the
+middle with it.
 
 **Gradual take-up** (`implicit_cut_fade`, `--cut-fade <x>`, in [0, 1],
 default 0: off). At a width of exactly 1 a neighbour is whole. Just below 1 it is cut,
@@ -969,8 +978,6 @@ With the defaults there are more differences:
 - a hole can be an ellipse ([domain.md](domain.md#elliptic-holes)); his are
   circles (`simple_domain_min_ellipse` at infinity);
 - the weight of a hole has a partner; his is `HoleWeight::Square`;
-- the far sides are those of `FarSides::Depth`; his pullback is
-  `FarSides::Cut`;
 - the distance from a straight side is the smooth one described under
   [Distances](#distances). His is the Euclidean distance from the segment
   (`eucLineDistance`), for the sides and for the pieces cut off at

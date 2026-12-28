@@ -802,6 +802,13 @@ void testDistances() {
 
 // ---- The weights -----------------------------------------------------------
 
+// The options with the far sides by depth ("M8"), which are not the default.
+SimpleDomain::ParameterOptions byDepth() {
+    SimpleDomain::ParameterOptions options;
+    options.far_sides = SimpleDomain::FarSides::Depth;
+    return options;
+}
+
 // h of the note "Ellipszis lyukak" (v1.4), section 6, from the distances d
 // (the sides, then the holes), the chords of the sides and r of the holes:
 // its h is 1 on the curve, so the library's is 1 - h.
@@ -860,12 +867,12 @@ void testWeights() {
         const SimpleDomain::ParameterOptions options;
         const SurfGBS::InputParams params;
         const SurfGBS surf;
-        check(options.hole_weight == Weight::Partner && options.hole_partner == 1.0 && options.far_sides == Far::Depth && options.repulsion == 1.0 &&
+        check(options.hole_weight == Weight::Partner && options.hole_partner == 1.0 && options.far_sides == Far::Pullback && options.repulsion == 1.0 &&
                   options.pullback == 2.0,
-              "the defaults of the options: the partner of the holes and the far sides by depth");
-        check(params.implicit_hole_weight == Weight::Partner && params.implicit_hole_partner == 1.0 && params.implicit_far_sides == Far::Depth &&
+              "the defaults of the options: the partner of the holes and the far sides by the pullback");
+        check(params.implicit_hole_weight == Weight::Partner && params.implicit_hole_partner == 1.0 && params.implicit_far_sides == Far::Pullback &&
                   params.implicit_repulsion == 1.0 && surf.implicit_hole_weight == Weight::Partner && surf.implicit_hole_partner == 1.0 &&
-                  surf.implicit_far_sides == Far::Depth && surf.implicit_repulsion == 1.0,
+                  surf.implicit_far_sides == Far::Pullback && surf.implicit_repulsion == 1.0,
               "the same defaults in InputParams and SurfGBS");
     }
 
@@ -915,7 +922,7 @@ void testWeights() {
         for (const double partner : {1.0, 0.5, 2.0, 0.0}) {
             for (const double c : {1.0, 0.0, 2.5}) {
                 const std::string with = name + ", r = " + num(partner) + ", c = " + num(c);
-                SimpleDomain::ParameterOptions options;
+                SimpleDomain::ParameterOptions options = byDepth();
                 options.hole_partner = partner;
                 options.repulsion = c;
                 const std::vector<double> r = {partner * shape.holes[0].radius, partner * shape.holes[1].radius};
@@ -959,9 +966,9 @@ void testWeights() {
 
         // Nothing is far in a perimeter of five sides or fewer, or with c = 0: the very numbers.
         {
-            SimpleDomain::ParameterOptions depth, none, cut;
+            SimpleDomain::ParameterOptions depth = byDepth(), none = byDepth(), cut;
             none.repulsion = 0;
-            cut.far_sides = Far::Cut;
+            cut.far_sides = Far::Pullback;
             bool same_as_none = true, same_as_cut = true, differs = false;
             for (const Vec3& p : points) {
                 std::vector<std::vector<double> > s, h, s0, h0, s1, h1;
@@ -976,7 +983,7 @@ void testWeights() {
                 same_as_cut = same_as_cut && h0 == h1 && s0 == s1;
                 differs = differs || h != h0;
             }
-            check(same_as_cut, name + ": without a repulsion, as with the far sides of the cut (no h-widths)");
+            check(same_as_cut, name + ": without a repulsion, as with the pullback (which does nothing without h-widths)");
             if (N <= 5) {
                 check(same_as_none, name + ": no side is far in a perimeter of " + std::to_string(N) + " sides");
             } else {
@@ -997,9 +1004,7 @@ void testWeights() {
         {
             SimpleDomain::ParameterOptions zero, former;
             zero.hole_partner = 0;
-            zero.repulsion = 0;
             former.hole_weight = Weight::Square;
-            former.repulsion = 0;
             double sides = 0, holes = 0;
             for (const Vec3& p : points) {
                 std::vector<std::vector<double> > s, h, s2, h2;
@@ -1016,8 +1021,9 @@ void testWeights() {
 
         // On the boundary. A side: its h is 0, that of the holes and of the
         // sides that are not its neighbours 1. A hole: its h is 0, all others 1.
-        {
-            const SimpleDomain::ParameterOptions options;
+        // (With the far sides by depth, and with the pullback.)
+        for (const bool by_depth : {true, false}) {
+            const SimpleDomain::ParameterOptions options = by_depth ? byDepth() : SimpleDomain::ParameterOptions();
             bool on_side = true, on_hole = true, at_corner = true;
             for (std::size_t i = 0; i < N; ++i) {
                 for (const double u : {0.0, 0.3, 0.77, 1.0}) {
@@ -1065,7 +1071,7 @@ void testWeights() {
             normal.b = e.a;
             const Vec3 q = e.at(0.8), n = normal.at(0.8).normalized();
             const auto holeH = [&](double distance, double partner) {
-                SimpleDomain::ParameterOptions options;
+                SimpleDomain::ParameterOptions options = byDepth();
                 options.hole_partner = partner;
                 std::vector<std::vector<double> > s, h;
                 shape.computeParameters(q + distance * n, {}, hole_sides, options, s, h);
@@ -1080,7 +1086,7 @@ void testWeights() {
         // With h-widths below 1: the sides more than two away are nearer by g,
         // the pieces of the neighbours and everything else as they are.
         if (N >= 6) {
-            SimpleDomain::ParameterOptions options;
+            SimpleDomain::ParameterOptions options = byDepth();
             options.repulsion = 1.5;
             std::vector<SimpleDomain::HWidth> widths(N, {0.6, 0.45});
             bool as_defined = true, finite = true;
@@ -1117,9 +1123,9 @@ void testWeights() {
             }
             check(finite, name + ", with h-widths: parameters in [0, 1]");
             check(as_defined && checked > 0, name + ", with h-widths: the far sides are nearer by g, the others as they are");
-            // The former way is still there: the far sides of the cut, with the pullback.
+            // The pullback, the default.
             SimpleDomain::ParameterOptions cut;
-            cut.far_sides = Far::Cut;
+            check(cut.far_sides == Far::Pullback, "the pullback is the default");
             bool pulled = true;
             for (const Vec3& p : points) {
                 std::vector<std::vector<double> > s, h;
@@ -1135,12 +1141,12 @@ void testWeights() {
                     pulled = pulled && entry.distance < details.distance[entry.side];
                 }
             }
-            check(pulled, name + ", with h-widths: FarSides::Cut pulls back all sides but the neighbours");
+            check(pulled, name + ", with h-widths: FarSides::Pullback pulls back all sides but the neighbours");
         }
 
         // With the corners weighted by angle: defined, in range, and the boundary values stay.
-        {
-            SimpleDomain::ParameterOptions options;
+        for (const bool by_depth : {true, false}) {
+            SimpleDomain::ParameterOptions options = by_depth ? byDepth() : SimpleDomain::ParameterOptions();
             options.angle_weighted_corners = true;
             bool fine = true;
             for (std::size_t k = 0; k < points.size(); k += 7) {
@@ -1219,15 +1225,18 @@ void testExamples() {
     const char* names[] = {"H1_CBP_MLP71.mgbs", "Palack_V3.mgbs", "VShape_hole.mgbs", "threeloops.mlp"};
     std::size_t ellipses = 0, circles = 0;
     for (const char* example : names) {
-        for (const int variant : {0, 1, 2, 3}) {
-            // 0: the defaults; 1: every hole an ellipse; 2: harmonic parameters on the simplified domain; 3: the Euclidean distance.
+        for (const int variant : {0, 1, 2, 3, 4}) {
+            // 0: the defaults; 1: every hole an ellipse; 2: harmonic parameters on the simplified domain; 3: the Euclidean distance;
+            // 4: the far sides by depth.
             SurfGBS::InputParams params;
             params.target_length = 6.0;
             params.simple_domain = true;
             params.implicit_parameters = variant != 2;
             if (variant == 1) { params.simple_domain_min_ellipse = 0.0; }
             if (variant == 3) { params.implicit_hole_distance = SimpleDomain::HoleDistance::Euclidean; }
-            const std::string name = std::string(example) + (variant == 0 ? "" : variant == 1 ? ", all ellipses" : variant == 2 ? ", harmonic" : ", Euclidean");
+            if (variant == 4) { params.implicit_far_sides = SimpleDomain::FarSides::Depth; }
+            const std::string name = std::string(example) +
+                                     (variant == 0 ? "" : variant == 1 ? ", all ellipses" : variant == 2 ? ", harmonic" : variant == 3 ? ", Euclidean" : ", far sides by depth");
             SurfGBS surf;
             const bool built = build(surf, example, params);
             check(built, name + ": built");
@@ -1297,7 +1306,7 @@ void testExamples() {
             SurfGBS::InputParams former = params;
             former.simple_domain_min_ellipse = kInfinity;
             former.implicit_hole_weight = SimpleDomain::HoleWeight::Square;
-            former.implicit_far_sides = SimpleDomain::FarSides::Cut;
+            former.implicit_far_sides = SimpleDomain::FarSides::Pullback;
             SurfGBS before;
             if (build(before, example, former)) {
                 const double off = offBoundary(surf, 1, surf.num_loops), off_before = offBoundary(before, 1, before.num_loops);

@@ -464,10 +464,12 @@ struct SimpleDomain {
   /// Which sides of the perimeter count as nearer than they are in h of a
   /// side i, and when ("pulled back", "repelled").
   enum class FarSides {
-    /// Only for a side with an h-width below 1: the sides that are neither
-    /// the side itself nor one of its two neighbours, their distances
-    /// divided by 1 + pullback * d[i] / L (ParameterOptions::pullback).
-    Cut,
+    /// The pullback. Only for a side with an h-width below 1: the sides that
+    /// are neither the side itself nor one of its two neighbours, their
+    /// distances divided by 1 + pullback * d[i] / L
+    /// (ParameterOptions::pullback), L the mean length of the near pieces
+    /// of the two neighbours. The form of P. Salvi's implementation.
+    Pullback,
     /// For every side, whatever its h-widths ("M8", the note "Ellipszis
     /// lyukak", v1.4, section 4.2): the sides more than two away from side
     /// i around the perimeter -- all but i - 2 ... i + 2, so none of a
@@ -479,6 +481,12 @@ struct SimpleDomain {
     /// sides that is far; the two corners of side i itself, the holes and h
     /// of the holes are as without. pullback is not used. With
     /// repulsion = 0: no side counts as nearer.
+    ///
+    /// Not the default: where the two neighbours of a side are short next
+    /// to the side itself -- a long side between two short end sides --,
+    /// L[i] is small, g grows fast, and h of the side reaches 1 a short way
+    /// into the domain; a patch can lose its shape there (of the examples:
+    /// DoubleVB.gbs and pd-pocket.mgbs).
     Depth
   };
 
@@ -663,7 +671,7 @@ struct SimpleDomain {
     /// more level at its edge (0: with a level start); larger, and it
     /// starts more steeply and is crowded there.
     double hole_partner = 1.0;
-    FarSides far_sides = FarSides::Depth;
+    FarSides far_sides = FarSides::Pullback;
     /// FarSides::Depth: c of g = 1 + c d[i] / L[i]; 0 or more. 1 in the note.
     double repulsion = 1.0;
     LineDistance line_distance = LineDistance::Smooth;
@@ -732,7 +740,7 @@ struct SimpleDomain {
     /// this is empty (some thirty distances a side). Of another size than
     /// the number of sides: computeParameters fails.
     std::vector<double> side_deviation;
-    /// FarSides::Cut. Only for a side with an h-width below 1: the distances of the sides
+    /// FarSides::Pullback. Only for a side with an h-width below 1: the distances of the sides
     /// of the perimeter that are neither the side itself nor one of its two
     /// neighbours are divided by 1 + pullback * d / L, d being the distance
     /// from the side and L the mean length of the two neighbours (of their

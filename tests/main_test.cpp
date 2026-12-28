@@ -142,13 +142,15 @@ void printUsage(const char* prog) {
         << "                          [band]\n"
         << "  --seam-band <degrees>   the angle of that band, 1 ... 90 [6]\n"
         << "  --delta-power <p>       that p: 2 (the note's distance), 4, 6 or 8 [4]\n"
-        << "  --far-sides depth | cut with --implicit: which sides count as nearer\n"
-        << "                          than they are in h of a side: those more than\n"
-        << "                          two away, for every side (by --repulsion), or\n"
-        << "                          all but the neighbours, for the sides with an\n"
-        << "                          h-width below 1 (by --pullback) [depth]\n"
+        << "  --far-sides pullback | depth\n"
+        << "                          with --implicit: which sides count as nearer\n"
+        << "                          than they are in h of a side: all but the\n"
+        << "                          neighbours, for the sides with an h-width\n"
+        << "                          below 1 (by --pullback), or those more than\n"
+        << "                          two away, for every side (by --repulsion)\n"
+        << "                          [pullback]\n"
         << "  --repulsion <x>         --far-sides depth: its strength (0: off) [1]\n"
-        << "  --pullback <x>          --far-sides cut: bring the far sides nearer\n"
+        << "  --pullback <x>          --far-sides pullback: bring the far sides nearer\n"
         << "                          with the distance from a side (not the\n"
         << "                          drawback of the blends) [2]\n"
         << "  --hole-distance euc | alg | grad | rad\n"
@@ -608,9 +610,9 @@ int main(int argc, char* argv[]) {
             const std::string value = i + 1 < argc ? argv[i + 1] : "";
             using FarSides = libcdgbs::SimpleDomain::FarSides;
             if (value == "depth") { params.implicit_far_sides = FarSides::Depth; }
-            else if (value == "cut") { params.implicit_far_sides = FarSides::Cut; }
+            else if (value == "pullback") { params.implicit_far_sides = FarSides::Pullback; }
             else {
-                std::cerr << "Error: --far-sides needs depth or cut" << std::endl;
+                std::cerr << "Error: --far-sides needs pullback or depth" << std::endl;
                 return 1;
             }
             ++i;
@@ -846,7 +848,7 @@ int main(int argc, char* argv[]) {
               << ", Shepard power " << params.implicit_shepard_power << "\n"
               << "  cut fade       " << params.implicit_cut_fade << "\n"
               << "  far sides      "
-              << (params.implicit_far_sides == libcdgbs::SimpleDomain::FarSides::Depth ? "depth, repulsion " : "cut, pullback ")
+              << (params.implicit_far_sides == libcdgbs::SimpleDomain::FarSides::Depth ? "depth, repulsion " : "pullback ")
               << (params.implicit_far_sides == libcdgbs::SimpleDomain::FarSides::Depth ? params.implicit_repulsion : params.implicit_pullback) << "\n"
               << "  holes          min ellipse " << params.simple_domain_min_ellipse << ", distance "
               << (params.implicit_hole_distance == libcdgbs::SimpleDomain::HoleDistance::Euclidean ? "Euclidean"

@@ -249,9 +249,9 @@ default is marked.
 | `implicit_reversed_seam` | `--reversed-seam band` \| `power` | band | Implicit: how that distance is made of `q`, the implicit equation over its gradient, and `delta`, how far the point is beyond the strip of the arc: the note's `sqrt(q^2 + delta^2)` blended into `q` in a band next to the strip, or `(q^p + delta^p)^(1/p)` |
 | `implicit_reversed_band` | `--seam-band <degrees>` | 6 | Implicit: the angle of that band, 1 to 90 |
 | `implicit_reversed_delta_power` | `--delta-power <p>` | 4 | Implicit: that `p`: 2 (the note's distance), 4, 6 or 8 |
-| `implicit_far_sides` | `--far-sides depth` \| `cut` | depth | Implicit: which sides count as nearer than they are in `h` of a side: those more than two sides away, for every side ("M8"), or all but the neighbours, for the sides with an h-width below 1 (see [doc/local-parameters.md](doc/local-parameters.md#far-sides)) |
+| `implicit_far_sides` | `--far-sides pullback` \| `depth` | pullback | Implicit: which sides count as nearer than they are in `h` of a side: all but the neighbours, for the sides with an h-width below 1 (the pullback), or those more than two sides away, for every side ("M8"; see [doc/local-parameters.md](doc/local-parameters.md#far-sides)) |
+| `implicit_pullback` | `--pullback <x>` | 2 | Implicit, far sides by the pullback: its strength on sides with an h-width below 1 (0: off) |
 | `implicit_repulsion` | `--repulsion <x>` | 1 | Implicit, far sides by depth: its strength (0: off) |
-| `implicit_pullback` | `--pullback <x>` | 2 | Implicit, far sides of the cut: strength of the pullback on sides with an h-width below 1 (0: off) |
 | `implicit_hole_distance` | `--hole-distance euc` \| `alg` \| `grad` \| `rad` | rad | Implicit: the distance from a hole: Euclidean, algebraic, algebraic over its gradient, or simple radial (see [doc/local-parameters.md](doc/local-parameters.md#holes)) |
 | `implicit_hole_weight` | `--hole-weight partner` \| `square` | partner | Implicit: what a hole counts for in `h`: `1 / (d (d + r))`, or `1 / d^2` with the root in `h` of the hole |
 | `implicit_hole_partner` | `--hole-partner <x>` | 1 | Implicit, weight with a partner: `r` as a multiple of the radius of the hole |

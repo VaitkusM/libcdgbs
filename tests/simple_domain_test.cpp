@@ -60,13 +60,13 @@ void checkNear(double value, double expected, double tol, const std::string& wha
 
 // The tests of this file were written for the holes as circles, with the
 // weight 1 / d^2 of a hole (and the root in its h) and with the far sides
-// brought nearer for the sides with an h-width below 1 only: the options
-// that say so, which are no longer the defaults. (The elliptic holes, the
-// weight with a partner and the far sides by depth: hole_test.cpp.)
+// brought nearer by the pullback: the options that say so. The first two
+// are no longer the defaults. (The elliptic holes, the weight with a
+// partner and the far sides by depth: hole_test.cpp.)
 SimpleDomain::ParameterOptions formerOptions() {
     SimpleDomain::ParameterOptions options;
     options.hole_weight = SimpleDomain::HoleWeight::Square;
-    options.far_sides = SimpleDomain::FarSides::Cut;
+    options.far_sides = SimpleDomain::FarSides::Pullback;
     return options;
 }
 
@@ -80,7 +80,7 @@ SurfGBS::InputParams formerParams() {
     SurfGBS::InputParams params;
     params.simple_domain_min_ellipse = std::numeric_limits<double>::infinity();
     params.implicit_hole_weight = SimpleDomain::HoleWeight::Square;
-    params.implicit_far_sides = SimpleDomain::FarSides::Cut;
+    params.implicit_far_sides = SimpleDomain::FarSides::Pullback;
     return params;
 }
 
