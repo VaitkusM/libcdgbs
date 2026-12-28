@@ -21,6 +21,7 @@
 #include <functional>
 #include <iostream>
 #include <sstream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,9 @@ void build(Built& b, const std::string& file, const std::function<void(SurfGBS::
     std::streambuf* const err = std::cerr.rdbuf(quiet.rdbuf());
     std::streambuf* const out = std::cout.rdbuf(quiet.rdbuf());
     SurfGBS::InputParams params;
+    // (The holes as circles: the s of a hole is checked as the angle around its circle below.
+    // Holes that are ellipses: hole_test.cpp.)
+    params.simple_domain_min_ellipse = std::numeric_limits<double>::infinity();
     set(params);
     const std::string path = "../examples/" + file;
     const bool mlp = file.size() > 4 && file.compare(file.size() - 4, 4, ".mlp") == 0;

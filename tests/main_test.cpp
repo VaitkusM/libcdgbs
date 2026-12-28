@@ -92,8 +92,11 @@ void printUsage(const char* prog) {
         << "                          three sides or more and no holes [curved]\n"
         << "  --simple-domain | --no-simple-domain\n"
         << "                          simplified domain: straight lines and parabolas\n"
-        << "                          on the perimeter, circles for the holes\n"
-        << "                          [no-simple-domain]\n"
+        << "                          on the perimeter, circles or ellipses for the\n"
+        << "                          holes [no-simple-domain]\n"
+        << "  --min-ellipse <x>       a hole becomes an ellipse if the major axis of\n"
+        << "                          its best ellipse differs from the diameter of\n"
+        << "                          its circle by more than this fraction [0.05]\n"
         << "  --implicit <d>          implicit (side-based) local parameters on the\n"
         << "                          simplified domain instead of the harmonic\n"
         << "                          ones, with the distance from a parabola\n"
@@ -139,9 +142,26 @@ void printUsage(const char* prog) {
         << "                          [band]\n"
         << "  --seam-band <degrees>   the angle of that band, 1 ... 90 [6]\n"
         << "  --delta-power <p>       that p: 2 (the note's distance), 4, 6 or 8 [4]\n"
-        << "  --pullback <x>          with --implicit and h-widths: bring the far\n"
-        << "                          sides nearer with the distance from a side\n"
-        << "                          (not the drawback of the blends) [2]\n"
+        << "  --far-sides depth | cut with --implicit: which sides count as nearer\n"
+        << "                          than they are in h of a side: those more than\n"
+        << "                          two away, for every side (by --repulsion), or\n"
+        << "                          all but the neighbours, for the sides with an\n"
+        << "                          h-width below 1 (by --pullback) [depth]\n"
+        << "  --repulsion <x>         --far-sides depth: its strength (0: off) [1]\n"
+        << "  --pullback <x>          --far-sides cut: bring the far sides nearer\n"
+        << "                          with the distance from a side (not the\n"
+        << "                          drawback of the blends) [2]\n"
+        << "  --hole-distance euc | alg | grad | rad\n"
+        << "                          with --implicit: the distance from a hole: to\n"
+        << "                          its nearest point, its implicit equation\n"
+        << "                          scaled, that over its gradient, or the simple\n"
+        << "                          radial distance [rad]\n"
+        << "  --hole-weight partner | square\n"
+        << "                          with --implicit: what a hole counts for in h:\n"
+        << "                          1 / (d (d + r)), or 1 / d^2 with the root of\n"
+        << "                          h of the hole [partner]\n"
+        << "  --hole-partner <x>      that r as a multiple of the radius of the\n"
+        << "                          hole [1]\n"
         << "  --cut-fade <x>          with --implicit: the h-widths taken up gradually\n"
         << "                          between 1 and 1 - x, so that h does not jump\n"
         << "                          when a width drops below 1 (0: off) [0]\n"
@@ -370,6 +390,9 @@ int main(int argc, char* argv[]) {
     const Value named_values[] = {
         {"--ng1-tolerance", &params.ng1_tolerance},
         {"--pullback", &params.implicit_pullback},
+        {"--repulsion", &params.implicit_repulsion},
+        {"--hole-partner", &params.implicit_hole_partner},
+        {"--min-ellipse", &params.simple_domain_min_ellipse},
         {"--foot-softness", &params.implicit_foot_softness},
         {"--blend-power", &params.implicit_blend_power},
         {"--shepard-power", &params.implicit_shepard_power},
@@ -581,6 +604,44 @@ int main(int argc, char* argv[]) {
                                                                   : libcdgbs::SimpleDomain::Options::Fit::Parameter;
             continue;
         }
+        if (arg == "--far-sides") {
+            const std::string value = i + 1 < argc ? argv[i + 1] : "";
+            using FarSides = libcdgbs::SimpleDomain::FarSides;
+            if (value == "depth") { params.implicit_far_sides = FarSides::Depth; }
+            else if (value == "cut") { params.implicit_far_sides = FarSides::Cut; }
+            else {
+                std::cerr << "Error: --far-sides needs depth or cut" << std::endl;
+                return 1;
+            }
+            ++i;
+            continue;
+        }
+        if (arg == "--hole-distance") {
+            const std::string value = i + 1 < argc ? argv[i + 1] : "";
+            using HoleDistance = libcdgbs::SimpleDomain::HoleDistance;
+            if (value == "euc") { params.implicit_hole_distance = HoleDistance::Euclidean; }
+            else if (value == "alg") { params.implicit_hole_distance = HoleDistance::Algebraic; }
+            else if (value == "grad") { params.implicit_hole_distance = HoleDistance::AlgebraicGradient; }
+            else if (value == "rad") { params.implicit_hole_distance = HoleDistance::Radial; }
+            else {
+                std::cerr << "Error: --hole-distance needs euc, alg, grad or rad" << std::endl;
+                return 1;
+            }
+            ++i;
+            continue;
+        }
+        if (arg == "--hole-weight") {
+            const std::string value = i + 1 < argc ? argv[i + 1] : "";
+            using HoleWeight = libcdgbs::SimpleDomain::HoleWeight;
+            if (value == "partner") { params.implicit_hole_weight = HoleWeight::Partner; }
+            else if (value == "square") { params.implicit_hole_weight = HoleWeight::Square; }
+            else {
+                std::cerr << "Error: --hole-weight needs partner or square" << std::endl;
+                return 1;
+            }
+            ++i;
+            continue;
+        }
         if (arg == "--line-distance") {
             const std::string value = i + 1 < argc ? argv[i + 1] : "";
             using LineDistance = libcdgbs::SimpleDomain::LineDistance;
@@ -784,6 +845,17 @@ int main(int argc, char* argv[]) {
               << (params.implicit_arc_length ? ", by arc length" : "") << ", blend power " << params.implicit_blend_power
               << ", Shepard power " << params.implicit_shepard_power << "\n"
               << "  cut fade       " << params.implicit_cut_fade << "\n"
+              << "  far sides      "
+              << (params.implicit_far_sides == libcdgbs::SimpleDomain::FarSides::Depth ? "depth, repulsion " : "cut, pullback ")
+              << (params.implicit_far_sides == libcdgbs::SimpleDomain::FarSides::Depth ? params.implicit_repulsion : params.implicit_pullback) << "\n"
+              << "  holes          min ellipse " << params.simple_domain_min_ellipse << ", distance "
+              << (params.implicit_hole_distance == libcdgbs::SimpleDomain::HoleDistance::Euclidean ? "Euclidean"
+                  : params.implicit_hole_distance == libcdgbs::SimpleDomain::HoleDistance::Algebraic ? "algebraic"
+                  : params.implicit_hole_distance == libcdgbs::SimpleDomain::HoleDistance::AlgebraicGradient ? "algebraic over gradient" : "radial")
+              << ", weight "
+              << (params.implicit_hole_weight == libcdgbs::SimpleDomain::HoleWeight::Partner ? "partner, r " : "square (partner not used: ")
+              << params.implicit_hole_partner
+              << (params.implicit_hole_weight == libcdgbs::SimpleDomain::HoleWeight::Partner ? "" : ")") << "\n"
               << "  corners        " << (params.implicit_angle_weighted_corners ? "by angle" : "plain") << "\n"
               << "  blend orders   line " << params.implicit_line_blend_order << ", parabola "
               << params.implicit_parabola_blend_order << ", cut fade " << params.implicit_cut_fade_order << "\n"

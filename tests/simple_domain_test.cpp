@@ -58,6 +58,32 @@ void checkNear(double value, double expected, double tol, const std::string& wha
     }
 }
 
+// The tests of this file were written for the holes as circles, with the
+// weight 1 / d^2 of a hole (and the root in its h) and with the far sides
+// brought nearer for the sides with an h-width below 1 only: the options
+// that say so, which are no longer the defaults. (The elliptic holes, the
+// weight with a partner and the far sides by depth: hole_test.cpp.)
+SimpleDomain::ParameterOptions formerOptions() {
+    SimpleDomain::ParameterOptions options;
+    options.hole_weight = SimpleDomain::HoleWeight::Square;
+    options.far_sides = SimpleDomain::FarSides::Cut;
+    return options;
+}
+
+SimpleDomain::Options formerDomain() {
+    SimpleDomain::Options options;
+    options.min_ellipse = std::numeric_limits<double>::infinity();
+    return options;
+}
+
+SurfGBS::InputParams formerParams() {
+    SurfGBS::InputParams params;
+    params.simple_domain_min_ellipse = std::numeric_limits<double>::infinity();
+    params.implicit_hole_weight = SimpleDomain::HoleWeight::Square;
+    params.implicit_far_sides = SimpleDomain::FarSides::Cut;
+    return params;
+}
+
 // n + 1 samples of the quadratic Bezier curve a, b, c at uniform parameters.
 Edge bezier(const Vec3& a, const Vec3& b, const Vec3& c, std::size_t n) {
     Edge edge;
@@ -130,7 +156,7 @@ void testSides() {
         const std::vector<Loop> before = loops;
         SimpleDomain shape;
         std::string why;
-        check(simplifyDomain(loops, shape, SimpleDomain::Options(), &why), name + ": simplified (" + why + ")");
+        check(simplifyDomain(loops, shape, formerDomain(), &why), name + ": simplified (" + why + ")");
         check(shape.sides.size() == 4 && shape.holes.empty(), name + ": four sides, no holes");
         if (shape.sides.size() != 4) { continue; }
         for (std::size_t side = 0; side < 4; ++side) {
@@ -182,7 +208,7 @@ void testSides() {
         SimpleDomain shape;
         check(simplifyDomain(loops, shape) && shape.sides[0].parabola, "a bulge of 0.12 chords is a parabola");
         loops = square(1.2);
-        SimpleDomain::Options options;
+        SimpleDomain::Options options = formerDomain();
         options.min_bulge = 0.2;
         check(simplifyDomain(loops, shape, options) && !shape.sides[0].parabola,
               "a bulge of 0.12 chords is a line under a threshold of 0.2");
@@ -205,7 +231,7 @@ void testHoles() {
                 const std::vector<Loop> before = loops;
                 SimpleDomain shape;
                 std::string why;
-                check(simplifyDomain(loops, shape, SimpleDomain::Options(), &why), name + ": simplified (" + why + ")");
+                check(simplifyDomain(loops, shape, formerDomain(), &why), name + ": simplified (" + why + ")");
                 check(shape.holes.size() == 1, name + ": one circle");
                 if (shape.holes.size() != 1) { continue; }
                 const SimpleDomain::Circle& circle = shape.holes[0];
@@ -248,7 +274,7 @@ void testRefused() {
         std::string why;
         check(isValidDomain(loops), "the lens is a valid domain");
         // (Without reversed parabolas. With them it is two of those: testReversed.)
-        SimpleDomain::Options straight;
+        SimpleDomain::Options straight = formerDomain();
         straight.min_reverse_bulge = std::numeric_limits<double>::infinity();
         check(!simplifyDomain(loops, shape, straight, &why), "the lens of two chords is refused");
         check(!why.empty(), "... with a reason");
@@ -263,7 +289,7 @@ void testRefused() {
         SimpleDomain shape;
         std::string why;
         check(isValidDomain(loops), "the square with a flat hole is a valid domain");
-        check(!simplifyDomain(loops, shape, SimpleDomain::Options(), &why), "a circle through the perimeter is refused");
+        check(!simplifyDomain(loops, shape, formerDomain(), &why), "a circle through the perimeter is refused");
         check(why.find("intersect") != std::string::npos, "... because they intersect (" + why + ")");
         check(loops == before, "... and the loops are left as they were");
     }
@@ -277,7 +303,7 @@ void testRefused() {
         SimpleDomain shape;
         std::string why;
         check(isValidDomain(loops), "the square with two flat holes is a valid domain");
-        check(!simplifyDomain(loops, shape, SimpleDomain::Options(), &why), "overlapping circles are refused");
+        check(!simplifyDomain(loops, shape, formerDomain(), &why), "overlapping circles are refused");
         check(loops == before, "... and the loops are left as they were");
     }
     // Loops that cannot be fitted at all.
@@ -285,16 +311,16 @@ void testRefused() {
         SimpleDomain shape;
         std::string why;
         std::vector<Loop> none;
-        check(!simplifyDomain(none, shape, SimpleDomain::Options(), &why) && !why.empty(), "no loops are refused");
+        check(!simplifyDomain(none, shape, formerDomain(), &why) && !why.empty(), "no loops are refused");
         std::vector<Loop> open = square(0.0);
         open[0][1].back() = Vec3(11, 11, 0);
-        check(!simplifyDomain(open, shape, SimpleDomain::Options(), &why), "sides that do not join are refused");
+        check(!simplifyDomain(open, shape, formerDomain(), &why), "sides that do not join are refused");
         std::vector<Loop> nan = square(0.0);
         nan[0][2][3][0] = std::nan("");
-        check(!simplifyDomain(nan, shape, SimpleDomain::Options(), &why), "samples that are not finite are refused");
+        check(!simplifyDomain(nan, shape, formerDomain(), &why), "samples that are not finite are refused");
         // One side from a point back to itself.
         std::vector<Loop> closed = {ellipse(0, 0, 3, 2, 1, 24, 1.0)};
-        check(!simplifyDomain(closed, shape, SimpleDomain::Options(), &why) && why.find("closed") != std::string::npos,
+        check(!simplifyDomain(closed, shape, formerDomain(), &why) && why.find("closed") != std::string::npos,
               "a closed side of the perimeter is refused (" + why + ")");
     }
     // isValidDomain on its own.
@@ -363,7 +389,7 @@ void testExamples() {
     };
     for (const Example& example : examples) {
         const std::string name = example.name;
-        SurfGBS::InputParams params;
+        SurfGBS::InputParams params = formerParams();
         SurfGBS plain;
         check(read(plain, name, params), name + ": read");
         plain.compute_domain_boundary();
@@ -464,7 +490,7 @@ void testParameters() {
         // Side k of the counter-clockwise square is side 3 - k of the other.
         const auto side = [&](std::size_t k) { return direction == 0 ? k : 3 - k; };
         for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
-            SimpleDomain::ParameterOptions options;
+            SimpleDomain::ParameterOptions options = formerOptions();
             options.distance = distance;
             Params s, h;
             check(shape.computeParameters(Vec3(5, 5, 0), none, {}, options, s, h), name + ": parameters at the centre");
@@ -516,7 +542,7 @@ void testParameters() {
         Params s, h;
         check(!shape.computeParameters(Vec3(5, 5, 0), {{1.0, 1.0}}, {}, {}, s, h), name + ": too few h-widths are refused");
         check(!shape.computeParameters(Vec3(5, 5, 0), none, {1}, {}, s, h), name + ": sides of a hole that is not there");
-        SimpleDomain::ParameterOptions negative;
+        SimpleDomain::ParameterOptions negative = formerOptions();
         negative.pullback = -1.0;
         check(!shape.computeParameters(Vec3(5, 5, 0), none, {}, negative, s, h), name + ": a negative pullback is refused");
     }
@@ -532,7 +558,7 @@ void testParameters() {
         for (const double step : {0.0, 0.01, 0.5, 2.0}) {
             int k = 0;
             for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
-                SimpleDomain::ParameterOptions options;
+                SimpleDomain::ParameterOptions options = formerOptions();
                 options.distance = distance;
                 Params s, h;
                 SimpleDomain::On on;
@@ -556,7 +582,7 @@ void testParameters() {
         // that is neither the side nor a neighbour is the opposite one.
         const Vec3 p(3, 6, 0);
         Params s, h, sw, hw, sp, hp;
-        SimpleDomain::ParameterOptions options;
+        SimpleDomain::ParameterOptions options = formerOptions();
         check(options.distance == Distance::Radial && options.pullback == 2.0, "the defaults: radial, pullback 2");
         check(SurfGBS::InputParams().implicit_distance == Distance::Radial && SurfGBS::InputParams().implicit_pullback == 2.0,
               "the defaults of InputParams: radial, pullback 2");
@@ -648,7 +674,7 @@ void testParameters() {
         check(shape.fit(loops), name + ": fitted");
         Params s, h;
         // A quarter turn counter-clockwise from the start, 1 away from the circle.
-        check(shape.computeParameters(Vec3(5, 8, 0), {}, {2}, {}, s, h), name + ": parameters");
+        check(shape.computeParameters(Vec3(5, 8, 0), {}, {2}, formerOptions(), s, h), name + ": parameters");
         check(s.size() == 2 && s[1].size() == 2 && h[1].size() == 2, name + ": a pair per side of the hole");
         if (s.size() == 2 && s[1].size() == 2) {
             check(s[1][0] == s[1][1] && h[1][0] == h[1][1], name + ": the same pair for all its sides");
@@ -661,7 +687,7 @@ void testParameters() {
         }
         SimpleDomain::On on;
         on.loop = 1;
-        check(shape.computeParameters(Vec3(7, 5, 0), {}, {2}, {}, s, h, &on), name + ": on the hole");
+        check(shape.computeParameters(Vec3(7, 5, 0), {}, {2}, formerOptions(), s, h, &on), name + ": on the hole");
         if (h.size() == 2 && h[1].size() == 2) {
             check(h[1][0] == 0.0, name + ": h is 0 on the hole");
             check(s[1][0] == 0.0, name + ": s is 0 at the start of the hole");
@@ -692,7 +718,7 @@ void testFootParameter() {
     using Side = SimpleDomain::SideParameter;
     const std::vector<SimpleDomain::HWidth> none;
     {
-        SimpleDomain::ParameterOptions options;
+        SimpleDomain::ParameterOptions options = formerOptions();
         check(options.side_parameter == Side::Blended && options.foot_softness == 0.5, "the defaults: blended s, softness 0.5");
         check(SurfGBS::InputParams().implicit_side_parameter == Side::Blended && SurfGBS::InputParams().implicit_foot_softness == 0.5,
               "the defaults of InputParams: blended s, softness 0.5");
@@ -714,7 +740,7 @@ void testFootParameter() {
         const auto along = [&](double u) { return clockwise ? 1 - u : u; };
         check(shape.sides[side(2)].parabola == curved, name + ": side 2 is a parabola or not");
         for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
-            SimpleDomain::ParameterOptions blended, foot;
+            SimpleDomain::ParameterOptions blended = formerOptions(), foot = formerOptions();
             blended.distance = foot.distance = distance;
             foot.side_parameter = Side::Foot;
             const std::string with = name + " (distance " + std::to_string(int(distance)) + ")";
@@ -841,7 +867,7 @@ void testFootParameter() {
         std::vector<Loop> loops = {{line(p, q, 8), line(q, r, 8), line(r, p, 8)}};
         SimpleDomain shape;
         check(shape.fit(loops), "foot, triangle: fitted");
-        SimpleDomain::ParameterOptions foot;
+        SimpleDomain::ParameterOptions foot = formerOptions();
         foot.side_parameter = Side::Foot;
         Params s, h;
         SimpleDomain::On on;
@@ -941,7 +967,7 @@ void testFitAndArcLength() {
         return worst;
     };
     SimpleDomain by_parameter, by_distance;
-    SimpleDomain::Options options;
+    SimpleDomain::Options options = formerDomain();
     check(by_parameter.fit(loops, options), "fit by parameter: fitted");
     options.fit = Fit::Distance;
     check(by_distance.fit(loops, options), "fit by distance: fitted");
@@ -968,7 +994,7 @@ void testFitAndArcLength() {
     {
         const std::vector<Loop> exact = square(3.0);
         SimpleDomain first, second;
-        SimpleDomain::Options o;
+        SimpleDomain::Options o = formerDomain();
         check(first.fit(exact, o), "a shallow parabola: fitted by parameter");
         o.fit = Fit::Distance;
         check(second.fit(exact, o), "a shallow parabola: fitted by distance");
@@ -983,7 +1009,7 @@ void testFitAndArcLength() {
         const std::string name = by_arc ? "samples by arc length" : "samples at uniform parameters";
         std::vector<Loop> simplified = loops;
         SimpleDomain shape;
-        SimpleDomain::Options o;
+        SimpleDomain::Options o = formerDomain();
         o.fit = Fit::Distance;
         o.arc_length_samples = by_arc;
         std::string why;
@@ -1040,7 +1066,7 @@ void testConfocalParameter() {
         };
         for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
             const std::string with = name + " (distance " + std::to_string(int(distance)) + ")";
-            SimpleDomain::ParameterOptions blended, foot, confocal;
+            SimpleDomain::ParameterOptions blended = formerOptions(), foot = formerOptions(), confocal = formerOptions();
             blended.distance = foot.distance = confocal.distance = distance;
             foot.side_parameter = Side::Foot;
             confocal.side_parameter = Side::Confocal;
@@ -1173,7 +1199,7 @@ void testConfocalParameter() {
         if (fitted) {
             // (The very parabola: the fit is to its own samples.)
             shape.sides[0].points = {p0, p1, p2};
-            SimpleDomain::ParameterOptions confocal;
+            SimpleDomain::ParameterOptions confocal = formerOptions();
             confocal.side_parameter = Side::Confocal;
             confocal.foot_softness = 0;
             double worst = 0;
@@ -1219,7 +1245,7 @@ void testConfocalBezier() {
             const std::vector<std::size_t> hole_sides(with_hole ? 1 : 0, 3);
             for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
                 const std::string with = name + " (distance " + std::to_string(int(distance)) + ")";
-                SimpleDomain::ParameterOptions blended, bezier_s;
+                SimpleDomain::ParameterOptions blended = formerOptions(), bezier_s = formerOptions();
                 blended.distance = bezier_s.distance = distance;
                 bezier_s.side_parameter = Side::ConfocalBezier;
                 check(bezier_s.deviation_threshold == 0.2, with + ": the threshold of the note by default");
@@ -1404,7 +1430,7 @@ void testConfocalBezier() {
     for (const char* example : {"DoubleVB.gbs", "Pocket.cgb", "VShape_hole.mgbs", "pd-pocket.mgbs", "patch-1.mgbs", "threeloops.mlp"}) {
         for (const double threshold : {0.2, -1.0}) {
             const std::string name = std::string(example) + " (confocal Bezier s, threshold " + std::to_string(threshold) + ")";
-            SurfGBS::InputParams params;
+            SurfGBS::InputParams params = formerParams();
             params.implicit_parameters = true;
             params.implicit_side_parameter = Side::ConfocalBezier;
             params.implicit_deviation_threshold = threshold;
@@ -1476,7 +1502,7 @@ void testConfocalShepard() {
                 for (const bool arc : {false, true}) {
                     const std::string with = "confocal Shepard, shape " + std::to_string(which) + " (distance " + std::to_string(int(distance)) +
                                              ", power " + std::to_string(power) + (arc ? ", by arc length)" : ")");
-                    SimpleDomain::ParameterOptions shepard, confocal, blended;
+                    SimpleDomain::ParameterOptions shepard = formerOptions(), confocal = formerOptions(), blended = formerOptions();
                     shepard.distance = confocal.distance = blended.distance = distance;
                     shepard.side_parameter = Side::ConfocalShepard;
                     shepard.shepard_power = power;
@@ -1544,7 +1570,7 @@ void testConfocalShepard() {
             // With a power above 1 the neighbours do not turn the lines of s where they leave the side:
             // s differs from the parameter along the side by the power p of the distance from the side.
             {
-                SimpleDomain::ParameterOptions confocal;
+                SimpleDomain::ParameterOptions confocal = formerOptions();
                 confocal.distance = distance;
                 confocal.side_parameter = Side::ConfocalBezier;
                 confocal.deviation_threshold = -1.0;
@@ -1571,7 +1597,7 @@ void testConfocalShepard() {
         // Bernstein form; the others have the blended s. Deviations given with the options
         // must be one per side.
         {
-            SimpleDomain::ParameterOptions shepard, blended, all;
+            SimpleDomain::ParameterOptions shepard = formerOptions(), blended = formerOptions(), all = formerOptions();
             shepard.side_parameter = all.side_parameter = Side::ConfocalShepard;
             all.deviation_threshold = -1.0;
             const std::vector<double> deviations = shape.sideDeviations(shepard);
@@ -1611,7 +1637,7 @@ void testConfocalShepard() {
         }
         // A power that is not above 0, or not a number, is refused.
         for (const double power : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
-            SimpleDomain::ParameterOptions shepard;
+            SimpleDomain::ParameterOptions shepard = formerOptions();
             shepard.side_parameter = Side::ConfocalShepard;
             shepard.shepard_power = power;
             Params s1, h1;
@@ -1627,7 +1653,7 @@ void testConfocalShepard() {
     for (const char* example : {"DoubleVB.gbs", "Pocket.cgb", "VShape_hole.mgbs", "pd-pocket.mgbs", "patch-1.mgbs", "threeloops.mlp"}) {
         for (const double power : {2.0, 1.0}) {
             const std::string name = std::string(example) + " (confocal Shepard s, power " + std::to_string(power) + ")";
-            SurfGBS::InputParams params;
+            SurfGBS::InputParams params = formerParams();
             params.implicit_parameters = true;
             params.implicit_side_parameter = Side::ConfocalShepard;
             params.implicit_shepard_power = power;
@@ -1735,7 +1761,7 @@ void testReparameterization() {
         for (const Kind& kind : kinds) {
             for (const Target target : {Target::Parabola, Target::ArcLength, Target::Ribbon}) {
                 const std::string with = "re-parameterization, shape " + std::to_string(which) + ", " + kind.name + ", target " + std::to_string(int(target));
-                SimpleDomain::ParameterOptions plain;
+                SimpleDomain::ParameterOptions plain = formerOptions();
                 plain.side_parameter = kind.side;
                 plain.deviation_threshold = kind.threshold;
                 plain.arc_length = kind.arc;
@@ -1866,7 +1892,7 @@ void testReparameterization() {
     for (const char* example : {"DoubleVB.gbs", "Pocket.cgb", "VShape_hole.mgbs", "pd-pocket.mgbs", "patch-1.mgbs"}) {
         for (const bool arc_samples : {false, true}) {
             const std::string name = std::string(example) + " (s re-parameterized to the ribbon" + (arc_samples ? ", samples by arc length)" : ")");
-            SurfGBS::InputParams params;
+            SurfGBS::InputParams params = formerParams();
             params.implicit_parameters = true;
             params.implicit_reparameterization = Target::Ribbon;
             params.simple_domain_arc_samples = arc_samples;
@@ -1935,7 +1961,7 @@ void testGiven() {
         std::vector<Loop> loops = original();
         SimpleDomain shape;
         std::string why;
-        const bool ok = simplifyDomain(loops, givenOf(fitted), shape, SimpleDomain::Options(), &why);
+        const bool ok = simplifyDomain(loops, givenOf(fitted), shape, formerDomain(), &why);
         check(ok && loops == fitted_loops, "given: the fitted curves given back are the fitted domain (" + why + ")");
         bool same = ok && shape.sides.size() == 4 && shape.holes.size() == 1 && shape.perimeter_inward == fitted.perimeter_inward;
         for (std::size_t i = 0; same && i < 4; ++i) {
@@ -1961,7 +1987,7 @@ void testGiven() {
     edited.holes[0].radius = 1.5;
     for (const bool by_arc : {false, true}) {
         const std::string with = by_arc ? "given, samples by arc: " : "given: ";
-        SimpleDomain::Options options;
+        SimpleDomain::Options options = formerDomain();
         options.arc_length_samples = by_arc;
         std::vector<Loop> loops = original();
         SimpleDomain shape;
@@ -2012,7 +2038,7 @@ void testGiven() {
         std::vector<Loop> loops = original();
         SimpleDomain shape;
         std::string why;
-        check(simplifyDomain(loops, given, shape, SimpleDomain::Options(), &why) && shape.sides[0].parabola &&
+        check(simplifyDomain(loops, given, shape, formerDomain(), &why) && shape.sides[0].parabola &&
                   shape.sides[0].reversed(shape.perimeter_inward) && shape.sides[0].points[1] == Vec3(5, -2, 0) && shape.repairs.empty(),
               "given, a parabola bulging outwards: taken as it is, reversed (" + why + ")");
         double off = 0;
@@ -2022,7 +2048,7 @@ void testGiven() {
         check(off < 1e-12, "given, a parabola bulging outwards: the samples are on it");
         given.sides[0].points[1] = Vec3(3, 0, 0);
         loops = original();
-        check(simplifyDomain(loops, given, shape, SimpleDomain::Options(), &why) && !shape.sides[0].parabola &&
+        check(simplifyDomain(loops, given, shape, formerDomain(), &why) && !shape.sides[0].parabola &&
                   shape.sides[0].points[1] == Vec3(5, 0, 0),
               "given, a parabola with its middle point on the chord: the straight line (" + why + ")");
     }
@@ -2065,7 +2091,7 @@ void testGiven() {
             SimpleDomain shape;
             shape.sides.resize(2);
             std::string why;
-            const bool ok = simplifyDomain(loops, given, shape, SimpleDomain::Options(), &why);
+            const bool ok = simplifyDomain(loops, given, shape, formerDomain(), &why);
             check(!ok && why.find(c.reason) != std::string::npos, std::string("given, ") + c.name + ": refused (" + why + ")");
             check(loops == before && shape.sides.empty() && shape.holes.empty(), std::string("given, ") + c.name + ": nothing is changed");
         }
@@ -2075,7 +2101,7 @@ void testGiven() {
     // of the fitted domain; edited ones another, with implicit parameters all the same; curves
     // that cannot be used leave the domain as it was, with the reason.
     {
-        SurfGBS::InputParams params;
+        SurfGBS::InputParams params = formerParams();
         params.target_length = 8.0;
         params.implicit_parameters = true;
         const auto run = [&](SurfGBS& surf, const SimpleDomainGiven* given) {
@@ -2168,7 +2194,7 @@ void testReversed() {
               name + ": what the domain contains");
         loops = square(-4.0);
         if (clockwise) { loops[0] = reversed(loops[0]); }
-        SimpleDomain::Options options;
+        SimpleDomain::Options options = formerDomain();
         options.min_reverse_bulge = 0.5;
         check(simplifyDomain(loops, shape, options) && !shape.sides[curved].parabola, name + ": a line under a threshold of 0.5");
         options.min_reverse_bulge = -1.0;
@@ -2223,7 +2249,7 @@ void testReversed() {
             check(simplifyDomain(plain, given, as_given) && as_given.repairs.empty() && as_given.sides[0].points[1] == control,
                   "repair: without the request the arc stays as it is");
         }
-        SimpleDomain::Options with_nodes;
+        SimpleDomain::Options with_nodes = formerDomain();
         with_nodes.repair_zone_nodes = true;
 
         SimpleDomain shape;
@@ -2310,7 +2336,7 @@ void testReversed() {
             std::vector<Loop> loops = given_shape.loops;
             if (clockwise) { loops[0] = reversed(loops[0]); }
             SimpleDomain shape;
-            SimpleDomain::Options domain_options;
+            SimpleDomain::Options domain_options = formerDomain();
             domain_options.repair_zone_nodes = variant.overlap == Overlap::Quarters;
             check(simplifyDomain(loops, shape, domain_options), name + ": simplified");
             // (The pentagon has zone nodes in the domain: repaired for the overlap by quarters,
@@ -2343,7 +2369,7 @@ void testReversed() {
                 if (ok) { *ok = fine; }
                 return fine ? details.distance[curved] : std::numeric_limits<double>::quiet_NaN();
             };
-            SimpleDomain::ParameterOptions radial, algebraic, euclidean;
+            SimpleDomain::ParameterOptions radial = formerOptions(), algebraic = formerOptions(), euclidean = formerOptions();
             radial.reversed_cap = algebraic.reversed_cap = euclidean.reversed_cap = cap;
             radial.reversed_overlap = algebraic.reversed_overlap = euclidean.reversed_overlap = variant.overlap;
             if (variant.power > 0) {
@@ -2464,7 +2490,7 @@ void testReversed() {
 
             // s of the reversed side is the blended s, whatever is chosen; and the parameters
             // of the perimeter are there with h-widths below 1 (pieces of the arc are reversed too).
-            SimpleDomain::ParameterOptions foot, confocal, bezier, shepard;
+            SimpleDomain::ParameterOptions foot = formerOptions(), confocal = formerOptions(), bezier = formerOptions(), shepard = formerOptions();
             foot.reversed_cap = confocal.reversed_cap = bezier.reversed_cap = shepard.reversed_cap = cap;
             foot.reversed_overlap = confocal.reversed_overlap = bezier.reversed_overlap = shepard.reversed_overlap = variant.overlap;
             foot.reversed_seam = confocal.reversed_seam = bezier.reversed_seam = shepard.reversed_seam = radial.reversed_seam;
@@ -2563,7 +2589,7 @@ void testReversedVariants() {
         check(!shape.acceptable(0, true) && shape.acceptable(0, false), "overlap: the pentagon has zone nodes in the domain, and no other fault");
         for (const Cap cap : {Cap::Blend, Cap::Sinus}) {
             const std::string name = std::string("overlap, ") + (cap == Cap::Blend ? "blended caps" : "sinus caps");
-            SimpleDomain::ParameterOptions normals, quarters;
+            SimpleDomain::ParameterOptions normals = formerOptions(), quarters = formerOptions();
             normals.reversed_cap = quarters.reversed_cap = cap;
             quarters.reversed_overlap = Overlap::Quarters;
             const auto smooth = roughness(shape, normals, -20, 30, -3, 30);
@@ -2608,7 +2634,7 @@ void testReversedVariants() {
         const auto& arc = shape.sides[0].points;
         const Vec3 axis = (arc[0] - 2 * arc[1] + arc[2]).normalized(), across(-axis[1], axis[0], 0);
         const auto seamOf = [](Cap cap, int power, double band = 6.0) {
-            SimpleDomain::ParameterOptions options;
+            SimpleDomain::ParameterOptions options = formerOptions();
             options.reversed_cap = cap;
             options.reversed_seam = power > 0 ? Seam::Power : Seam::Band;
             if (power > 0) { options.reversed_delta_power = power; }
@@ -2736,7 +2762,7 @@ void testReversedVariants() {
         // caps: 0 on all of the arc, above 0 off it, whichever variant is chosen.
         for (const Cap cap : {Cap::Blend, Cap::Sinus}) {
             for (const Overlap overlap : {Overlap::Normals, Overlap::Quarters}) {
-                SimpleDomain::ParameterOptions options;
+                SimpleDomain::ParameterOptions options = formerOptions();
                 options.reversed_cap = cap;
                 options.reversed_overlap = overlap;
                 double on_arc = 0, least = std::numeric_limits<double>::infinity();
@@ -2759,7 +2785,7 @@ void testReversedVariants() {
         libcdgbs::SimpleDomainGiven given;
         for (const auto& side : shape.sides) { given.sides.push_back({side.parabola, side.points}); }
         for (const bool nodes : {false, true}) {
-            SimpleDomain::Options options;
+            SimpleDomain::Options options = formerDomain();
             options.repair_zone_nodes = nodes;
             std::vector<Loop> sampled = loops;
             SimpleDomain repaired;
@@ -2802,7 +2828,7 @@ void testReversedVariants() {
         check(tangent(0.3).dot(arc.eval(1.0) - arc.eval(0.3)) < 0, "piece: the piece from 0.3 to the end does");
         const std::vector<SimpleDomain::HWidth> widths(4, SimpleDomain::HWidth{0.7, 0.7});
         for (const Cap cap : {Cap::Blend, Cap::Sinus}) {
-            SimpleDomain::ParameterOptions options;
+            SimpleDomain::ParameterOptions options = formerOptions();
             options.reversed_cap = cap;
             double worst = 0;
             bool found = true, finite = true;
@@ -2846,7 +2872,7 @@ void testReversedVariants() {
             for (const Cap cap : {Cap::Blend, Cap::Sinus}) {
                 for (const Overlap overlap : {Overlap::Normals, Overlap::Quarters}) {
                     for (const int power : {0, 2, 4, 8}) {  // (0: the band)
-                        SimpleDomain::ParameterOptions options;
+                        SimpleDomain::ParameterOptions options = formerOptions();
                         options.reversed_cap = cap;
                         options.reversed_overlap = overlap;
                         options.reversed_seam = power > 0 ? SimpleDomain::ReversedSeam::Power : SimpleDomain::ReversedSeam::Band;
@@ -2936,7 +2962,7 @@ void testStraightened() {
                    : std::numeric_limits<double>::quiet_NaN();
     };
     const auto straightened = [](int order, double reach, bool faded) {
-        SimpleDomain::ParameterOptions options;
+        SimpleDomain::ParameterOptions options = formerOptions();
         options.reversed_distance = SimpleDomain::ReversedDistance::Straightened;
         options.reversed_continuation = faded ? SimpleDomain::ReversedContinuation::Faded : SimpleDomain::ReversedContinuation::Tangent;
         options.reversed_reach = reach;
@@ -3241,7 +3267,7 @@ void testStraightened() {
     // domain: its iso-lines close on themselves there, and the patch has a crease. Straightened,
     // no s has such a place.
     {
-        SurfGBS::InputParams params;
+        SurfGBS::InputParams params = formerParams();
         params.implicit_parameters = true;
         SurfGBS surf;
         const bool ok = read(surf, "DoubleVB.gbs", params) && surf.compute_domain_boundary() && surf.simplify_domain();
@@ -3525,7 +3551,7 @@ void testZones() {
                                                              std::to_string(found[1]) + " of " + std::to_string(found[0]) + ")");
         }
         // With the Euclidean distance a parabola has the normals at its ends only.
-        SimpleDomain::ParameterOptions euclidean;
+        SimpleDomain::ParameterOptions euclidean = formerOptions();
         euclidean.distance = SimpleDomain::Distance::Euclidean;
         check(kinds(inward_side, euclidean) == std::array<std::size_t, 4>{0, 2, 0, 0} && kinds(reversed_side, euclidean) == std::array<std::size_t, 4>{0, 2, 0, 0},
               name + ": with the Euclidean distance, the normals at the ends");
@@ -3584,7 +3610,7 @@ void testCutFade() {
         for (const Distance distance : {Distance::Euclidean, Distance::Algebraic, Distance::Radial}) {
             for (const double pullback : {0.0, 2.0}) {
                 const std::string with = name + " (distance " + std::to_string(int(distance)) + ", pullback " + std::to_string(int(pullback)) + ")";
-                SimpleDomain::ParameterOptions plain, faded;
+                SimpleDomain::ParameterOptions plain = formerOptions(), faded = formerOptions();
                 plain.distance = faded.distance = distance;
                 plain.pullback = faded.pullback = pullback;
                 faded.cut_fade = 0.2;
@@ -3680,7 +3706,7 @@ void testAngleWeightedCorners() {
           "angle-weighted corners: off by default");
     const std::vector<SimpleDomain::HWidth> none;
     const auto optionsOf = [](Distance distance, Line line, bool angles) {
-        SimpleDomain::ParameterOptions options;
+        SimpleDomain::ParameterOptions options = formerOptions();
         options.distance = distance;
         options.line_distance = line;
         options.angle_weighted_corners = angles;
@@ -3986,7 +4012,7 @@ void testAngleWeightedCorners() {
         std::array<SurfGBS, 2> surf;
         bool ok = true;
         for (std::size_t k = 0; k < 2 && ok; ++k) {
-            SurfGBS::InputParams params;
+            SurfGBS::InputParams params = formerParams();
             params.implicit_parameters = true;
             params.implicit_angle_weighted_corners = k == 1;
             ok = read(surf[k], example, params) && surf[k].compute_domain_boundary() && surf[k].compute_domain_mesh() &&
@@ -4066,7 +4092,7 @@ void testImplicitExamples() {
                 const std::string name = std::string(example.name) + " (distance " + std::to_string(int(distance)) +
                                          ", pullback " + std::to_string(int(pullback)) +
                                          (pass == 2 ? ", foot s)" : pass == 3 ? ", confocal s)" : pass == 4 ? ", confocal s by arc length, fitted by distance)" : pass == 5 ? ", reversed parabolas straightened)" : ")");
-                SurfGBS::InputParams params;
+                SurfGBS::InputParams params = formerParams();
                 // (Half as fine as the default: a quarter of the vertices, with the same things to check.)
                 params.target_length = 6.0;
                 params.implicit_parameters = true;
@@ -4288,7 +4314,7 @@ void testImplicitExamples() {
         }
     }
     // Without the option nothing changes: the harmonic parameters.
-    SurfGBS::InputParams params;
+    SurfGBS::InputParams params = formerParams();
     SurfGBS surf;
     check(read(surf, "DoubleVB.gbs", params), "DoubleVB.gbs: read");
     surf.compute_domain_boundary();
@@ -4318,7 +4344,7 @@ void testLineDistance() {
     check(shape.fit(loops), "line distance: fitted");
     if (shape.sides.size() != 4) { return; }
     const std::vector<SimpleDomain::HWidth> none;
-    SimpleDomain::ParameterOptions smooth, segment;
+    SimpleDomain::ParameterOptions smooth = formerOptions(), segment = formerOptions();
     segment.line_distance = Line::Segment;
     const auto distances = [&](const Vec3& p, const SimpleDomain::ParameterOptions& options) {
         Params s, h;
@@ -4486,7 +4512,7 @@ void testBlendOrders() {
         };
         for (const Distance distance : {Distance::Algebraic, Distance::Radial}) {
             const std::string with = name + " (distance " + std::to_string(int(distance)) + ")";
-            SimpleDomain::ParameterOptions base;
+            SimpleDomain::ParameterOptions base = formerOptions();
             base.distance = distance;
             // The line order: the distance from a straight side is the formula with that step, and
             // nothing else changes; the parabola order: only the distance from the parabola changes.
@@ -4565,7 +4591,7 @@ void testBlendOrders() {
             const auto change = [&](const Vec3& p) {
                 std::vector<std::vector<double> > ds;
                 for (const int k : {2, 1, 4}) {
-                    SimpleDomain::ParameterOptions options;
+                    SimpleDomain::ParameterOptions options = formerOptions();
                     options.distance = distance;
                     options.parabola_blend_order = k;
                     Params s, h;
@@ -4609,7 +4635,7 @@ void testBlendOrders() {
         check(shape.fit(loops), name + ": fitted");
         if (shape.sides.size() != 4) { return; }
         const auto all = [&](int order, double fade, double width) {
-            SimpleDomain::ParameterOptions options;
+            SimpleDomain::ParameterOptions options = formerOptions();
             options.cut_fade = fade;
             options.cut_fade_order = order;
             std::vector<SimpleDomain::HWidth> widths(4, SimpleDomain::HWidth{1.0, 1.0});

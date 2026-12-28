@@ -777,9 +777,91 @@ double sideDistance(const Vec3& p, const EdgeCurve& curve, const SimpleDomain::P
   return tomiParabolaDistance(p, parabola, distance == SimpleDomain::Distance::Radial, options.parabola_blend_order);
 }
 
+// ---- The distance from a hole (SimpleDomain::HoleDistance) ----------------
+
+// The distance of (y0, y1), both 0 or more, from the ellipse with the
+// semi-axes e0 >= e1 > 0 along the coordinate axes: the foot point (x0, x1)
+// has x0 = e0^2 y0 / (t + e0^2) and x1 = e1^2 y1 / (t + e1^2) with the root t
+// of (e0 y0 / (t + e0^2))^2 + (e1 y1 / (t + e1^2))^2 = 1, found by bisection
+// in the scaled form of D. Eberly ("Distance from a point to an ellipse",
+// Geometric Tools), which ends when the interval cannot be halved any more.
+double ellipseFootDistance(double e0, double e1, double y0, double y1) {
+  if (y1 > 0) {
+    if (y0 > 0) {
+      const double z0 = y0 / e0, z1 = y1 / e1, g = z0 * z0 + z1 * z1 - 1;
+      if (g == 0) { return 0.0; }
+      const double r0 = (e0 / e1) * (e0 / e1), n0 = r0 * z0;
+      double s0 = z1 - 1, s1 = g < 0 ? 0.0 : std::hypot(n0, z1) - 1, s = 0;
+      for (int iteration = 0; iteration < 1100; ++iteration) {
+        s = 0.5 * (s0 + s1);
+        if (s == s0 || s == s1) { break; }
+        const double ratio0 = n0 / (s + r0), ratio1 = z1 / (s + 1);
+        const double value = ratio0 * ratio0 + ratio1 * ratio1 - 1;
+        if (value > 0) {
+          s0 = s;
+        } else if (value < 0) {
+          s1 = s;
+        } else {
+          break;
+        }
+      }
+      return std::hypot(r0 * y0 / (s + r0) - y0, y1 / (s + 1) - y1);
+    }
+    return std::abs(y1 - e1);
+  }
+  const double numerator = e0 * y0, denominator = e0 * e0 - e1 * e1;
+  if (numerator < denominator) {
+    const double x = numerator / denominator;
+    return std::hypot(e0 * x - y0, e1 * std::sqrt(std::max(0.0, 1 - x * x)));
+  }
+  return std::abs(y0 - e0);
+}
+
+// The distance of a point from a hole: 0 on its edge, positive outside,
+// negative inside. See SimpleDomain::HoleDistance.
+double holeDistance(const SimpleDomain::Circle& hole, const Vec3& point, SimpleDomain::HoleDistance kind) {
+  using Kind = SimpleDomain::HoleDistance;
+  // (A circle: its radial distance is the Euclidean one, as it always was.)
+  if (!hole.ellipse && (kind == Kind::Euclidean || kind == Kind::Radial)) { return (hole.center - point).norm() - hole.radius; }
+  const double a = hole.semiMajor(), b = hole.semiMinor(), angle = hole.axisAngle();
+  const double ca = std::cos(angle), sa = std::sin(angle);
+  const double x = point[0] - hole.center[0], y = point[1] - hole.center[1];
+  const double u = ca * x + sa * y, v = -sa * x + ca * y;
+  const double f = (u / a) * (u / a) + (v / b) * (v / b) - 1;
+  switch (kind) {
+  case Kind::Euclidean: {
+    const double distance = ellipseFootDistance(a, b, std::abs(u), std::abs(v));
+    return f < 0 ? -distance : distance;
+  }
+  case Kind::Algebraic:
+    // (The mean of f one unit beyond the four ends of the axes.)
+    return f / (0.5 * ((2 * a + 1) / (a * a) + (2 * b + 1) / (b * b)));
+  case Kind::AlgebraicGradient:
+    return f / (2 * std::hypot(u / (a * a), v / (b * b)));
+  case Kind::Radial:
+    break;
+  }
+  // The confocal ellipse through the point (semi-axes A, B), the point E of
+  // the hole at the same eccentric anomaly t, and the distance from the
+  // osculating circle there. (The discriminant
+  // (u^2 + v^2 + c^2)^2 - 4 c^2 u^2 without the difference.)
+  const double c2 = a * a - b * b;
+  const double q = u * u + v * v - c2, root = std::sqrt(q * q + 4 * c2 * v * v);
+  const double A = std::sqrt(0.5 * (u * u + v * v + c2 + root)), B = std::sqrt(0.5 * (q + root));
+  const double ct = u / A, st = v / B;
+  const double d0_squared = (A - a) * (A - a) * ct * ct + (B - b) * (B - b) * st * st;
+  const double N = std::sqrt(b * b * ct * ct + a * a * st * st);
+  const double rho = N * N * N / (a * b);
+  // d0 cos(phi): signed, negative inside the hole, and without the division
+  // by d0 that the note's cos(phi) has (0 / 0 on the edge).
+  const double along = ((A - a) * b * ct * ct + (B - b) * a * st * st) / N;
+  const double twice = d0_squared + 2 * rho * along;
+  return twice / (std::sqrt(std::max(0.0, rho * rho + twice)) + rho);
+}
+
 // The weights of the fork's computeH_1side: for the first n distances (the
 // sides of a perimeter, in order) w[j] = 1 / (d[j-1] d[j]), for the others
-// (holes) w[j] = 1 / d[j]^2. Returns (the sum of the weights listed in
+// (holes) w[j] = 1 / d[j]^2 (or with a partner: see below). Returns (the sum of the weights listed in
 // `which`) / (the sum of all weights).
 //
 // With all distances non-zero this is the fork's arithmetic. A distance of
@@ -793,10 +875,16 @@ double sideDistance(const Vec3& p, const EdgeCurve& curve, const SimpleDomain::P
 // @p corner, if given: the factors of the first n weights (cornerFactors,
 // ParameterOptions::angle_weighted_corners); they are finite and 1 for the
 // weights that a distance of zero makes infinite.
+// @p partner, if given (SimpleDomain::HoleWeight::Partner): r of every hole,
+// in their order; the weight of a hole is then 1 / (d (d + r)). (With r = 0
+// that is 1 / d^2 again.)
 double weightShare(const std::vector<double>& d, std::size_t n, std::initializer_list<std::size_t> which,
-                   std::vector<double>* shares = nullptr, const std::vector<double>* corner = nullptr) {
+                   std::vector<double>* shares = nullptr, const std::vector<double>* corner = nullptr,
+                   const std::vector<double>* partner = nullptr) {
   const std::size_t m = d.size();
   const bool regular = std::all_of(d.begin(), d.end(), [](double x) { return x != 0; });
+  // (A hole with a partner has a weight that grows as 1 / d next to it, not as 1 / d^2.)
+  const auto partnerOf = [&](std::size_t j) { return partner ? (*partner)[j - n] : 0.0; };
   std::vector<double> w(m);
   double sum = 0;
   for (std::size_t j = 0; j < m; ++j) {
@@ -805,7 +893,9 @@ double weightShare(const std::vector<double>& d, std::size_t n, std::initializer
         std::size_t j_1 = (j + n - 1) % n;
         w[j] = 1 / (d[j_1] * d[j]);
         if (corner) { w[j] *= (*corner)[j]; }
-      } else
+      } else if (partner)
+        w[j] = 1 / (d[j] * (d[j] + partnerOf(j)));
+      else
         w[j] = 1 / (d[j] * d[j]);
     } else {
       double product = 1;
@@ -815,11 +905,13 @@ double weightShare(const std::vector<double>& d, std::size_t n, std::initializer
           product *= d[k];
         } else {
           if (k == j) { continue; }
-          product *= d[k] * d[k];
+          product *= partnerOf(k) > 0 ? d[k] : d[k] * d[k];
         }
       }
       w[j] = product;
       if (corner && j < n) { w[j] *= (*corner)[j]; }
+      // (What is left of the weight of a hole with a partner, the pole 1 / d taken out.)
+      if (j >= n && partnerOf(j) > 0) { w[j] /= d[j] + partnerOf(j); }
     }
     sum += w[j];
   }
@@ -1140,7 +1232,7 @@ double softClamp(double t, double e) {
 // corners (cornerFactors) of each of these perimeters.
 double fadedShare(const std::vector<double>& d, std::size_t n, std::initializer_list<std::size_t> which,
                   const std::vector<std::pair<std::size_t, double> >& partial, std::vector<double>* shares,
-                  const Corners* corners = nullptr) {
+                  const Corners* corners = nullptr, const std::vector<double>* partner = nullptr) {
   const std::size_t m = d.size(), configurations = std::size_t(1) << partial.size();
   // Per perimeter: its probability, the share in it, and its shares at the indices of the whole list.
   std::vector<double> probability, share;
@@ -1174,7 +1266,8 @@ double fadedShare(const std::vector<double>& d, std::size_t n, std::initializer_
     if (corners) { factor = cornerFactors(kept, sides, kept_corners); }
     // (`which` comes before the partial pieces: the same indices in every
     // perimeter. The share as weightShare forms it: exactly 1 where it is 1.)
-    const double part = weightShare(kept, sides, which, &local, corners ? &factor : nullptr);
+    // (The partial pieces are pieces of the perimeter: the holes are all kept, in their order.)
+    const double part = weightShare(kept, sides, which, &local, corners ? &factor : nullptr, partner);
     std::vector<double> spread(m, 0.0);
     for (std::size_t j = 0; j < m; ++j) {
       if (index[j] < m) { spread[j] = local[index[j]]; }
@@ -1463,6 +1556,8 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   if (n < 3 || hole_sides.size() != num_holes || (!h_width.empty() && h_width.size() != n)) { return false; }
   if (!point.allFinite() || !(options.pullback >= 0 && std::isfinite(options.pullback))) { return false; }
   if (!(options.cut_fade >= 0 && options.cut_fade <= 1)) { return false; }
+  if (!(options.repulsion >= 0 && std::isfinite(options.repulsion))) { return false; }
+  if (!(options.hole_partner >= 0 && std::isfinite(options.hole_partner))) { return false; }
   // (ConfocalBezier: the blended s, with the confocal parameter mixed in on the sides that need it.)
   const bool bezier = options.side_parameter == SideParameter::ConfocalBezier;
   // (ConfocalShepard: the confocal parameter as it is, with 0 and 1 by the distances from the
@@ -1504,9 +1599,17 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   // The distances from the holes, then from the sides of the perimeter.
   std::vector<double> hole_distance;
   for (std::size_t k = 0; k < num_holes; ++k) {
-    const Circle& c = holes[k];
-    hole_distance.push_back(on && on->loop == k + 1 ? 0.0 : (c.center - point).norm() - c.radius);
+    hole_distance.push_back(on && on->loop == k + 1 ? 0.0 : holeDistance(holes[k], point, options.hole_distance));
   }
+  // HoleWeight::Partner: r of every hole.
+  std::vector<double> partner_radius;
+  if (options.hole_weight == HoleWeight::Partner) {
+    for (const Circle& hole : holes) { partner_radius.push_back(options.hole_partner * hole.radius); }
+  }
+  const std::vector<double>* partner = options.hole_weight == HoleWeight::Partner ? &partner_radius : nullptr;
+  // FarSides::Depth: whether there are sides that it acts on.
+  const bool depth = options.far_sides == FarSides::Depth;
+  const bool repelled = depth && options.repulsion > 0 && n > 5;
   std::vector<double> d;
   for (std::size_t i = 0; i < n; ++i) {
     d.push_back(onPiece(i, 0.0, 1.0) ? 0.0 : sideDistance(p, boundaries[i], options));
@@ -1561,8 +1664,8 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
   // h of the sides of the perimeter.
   for (std::size_t i = 0; i < n; ++i) {
     const double hl = h_width.empty() ? 1.0 : h_width[i][0], hr = h_width.empty() ? 1.0 : h_width[i][1];
-    if (!(hl < 1) && !(hr < 1)) {
-      h[0].push_back(1 - weightShare(d, n, {i, (i + 1) % n}, details ? &shares : nullptr, whole_corner));
+    if (!(hl < 1) && !(hr < 1) && !repelled) {
+      h[0].push_back(1 - weightShare(d, n, {i, (i + 1) % n}, details ? &shares : nullptr, whole_corner, partner));
       if (details) {
         std::vector<Entry> view;
         for (std::size_t k = 0; k < n; ++k) {
@@ -1584,7 +1687,18 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
     // How far the two neighbours count as cut (1: as they are cut).
     const double mu_l = cutShare(hl, options.cut_fade, options.cut_fade_order), mu_r = cutShare(hr, options.cut_fade, options.cut_fade_order);
     const double pullback = options.cut_fade > 0 ? options.pullback * std::max(mu_l, mu_r) : options.pullback;
-    if (pullback > 0) {
+    if (depth) {
+      // The sides more than two away from side i, whole as they are (the
+      // pieces of the two neighbours are not among them).
+      if (repelled) {
+        const double L = (chordLength(boundaries[(i + n - 1) % n]) + chordLength(boundaries[(i + 1) % n])) / 2;
+        const double g = 1 + options.repulsion * d1[0] / L;
+        for (std::size_t k = 1; k < b.size(); ++k) {
+          const std::size_t ahead = (b[k].side + n - i) % n;
+          if (std::min(ahead, n - ahead) > 2) { d1[k] /= g; }
+        }
+      }
+    } else if (pullback > 0) {
       // The fork scales d1[3 .. size - 3] of the distances that include the
       // holes', which is this set only when both neighbours are cut and
       // there are no holes; here it is always the sides that are not the
@@ -1619,9 +1733,9 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
     if (hr < 1 && mu_r < 1) { partial.emplace_back(2, mu_r); }
     if (hl < 1 && mu_l < 1) { partial.emplace_back(pieces - 2, mu_l); }
     if (partial.empty()) {
-      h[0].push_back(1 - weightShare(d1, pieces, {0, 1}, details ? &shares : nullptr, angles ? &cut_factor : nullptr));
+      h[0].push_back(1 - weightShare(d1, pieces, {0, 1}, details ? &shares : nullptr, angles ? &cut_factor : nullptr, partner));
     } else {
-      h[0].push_back(1 - fadedShare(d1, pieces, {0, 1}, partial, details ? &shares : nullptr, angles ? &cut : nullptr));
+      h[0].push_back(1 - fadedShare(d1, pieces, {0, 1}, partial, details ? &shares : nullptr, angles ? &cut : nullptr, partner));
     }
     if (details) {
       std::vector<Entry> view;
@@ -1774,20 +1888,16 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
 
   // The holes: one pair for all the sides of a hole.
   for (std::size_t k = 0; k < num_holes; ++k) {
-    const Circle& c = holes[k];
-    const double hole_h = std::sqrt(1 - weightShare(d, n, {n + k}, details ? &shares : nullptr, whole_corner));
+    // (The perimeter as it is: not cut, and no side nearer than it is.)
+    const double rest = 1 - weightShare(d, n, {n + k}, details ? &shares : nullptr, whole_corner, partner);
+    const double hole_h = partner ? rest : std::sqrt(rest);
     if (details) {
       std::vector<Entry> view;
       for (std::size_t j = 0; j < n; ++j) { view.push_back({0, j, 0.0, 1.0, d[j], shares[j], angles ? whole_factor[j] : 1.0}); }
       holeEntries(view, n);
       details->views[k + 1].push_back(std::move(view));
     }
-    Vec3 dev = (point - c.center).normalized();
-    double angle = std::atan2(dev[1], dev[0]);
-    double pp = 2 * kPi;
-    // (The fork's circles run clockwise: turn = -1 gives its expression.)
-    double hole_s = std::fmod(c.turn * (angle - c.start_angle) + 10 * pp, pp) / pp;
-    if (!(hole_s < 1)) { hole_s = 0; }
+    const double hole_s = holes[k].parameter(point);
     s[k + 1].assign(hole_sides[k], hole_s);
     h[k + 1].assign(hole_sides[k], hole_h);
   }

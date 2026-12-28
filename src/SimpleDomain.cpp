@@ -4,6 +4,8 @@
 #include <cmath>
 #include <limits>
 
+#include <Eigen/Dense>
+
 namespace libcdgbs {
 
 namespace {
@@ -281,7 +283,65 @@ SimpleDomain::Circle fitCircle(const Loop& loop, double turn) {
   circle.start_angle = std::atan2(dev[1], dev[0]);
   circle.turn = turn;
   circle.samples = k;
+  circle.major = circle.minor = r;
   return circle;
+}
+
+// The mean distance of the points of an ellipse from its centre, uniformly
+// in the eccentric anomaly: (2 a / pi) E(k), k^2 = 1 - b^2 / a^2, with the
+// complete elliptic integral of the second kind by the arithmetic-geometric
+// mean.
+double meanRadius(double a, double b) {
+  double x = 1.0, y = b / a, c = std::sqrt(std::max(0.0, 1.0 - y * y)), sum = 0.5 * c * c, power = 1.0;
+  for (int n = 0; n < 40 && std::abs(c) > 1e-17; ++n) {
+    const double next = 0.5 * (x + y);
+    c = 0.5 * (x - y);
+    y = std::sqrt(x * y);
+    x = next;
+    sum += power * c * c;
+    power *= 2.0;
+  }
+  // E = K (1 - sum), K = pi / (2 x); so (2 a / pi) E = a (1 - sum) / x.
+  return a * (1.0 - sum) / x;
+}
+
+// The point of an ellipse at the eccentric anomaly phi.
+Vec3 ellipsePoint(const SimpleDomain::Circle& e, double phi) {
+  const double ca = std::cos(e.axis_angle), sa = std::sin(e.axis_angle);
+  const double u = e.major * std::cos(phi), v = e.minor * std::sin(phi);
+  return e.center + Vec3(ca * u - sa * v, sa * u + ca * v, 0);
+}
+
+// The eccentric anomaly, in (-pi, pi], of the point where an ellipse is met
+// by the hyperbola through `point` that has its foci: with (u, v) the point
+// in the frame of the axes and A >= B the semi-axes of the confocal ellipse
+// through it, cos t = u / A and sin t = v / B. False on the segment between
+// the foci, where there is none (B = 0).
+bool confocalAnomaly(const SimpleDomain::Circle& e, const Vec3& point, double& t) {
+  const double ca = std::cos(e.axis_angle), sa = std::sin(e.axis_angle);
+  const double x = point[0] - e.center[0], y = point[1] - e.center[1];
+  const double u = ca * x + sa * y, v = -sa * x + ca * y;
+  const double c2 = e.major * e.major - e.minor * e.minor;
+  // (The discriminant (u^2 + v^2 + c^2)^2 - 4 c^2 u^2, without the difference.)
+  const double q = u * u + v * v - c2, root = std::sqrt(q * q + 4 * c2 * v * v);
+  const double A2 = 0.5 * (u * u + v * v + c2 + root), B2 = 0.5 * (q + root);
+  if (!(B2 > 0) || !(A2 > 0) || !std::isfinite(A2)) { return false; }
+  t = std::atan2(v * std::sqrt(A2), u * std::sqrt(B2));
+  return std::isfinite(t);
+}
+
+// The hole as an ellipse if its best ellipse is far enough from the circle.
+void fitHole(const Loop& loop, double min_ellipse, SimpleDomain::Circle& hole) {
+  std::vector<Vec3> points;
+  for (const Edge& edge : loop) {
+    for (std::size_t i = 1; i < edge.size(); ++i) { points.push_back(edge[i]); }
+  }
+  SimpleDomain::Circle ellipse = hole;
+  if (!SimpleDomain::fitEllipse(points, ellipse)) { return; }
+  if (!(std::abs(1 - ellipse.major / hole.radius) > min_ellipse)) { return; }
+  // (A first sample between the foci has no place on the ellipse: the circle then.)
+  if (!confocalAnomaly(ellipse, loop[0][0], ellipse.start_angle)) { return; }
+  hole = ellipse;
 }
 
 } // namespace
@@ -300,7 +360,7 @@ bool SimpleDomain::Side::reversed(double inward) const {
 bool SimpleDomain::contains(const Vec3& point) const {
   const Eigen::Vector2d p(point[0], point[1]);
   for (const Circle& hole : holes) {
-    if (!((p - Eigen::Vector2d(hole.center[0], hole.center[1])).norm() > hole.radius)) { return false; }
+    if (hole.covers(point)) { return false; }
   }
   std::vector<Eigen::Vector2d> polygon;
   for (const Side& side : sides) {
@@ -404,7 +464,122 @@ double SimpleDomain::sampleParameter(std::size_t side, std::size_t i, std::size_
 
 SimpleDomain::Vec3 SimpleDomain::Circle::eval(double t) const {
   const double phi = start_angle + turn * (kTwoPi * t);
+  if (ellipse) { return ellipsePoint(*this, phi); }
   return center + Vec3(std::cos(phi), std::sin(phi), 0) * radius;
+}
+
+double SimpleDomain::Circle::parameter(const Vec3& point) const {
+  double angle = 0;
+  if (ellipse) {
+    if (!confocalAnomaly(*this, point, angle)) { return 0.0; }
+  } else {
+    const Vec3 dev = (point - center).normalized();
+    angle = std::atan2(dev[1], dev[0]);
+  }
+  // (P. Salvi's circles run clockwise: turn = -1 gives his expression.)
+  double s = std::fmod(turn * (angle - start_angle) + 10 * kTwoPi, kTwoPi) / kTwoPi;
+  if (!(s < 1)) { s = 0; }
+  return s;
+}
+
+bool SimpleDomain::Circle::covers(const Vec3& point) const {
+  const double x = point[0] - center[0], y = point[1] - center[1];
+  if (!ellipse) { return !(Eigen::Vector2d(x, y).norm() > radius); }
+  const double ca = std::cos(axis_angle), sa = std::sin(axis_angle);
+  const double u = (ca * x + sa * y) / major, v = (-sa * x + ca * y) / minor;
+  return !(u * u + v * v > 1);
+}
+
+bool SimpleDomain::fitEllipse(const std::vector<Vec3>& points, Circle& ellipse) {
+  if (points.size() < 5) { return false; }
+  // Coordinates in which the points fill [-1, 1]^2: the numbers stay of one size.
+  Eigen::Vector2d low = points[0].head<2>(), high = low;
+  double z = 0;
+  for (const Vec3& p : points) {
+    if (!p.allFinite()) { return false; }
+    low = low.cwiseMin(p.head<2>());
+    high = high.cwiseMax(p.head<2>());
+    z += p[2];
+  }
+  const Eigen::Vector2d middle = 0.5 * (low + high);
+  const double sigma = 0.5 * (high - low).maxCoeff();
+  if (!(sigma > 0) || !std::isfinite(sigma)) { return false; }
+  // The scatter matrix of (x^2, x y, y^2 | x, y, 1) in blocks.
+  Eigen::Matrix3d S1 = Eigen::Matrix3d::Zero(), S2 = S1, S3 = S1;
+  for (const Vec3& p : points) {
+    const double x = (p[0] - middle[0]) / sigma, y = (p[1] - middle[1]) / sigma;
+    const Eigen::Vector3d quadratic(x * x, x * y, y * y), linear(x, y, 1);
+    S1 += quadratic * quadratic.transpose();
+    S2 += quadratic * linear.transpose();
+    S3 += linear * linear.transpose();
+  }
+  // (D, E, F) = T (A, B, C); S3 is singular only for points on a line.
+  const Eigen::FullPivLU<Eigen::Matrix3d> lu(S3);
+  if (!lu.isInvertible()) { return false; }
+  const Eigen::Matrix3d T = -lu.solve(S2.transpose());
+  const Eigen::Matrix3d M = S1 + S2 * T;
+  // C1^-1 M with the matrix C1 of the constraint 4 A C - B^2 = 1. It is not
+  // symmetric: the eigenvectors of a general matrix.
+  Eigen::Matrix3d reduced;
+  reduced.row(0) = 0.5 * M.row(2);
+  reduced.row(1) = -M.row(1);
+  reduced.row(2) = 0.5 * M.row(0);
+  if (!reduced.allFinite()) { return false; }
+  const Eigen::EigenSolver<Eigen::Matrix3d> solver(reduced);
+  if (solver.info() != Eigen::Success) { return false; }
+  // The one eigenvector with 4 A C - B^2 > 0 is the ellipse.
+  Eigen::Vector3d a1 = Eigen::Vector3d::Zero();
+  double best = 0;
+  for (int k = 0; k < 3; ++k) {
+    const Eigen::Vector3cd complex = solver.eigenvectors().col(k);
+    // (A real vector up to a common factor: turned so that its largest entry is real.)
+    int at = 0;
+    complex.cwiseAbs().maxCoeff(&at);
+    if (!(std::abs(complex[at]) > 0)) { continue; }
+    const Eigen::Vector3cd turned = complex / complex[at];
+    if (turned.imag().norm() > 1e-8) { continue; }
+    const Eigen::Vector3d v = turned.real().normalized();
+    const double condition = 4 * v[0] * v[2] - v[1] * v[1];
+    if (condition > best) {
+      best = condition;
+      a1 = v;
+    }
+  }
+  if (!(best > 0)) { return false; }
+  const Eigen::Vector3d a2 = T * a1;
+  const double A = a1[0], B = a1[1], C = a1[2], D = a2[0], E = a2[1], F = a2[2];
+  // The centre: where the gradient vanishes. Then f = f0 + (the quadratic part about it).
+  const double det = 4 * A * C - B * B;
+  const double x0 = (B * E - 2 * C * D) / det, y0 = (B * D - 2 * A * E) / det;
+  double f0 = A * x0 * x0 + B * x0 * y0 + C * y0 * y0 + D * x0 + E * y0 + F;
+  Eigen::Matrix2d Q;
+  Q << A, 0.5 * B, 0.5 * B, C;
+  const Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> axes(Q);
+  if (axes.info() != Eigen::Success) { return false; }
+  // (Both eigenvalues have one sign; with the other sign for f0 the conic is a real ellipse.)
+  Eigen::Vector2d lambda = axes.eigenvalues();
+  int major_index = 0;
+  if (lambda[0] < 0) {
+    lambda = -lambda;
+    f0 = -f0;
+    major_index = 1;  // now the smaller of the two
+    std::swap(lambda[0], lambda[1]);
+  }
+  if (!(lambda[0] > 0) || !(f0 < 0)) { return false; }
+  const double major = sigma * std::sqrt(-f0 / lambda[0]), minor = sigma * std::sqrt(-f0 / lambda[1]);
+  const Eigen::Vector2d direction = axes.eigenvectors().col(major_index);
+  if (!(minor > 0) || !(major >= minor) || !std::isfinite(major) || !std::isfinite(x0) || !std::isfinite(y0)) { return false; }
+  double angle = std::atan2(direction[1], direction[0]);
+  // (A direction, not a vector: in (-pi/2, pi/2].)
+  if (angle > 0.25 * kTwoPi) { angle -= 0.5 * kTwoPi; }
+  if (angle <= -0.25 * kTwoPi) { angle += 0.5 * kTwoPi; }
+  ellipse.center = Vec3(middle[0] + sigma * x0, middle[1] + sigma * y0, z / double(points.size()));
+  ellipse.major = major;
+  ellipse.minor = minor;
+  ellipse.axis_angle = angle;
+  ellipse.radius = meanRadius(major, minor);
+  ellipse.ellipse = true;
+  return true;
 }
 
 bool SimpleDomain::fit(const std::vector<Loop>& loops, const Options& options, std::string* why) {
@@ -413,6 +588,7 @@ bool SimpleDomain::fit(const std::vector<Loop>& loops, const Options& options, s
   if (!wellFormed(loops, why)) { return false; }
   if (!(options.min_bulge >= 0)) { return fail(why, "the smallest bulge of a parabola must not be negative"); }
   if (!(options.min_reverse_bulge >= 0)) { return fail(why, "the smallest bulge of a reversed parabola must not be negative"); }
+  if (!(options.min_ellipse >= 0)) { return fail(why, "the threshold of the elliptic holes must not be negative"); }
 
   std::vector<Side> fitted_sides;
   std::vector<Circle> fitted_holes;
@@ -448,6 +624,7 @@ bool SimpleDomain::fit(const std::vector<Loop>& loops, const Options& options, s
       if (!(fitted_holes.back().radius > 0) || !std::isfinite(fitted_holes.back().start_angle)) {
         return fail(why, loopName(loop) + " has no extent");
       }
+      fitHole(loops[loop], options.min_ellipse, fitted_holes.back());
     }
   }
   sides = std::move(fitted_sides);
@@ -486,7 +663,7 @@ bool SimpleDomain::sample(std::vector<Loop>& loops) const {
         // The last sample of the loop is its first one again, exactly.
         const std::size_t k = index == c.samples ? 0 : index;
         double phi = c.start_angle + c.turn * (kTwoPi * k / c.samples);
-        edge[i] = c.center + Vec3(std::cos(phi), std::sin(phi), 0) * c.radius;
+        edge[i] = c.ellipse ? ellipsePoint(c, phi) : Vec3(c.center + Vec3(std::cos(phi), std::sin(phi), 0) * c.radius);
         index++;
       }
       index--; // the next side begins with this sample
@@ -637,12 +814,40 @@ bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, const SimpleDomainGi
   }
   for (std::size_t k = 0; k < given.holes.size(); ++k) {
     const Vec3 center = flat(given.holes[k].center);
-    const double radius = given.holes[k].radius;
+    const double radius = given.holes[k].radius, other = given.holes[k].other_radius, angle = given.holes[k].axis_angle;
     if (!center.allFinite() || !(radius > 0) || !std::isfinite(radius)) {
       return fail(why, "hole " + std::to_string(k + 1) + " of the simplified domain given needs a finite centre and a radius above 0");
     }
-    fitted.holes[k].center = center;
-    fitted.holes[k].radius = radius;
+    if (!(other >= 0) || !std::isfinite(other) || !std::isfinite(angle)) {
+      return fail(why, "hole " + std::to_string(k + 1) + " of the simplified domain given needs a finite other radius, 0 or more, and a finite angle");
+    }
+    SimpleDomain::Circle& hole = fitted.holes[k];
+    // (The direction of the first sample: as it was seen from the centre of the fitted hole.)
+    const Vec3 first = hole.eval(0.0) - hole.center;
+    const double direction = hole.ellipse ? std::atan2(first[1], first[0]) : hole.start_angle;
+    hole.center = center;
+    if (other > 0 && other != radius) {
+      const double major = std::max(radius, other), minor = std::min(radius, other);
+      // (The major axis: that of `radius`, or the one across it; a direction, in (-pi/2, pi/2].)
+      double axis = std::remainder(other > radius ? angle + 0.25 * kTwoPi : angle, 0.5 * kTwoPi);
+      if (axis <= -0.25 * kTwoPi) { axis += 0.5 * kTwoPi; }
+      // (The fitted ellipse given again, wherever its centre is put: its samples start where
+      // they did around it, so that the fitted curves given back are the fitted domain.)
+      const bool same = hole.ellipse && hole.major == major && hole.minor == minor && hole.axis_angle == axis;
+      hole.ellipse = true;
+      hole.major = major;
+      hole.minor = minor;
+      hole.axis_angle = axis;
+      hole.radius = meanRadius(major, minor);
+      // (Else: at the point of the ellipse in that direction from its centre.)
+      if (!same) { hole.start_angle = std::atan2(major * std::sin(direction - axis), minor * std::cos(direction - axis)); }
+    } else {
+      hole.ellipse = false;
+      hole.radius = radius;
+      hole.major = hole.minor = radius;
+      hole.axis_angle = 0.0;
+      hole.start_angle = direction;
+    }
   }
   repairReversedSides(fitted, options.repair_zone_nodes);
   return sampleAndCheck(loops, simplified, fitted, shape, why);

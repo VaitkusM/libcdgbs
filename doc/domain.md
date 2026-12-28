@@ -24,7 +24,7 @@ loop of the patch. `SurfGBS::compute_domain_boundary` builds the loops and
 4. **Polygon** (optional, `domain_type`). The perimeter is replaced by a
    polygon with one straight side per side.
 5. **Simplification** (optional). The loops are replaced by straight lines,
-   parabolas and circles.
+   parabolas, circles and ellipses.
 6. **Meshing.** The region is triangulated with the samples of the loops as
    its boundary vertices.
 
@@ -183,13 +183,16 @@ meshed:
   of the side. A side that curves out of the domain becomes a **reversed
   parabola**, one that has the domain in its hollow; it is a straight line
   only if it is very nearly straight.
-- A hole becomes a **circle**. Its centre is the mean of the samples of the
-  loop, its radius their mean distance from the centre.
+- A hole becomes a **circle**: its centre is the mean of the samples of the
+  loop, its radius their mean distance from the centre. Or an **ellipse**,
+  if the ellipse that fits the samples best is far enough from that circle:
+  see [Elliptic holes](#elliptic-holes).
 
 | Field | Option | Default | Meaning |
 |---|---|---|---|
 | `simple_domain_min_bulge` | `--min-bulge <x>` | 0.1 | A side becomes a parabola if the fitted middle control point lies at least this far from the chord, on the domain's side of it, as a fraction of the chord length. (The arc itself departs half as far from the chord.) The value must not be negative (the simplification is then refused) |
 | `simple_domain_min_reverse_bulge` | `--min-reverse-bulge <x>` | 0.01 | The same for a side that curves out of the domain: it becomes a reversed parabola if the control point lies at least this far from the chord, on the side away from the domain. Infinity: such sides are always straightened. Not negative |
+| `simple_domain_min_ellipse` | `--min-ellipse <x>` | 0.05 | A hole becomes an ellipse if the major axis of its best ellipse differs from the diameter of its circle by more than this fraction. 0: every hole; infinity: none. Not negative |
 | `simple_domain_fit` | `--fit-by-parameter` \| `--fit-by-distance` | by parameter | How the middle control point is fitted, see below |
 | `simple_domain_fit_iterations` | – | 200 | Most rounds of the fit by distance |
 | `simple_domain_arc_samples` | `--no-arc-samples` \| `--arc-samples` | off | Samples of a parabolic side at equal arc lengths along it instead of at uniform parameters of the parabola |
@@ -198,25 +201,74 @@ The samples keep their number and order, so sample `i` of a side still
 belongs to sample `i` of the boundary in 3D. The corners of the perimeter
 stay in place. The samples of a hole are spread uniformly over its circle,
 starting in the direction of the first sample and running the way the loop
-runs. Everything computed afterwards (the automatic h-widths, the mesh, the
+runs (on an ellipse: uniformly in its eccentric anomaly, see below).
+Everything computed afterwards (the automatic h-widths, the mesh, the
 local parameters, the templates) uses the simplified domain.
+
+### Elliptic holes
+
+A hole that is clearly longer than it is wide is poorly described by a
+circle, and the circle of a long hole next to the perimeter may not even
+fit into the domain. The
+best ellipse of a hole is the one that fits the samples of its loop in the
+algebraic least-squares sense (`SimpleDomain::fitEllipse`): of all conics
+
+    f(x, y) = A x^2 + B x y + C y^2 + D x + E y + F    with    4 A C - B^2 = 1
+
+the one with the smallest sum of `f^2` over the samples. The condition
+(Fitzgibbon's) admits ellipses only and makes the answer unique. It is
+solved in the form of Halir and Flusser: with `S` the 6 x 6 scatter matrix
+of `(x^2, x y, y^2, x, y, 1)` in 3 x 3 blocks `S1, S2; S2^T, S3`, the linear
+coefficients are `(D, E, F) = T (A, B, C)` with `T = -S3^-1 S2^T`, and
+`(A, B, C)` is the one eigenvector of `C1^-1 (S1 + S2 T)` -- `C1` the matrix
+of the condition, the product not symmetric -- that has `4 A C - B^2 > 0`.
+The samples are first moved and scaled into the square `[-1, 1]^2`. The
+centre is where the gradient of `f` vanishes; the semi-axes `a >= b` and
+their directions follow from the value of `f` there and the eigenvalues of
+the quadratic part. (After section 2 of the note "Ellipszis lyukak", v1.3,
+2026.)
+
+The hole becomes this ellipse if
+
+    | 1 - (2 a) / (the diameter of the circle) |  >  simple_domain_min_ellipse,
+
+the circle being the one described above; otherwise it stays that circle,
+exactly as without the option. No ellipse is fitted to fewer than five
+samples.
+
+The samples of an elliptic hole are placed at equal steps of the eccentric
+anomaly `t` -- the angle of the point `(a cos t, b sin t)` in the frame of
+the axes --, in the direction of the loop, starting where the first sample
+is carried to the ellipse along the hyperbola that has the foci of the
+ellipse. Those hyperbolas leave the ellipse at right angles, and the
+parameter of a point around an elliptic hole (`SimpleDomain::Circle::parameter`)
+is the `t` of the hyperbola through it, as the parameter around a circle is
+the angle of the ray through the point.
+
+`SimpleDomain::Circle` describes both: `ellipse`, `major`, `minor` and
+`axis_angle` for an ellipse; `radius` is then its mean radius (the mean
+distance of its points from the centre, uniformly in `t`).
 
 ### Curves given instead of fitted
 
 `SurfGBS::simple_domain_given` (a `SimpleDomainGiven`: per side of the
 perimeter whether it is a parabola and its three control points, per hole a
-centre and a radius; no command-line option) puts these lines, parabolas and
-circles in place of the fitted ones — curves set by hand, say. It is set
+centre and a radius -- or, for an ellipse, its two semi-axes and the angle
+of the first one from the x axis: `radius`, `other_radius`, `axis_angle` --;
+no command-line option) puts these lines, parabolas, circles and ellipses in
+place of the fitted ones — curves set by hand, say. It is set
 after `load_ribbons`, which clears it, and before the domain is simplified.
 The samples are placed on the given curves exactly as on fitted ones, with
 the corners of the perimeter where the given sides have them; a hole keeps
-the direction of its first sample and the way it runs. `simple_domain_fit`
+the direction of its first sample and the way it runs (the fitted ellipse
+given again, or moved, keeps the place on it where its samples start). `simple_domain_fit`
 and `simple_domain_min_bulge` then decide nothing, `simple_domain_arc_samples`
 still does.
 
 What is given must have the sides and the holes of the patch; every side
 must have a length and end exactly where the next begins; a radius must be
-positive; and the result must pass the checks of [Validity](#validity).
+positive (the other radius of a hole 0, for a circle, or more); and the
+result must pass the checks of [Validity](#validity).
 Otherwise the domain is not simplified and `simple_domain_problem` says why.
 A parabola may bulge either way; one whose middle control point is on its
 chord is taken as the straight line. Reversed parabolas are
@@ -294,18 +346,18 @@ distance is meant for such sides.
 ### Validity
 
 Straightening can make the loops cross: a chord can cut through a hole, or
-a circle can be wider than the gap it lies in. A result that is not a valid
+a circle or an ellipse can be wider than the gap it lies in. A result that is not a valid
 domain is refused: loops that intersect, a hole outside the perimeter or
 inside another hole, a loop turned inside out. The developed domain is then
 kept, a warning is written to `std::cerr`,
 `SurfGBS::simple_domain_applied` stays `false` and
-`SurfGBS::simple_domain_problem` gives the reason. Of the examples, this
-happens for `Palack_V3.mgbs`.
+`SurfGBS::simple_domain_problem` gives the reason. None of the examples is
+refused.
 
 ### API
 
-- `SurfGBS::simple_domain_shape` holds the lines, parabolas and
-  circles (`SimpleDomain`) when the domain is simplified: the fitted ones,
+- `SurfGBS::simple_domain_shape` holds the lines, parabolas, circles and
+  ellipses (`SimpleDomain`) when the domain is simplified: the fitted ones,
   or those of `simple_domain_given`.
 - `SurfGBS::simplify_domain` simplifies the current domain on request,
   between `compute_domain_boundary` and `compute_domain_mesh`. The automatic
@@ -313,6 +365,9 @@ happens for `Palack_V3.mgbs`.
 - `libcdgbs/SimpleDomain.hpp` works on any loops of polylines:
   `SimpleDomain::fit` and `sample`, `simplifyDomain` (fit, sample and
   validity check in one call) and `isValidDomain`.
+- `SimpleDomain::fitEllipse` fits an ellipse to points;
+  `SimpleDomain::Circle` (a hole, circle or ellipse) has `eval`, `parameter`
+  and `covers`.
 - `SimpleDomain::Side::arcFraction` and `parameterAtArc` convert between
   the parameter of a side and its arc length;
   `SimpleDomain::sampleParameter` gives the parameter of a sample.
@@ -323,11 +378,12 @@ The construction is P. Salvi's (`SimpleDomain::init` in the `side-params`
 branch of [his fork](https://github.com/salvipeter/libcdgbs)), with these
 differences: the circles run in the direction of the loop they replace
 (there always clockwise), results that are not valid domains are refused,
-and the fit by distance, the samples by arc length and the curves given
-instead of fitted are additions.
+and the fit by distance, the samples by arc length, the elliptic holes and
+the curves given instead of fitted are additions.
 
 ## Tests
 
-`tests/simple_domain_test.cpp` covers the simplified domain;
+`tests/simple_domain_test.cpp` covers the simplified domain,
+`tests/hole_test.cpp` its elliptic holes;
 `tests/periodic_test.cpp` covers the parameters of the mesh and of the
 placement of the holes.

@@ -177,13 +177,17 @@ namespace libcdgbs {
         bool ng1_keep_end_derivatives = false;
         /// The simplified domain (SimpleDomain.hpp): compute_domain_boundary
         /// replaces the developed boundary by straight lines and parabolas
-        /// on the perimeter and circles for the holes. See
+        /// on the perimeter and circles or ellipses for the holes. See
         /// SurfGBS::simple_domain.
         bool simple_domain = false;
         /// See SimpleDomain::Options::min_bulge.
         double simple_domain_min_bulge = 0.1;
         /// See SimpleDomain::Options::min_reverse_bulge.
         double simple_domain_min_reverse_bulge = 0.01;
+        /// See SimpleDomain::Options::min_ellipse: how far the best ellipse
+        /// of a hole must be from its circle for the hole to become an
+        /// ellipse.
+        double simple_domain_min_ellipse = 0.05;
         /// See SimpleDomain::Options::fit, fit_iterations and
         /// arc_length_samples: the parabolas of the simplified domain
         /// fitted to the shape of the sides, and the samples of the
@@ -262,6 +266,18 @@ namespace libcdgbs {
         /// See SimpleDomain::ParameterOptions::pullback (not the drawback
         /// of the blends).
         double implicit_pullback = 2.0;
+        /// With implicit_parameters: which sides count as nearer than they
+        /// are in h of a side, and by how much: see SimpleDomain::FarSides
+        /// and ParameterOptions::repulsion. (implicit_pullback is that of
+        /// FarSides::Cut.)
+        SimpleDomain::FarSides implicit_far_sides = SimpleDomain::FarSides::Depth;
+        double implicit_repulsion = 1.0;
+        /// With implicit_parameters: the distance from a hole, what a hole
+        /// counts for in h, and its partner: see SimpleDomain::HoleDistance,
+        /// HoleWeight and ParameterOptions::hole_partner.
+        SimpleDomain::HoleDistance implicit_hole_distance = SimpleDomain::HoleDistance::Radial;
+        SimpleDomain::HoleWeight implicit_hole_weight = SimpleDomain::HoleWeight::Partner;
+        double implicit_hole_partner = 1.0;
         /// What s of a side of the perimeter is: see
         /// SimpleDomain::SideParameter.
         SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;
@@ -442,6 +458,8 @@ namespace libcdgbs {
     double simple_domain_min_bulge = 0.1;
     /// SimpleDomain::Options::min_reverse_bulge of the simplified domain.
     double simple_domain_min_reverse_bulge = 0.01;
+    /// SimpleDomain::Options::min_ellipse of the simplified domain.
+    double simple_domain_min_ellipse = 0.05;
     /// The curves of the simplified domain, if domain_boundary_curves are
     /// the samples of one (simple_domain_applied); empty otherwise.
     SimpleDomain simple_domain_shape;
@@ -495,6 +513,11 @@ namespace libcdgbs {
     double implicit_reversed_band = 6.0;
     int implicit_reversed_delta_power = 4;
     double implicit_pullback = 2.0;
+    SimpleDomain::FarSides implicit_far_sides = SimpleDomain::FarSides::Depth;
+    double implicit_repulsion = 1.0;
+    SimpleDomain::HoleDistance implicit_hole_distance = SimpleDomain::HoleDistance::Radial;
+    SimpleDomain::HoleWeight implicit_hole_weight = SimpleDomain::HoleWeight::Partner;
+    double implicit_hole_partner = 1.0;
     SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;
     double implicit_foot_softness = 0.5;
     bool implicit_arc_length = false;

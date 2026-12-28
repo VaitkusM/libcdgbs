@@ -20,6 +20,8 @@ namespace libcdgbs {
 ///    away from the domain becomes a straight line.
 ///  - Every hole (loop 1 and up) becomes a circle: its centre is the mean of
 ///    the samples of the loop, its radius their mean distance from the centre.
+///    Or an ellipse, if the ellipse that fits the samples best is longer or
+///    shorter than that circle is wide by more than Options::min_ellipse.
 ///
 /// The polylines keep their number of samples, so sample i of a side still
 /// belongs to sample i of the boundary in 3D. On the perimeter the end points
@@ -29,6 +31,9 @@ namespace libcdgbs {
 /// spread uniformly over its circle, starting in the direction of the first
 /// sample and running the way the loop ran: nothing of a hole stays in place,
 /// and each of its sides gets the arc that its share of the samples gives.
+/// On an ellipse they are spread uniformly in its eccentric anomaly (the
+/// angle t of (a cos t, b sin t)), starting where the hyperbola through the
+/// first sample that has the foci of the ellipse meets it.
 ///
 /// After P. Salvi's SimpleDomain::init (github.com/salvipeter/libcdgbs, branch
 /// side-params). The lines and parabolas are the same; the circles run in the
@@ -69,20 +74,60 @@ struct SimpleDomain {
     bool reversed(double inward) const;
   };
 
-  /// A hole.
+  /// A hole: a circle, or an ellipse (`ellipse`).
   struct Circle {
     Vec3 center = Vec3::Zero();
+    /// Of a circle its radius. Of an ellipse its mean radius: the mean
+    /// distance of its points from the centre, taken uniformly in the
+    /// eccentric anomaly.
     double radius = 0.0;
-    /// Direction of the first sample of the loop as seen from the centre:
-    /// the angle from the x axis, in radians.
+    /// Of a circle: the direction of the first sample of the loop as seen
+    /// from the centre, the angle from the x axis, in radians. Of an
+    /// ellipse: the eccentric anomaly at which the samples start -- the
+    /// angle t of the point (major cos t, minor sin t) in the frame of the
+    /// axes.
     double start_angle = 0.0;
     /// The way the samples run: +1 counter-clockwise, -1 clockwise.
     double turn = 1.0;
     /// Number of distinct samples of the loop.
     std::size_t samples = 0;
-    /// The point at @p t turns from the start (sample i is at i / samples).
+    /// An ellipse with the semi-axes `major` >= `minor`, the major axis at
+    /// the angle `axis_angle` from the x axis (radians). Not set: a circle,
+    /// and the three are not read.
+    bool ellipse = false;
+    double major = 0.0, minor = 0.0, axis_angle = 0.0;
+    /// The point at @p t turns from the start (sample i is at i / samples):
+    /// turns of the angle around a circle, of the eccentric anomaly around
+    /// an ellipse.
     Vec3 eval(double t) const;
+    /// The semi-axes (the radius twice for a circle) and the direction of
+    /// the major axis (the x axis for a circle), whichever the hole is.
+    double semiMajor() const { return ellipse ? major : radius; }
+    double semiMinor() const { return ellipse ? minor : radius; }
+    double axisAngle() const { return ellipse ? axis_angle : 0.0; }
+    /// The parameter of @p point around the hole, in turns from the start,
+    /// in [0, 1), increasing the way the loop runs: for a circle the angle
+    /// of the direction from the centre; for an ellipse the eccentric
+    /// anomaly of the point where it is met by the hyperbola through
+    /// @p point that has its foci (those hyperbolas leave the ellipse at
+    /// right angles). 0 where there is none (the centre of a circle, the
+    /// segment between the foci of an ellipse).
+    double parameter(const Vec3& point) const;
+    /// Whether @p point is inside the hole or on its edge.
+    bool covers(const Vec3& point) const;
   };
+
+  /// The ellipse that fits @p points best in the algebraic sense: of the
+  /// conics f = A x^2 + B x y + C y^2 + D x + E y + F with
+  /// 4 A C - B^2 = 1, the one with the smallest sum of f^2 over the points
+  /// (Fitzgibbon's direct least-squares fit, solved in the form of Halir
+  /// and Flusser, in coordinates in which the points fill [-1, 1]^2; after
+  /// the note "Ellipszis lyukak", v1.3, section 2). Gives `center`, `major`,
+  /// `minor`, `axis_angle` (in (-pi/2, pi/2]) and `radius` of @p ellipse,
+  /// and sets its `ellipse`; the rest is left. False, with nothing changed,
+  /// if there are fewer than five points or they have no such ellipse
+  /// (points on a line, values that are not finite).
+  static bool fitEllipse(const std::vector<Vec3>& points, Circle& ellipse);
 
   struct Options {
     /// A side becomes a parabola if the middle control point of the fitted
@@ -96,6 +141,12 @@ struct SimpleDomain {
     /// the domain. Small by default: such a side is a straight line only if
     /// it is very nearly straight. (Infinity: never a reversed parabola.)
     double min_reverse_bulge = 0.01;
+    /// A hole becomes an ellipse instead of a circle if
+    ///     | 1 - (the major axis of the best ellipse) / (the diameter of the circle) |
+    /// is above this: the ellipse is fitEllipse() of the samples of the
+    /// loop, the circle the one described above. 0: every hole that has
+    /// such an ellipse; infinity: none.
+    double min_ellipse = 0.05;
     /// Whether simplifyDomain() also repairs the reversed parabolas that have
     /// a zone node in the domain (see acceptable()): needed for the distance
     /// of ReversedOverlap::Quarters, the note's; not for
@@ -149,7 +200,7 @@ struct SimpleDomain {
 
   /// Whether @p point is in the domain these curves bound: inside the
   /// perimeter (its parabolas taken as polygons of 64 chords) and outside
-  /// every circle.
+  /// every hole.
   bool contains(const Vec3& point) const;
 
   /// The zone nodes of a reversed parabolic side that matter (after the note
@@ -187,7 +238,7 @@ struct SimpleDomain {
   /// sample is.
   double sampleParameter(std::size_t side, std::size_t i, std::size_t n) const;
 
-  /// Fits the lines, parabolas and circles to @p loops (loop 0: the
+  /// Fits the lines, parabolas, circles and ellipses to @p loops (loop 0: the
   /// perimeter, which may run either way). False, with the reason in
   /// @p why, if the loops cannot be fitted: no loops, a side with fewer than
   /// two samples or one that does not end where the next begins, a side of
@@ -212,11 +263,14 @@ struct SimpleDomain {
   //       (the blended s; or, by choice, mixed with the parameter of the
   //       side's point nearest to the point: see SideParameter)
   //   h of side i of the perimeter:  1 - (w[i] + w[i+1]) / sum of all w,
-  //       with w[j] = 1 / (d[j-1] d[j]) for a side of the perimeter and
-  //       w[k] = 1 / d[k]^2 for a hole
-  //   s of a hole:  the angle around its circle from the start, in turns,
-  //       in [0, 1), increasing the way the loop runs
-  //   h of a hole:  sqrt(1 - w[k] / sum of all w)
+  //       with w[j] = 1 / (d[j-1] d[j]) for a side of the perimeter and,
+  //       for a hole, w[k] = 1 / (d[k] (d[k] + r[k])) or 1 / d[k]^2
+  //       (HoleWeight); in the sum, the sides far from side i can count
+  //       for more (FarSides)
+  //   s of a hole:  Circle::parameter -- the angle around a circle from the
+  //       start, in turns, in [0, 1), increasing the way the loop runs
+  //   h of a hole:  1 - w[k] / sum of all w, or the square root of that
+  //       with w[k] = 1 / d[k]^2 (HoleWeight)
   //
   // h-widths: if a width of side i is below 1, its h is computed on a
   // perimeter in which the neighbour on that side is cut in two at the
@@ -225,7 +279,7 @@ struct SimpleDomain {
 
   /// How the distance of a point from a side of the perimeter is measured.
   /// The choice is for parabolas: a straight side has the distance of
-  /// LineDistance, and a hole the distance from its circle.
+  /// LineDistance, and a hole that of HoleDistance.
   enum class Distance {
     /// The distance from the nearest point of the arc.
     Euclidean,
@@ -348,6 +402,84 @@ struct SimpleDomain {
     /// ends along the parabola continued). foot_softness and blend_power
     /// are not used.
     ConfocalShepard
+  };
+
+  /// How the distance of a point from a hole is measured. All four are 0 on
+  /// the edge of the hole, positive outside it and negative inside. u, v are
+  /// the coordinates of the point in the frame of the hole -- from its
+  /// centre, u along the major axis --, a >= b its semi-axes and
+  /// f = u^2 / a^2 + v^2 / b^2 - 1. A circle is the ellipse with a = b.
+  enum class HoleDistance {
+    /// The distance from the nearest point of the edge. Of an ellipse it is
+    /// found by iteration (the root of the foot point's equation, by
+    /// bisection).
+    Euclidean,
+    /// f scaled to about 1 at unit distance outside the hole, as the
+    /// implicit equation of a parabola is with Distance::Algebraic: divided
+    /// by the mean of its values one unit beyond the four ends of the axes,
+    /// ((2 a + 1) / a^2 + (2 b + 1) / b^2) / 2. It grows with the square of
+    /// the distance far from the hole.
+    Algebraic,
+    /// f over the length of its gradient: f / |grad f|,
+    /// grad f = (2 u / a^2, 2 v / b^2). The distance next to the edge, half
+    /// of it far away. Not finite at the centre.
+    AlgebraicGradient,
+    /// The "simple radial" distance of the note "A simple radial tavolsag"
+    /// (v1.0, 2026): the distance from the osculating circle of the ellipse
+    /// at the point E where the hyperbola through the point that has the
+    /// foci of the ellipse meets it. With c^2 = a^2 - b^2,
+    ///     A^2 = (u^2 + v^2 + c^2 + sqrt((u^2 + v^2 + c^2)^2 - 4 c^2 u^2)) / 2,
+    ///     B^2 = A^2 - c^2
+    /// (the semi-axes of the confocal ellipse through the point),
+    ///     cos t = u / A,  sin t = v / B,  E = (a cos t, b sin t),
+    ///     d0 = |X - E| = sqrt((A - a)^2 cos^2 t + (B - b)^2 sin^2 t),
+    ///     N = sqrt(b^2 cos^2 t + a^2 sin^2 t),   rho = N^3 / (a b),
+    ///     cos phi = ((A - a) b cos^2 t + (B - b) a sin^2 t) / (d0 N),
+    ///     d = (d0^2 + 2 rho d0 cos phi) / (sqrt(rho^2 + d0^2 + 2 rho d0 cos phi) + rho).
+    /// In closed form, no constant to tune; within a few percent of the
+    /// Euclidean distance (5% at worst for a : b = 8), and exactly that
+    /// distance for a circle. Not defined on the segment between the foci
+    /// (inside the hole).
+    Radial
+  };
+
+  /// What a hole counts for in h -- of the sides and of the hole itself --
+  /// with d its distance (HoleDistance).
+  enum class HoleWeight {
+    /// w = 1 / d^2, and h of the hole sqrt(1 - w / sum of all w): the form
+    /// of P. Salvi's implementation ("M5"). (With an exact distance the
+    /// weight alone would make h of the hole start level at its edge, hence
+    /// the root.)
+    Square,
+    /// The hole has a partner, as a side has its neighbour ("M6", and the
+    /// holes of "M8", of the note "Ellipszis lyukak", v1.4, 2026):
+    ///     w = 1 / (d (d + r)),   r = hole_partner * Circle::radius,
+    /// and h of the hole 1 - w / sum of all w, without a root. Next to the
+    /// hole w is about 1 / (d r), as the weight of a corner is next to one
+    /// of its sides, so h starts linearly; far from it w is about 1 / d^2.
+    /// With hole_partner = 0: 1 / d^2 without the root.
+    Partner
+  };
+
+  /// Which sides of the perimeter count as nearer than they are in h of a
+  /// side i, and when ("pulled back", "repelled").
+  enum class FarSides {
+    /// Only for a side with an h-width below 1: the sides that are neither
+    /// the side itself nor one of its two neighbours, their distances
+    /// divided by 1 + pullback * d[i] / L (ParameterOptions::pullback).
+    Cut,
+    /// For every side, whatever its h-widths ("M8", the note "Ellipszis
+    /// lyukak", v1.4, section 4.2): the sides more than two away from side
+    /// i around the perimeter -- all but i - 2 ... i + 2, so none of a
+    /// perimeter of five sides or fewer -- have their distances divided by
+    ///     g = 1 + repulsion * d[i] / L[i],
+    /// L[i] the mean length of the chords of the two neighbours of side i
+    /// (whole, also where an h-width cuts them). So a corner weight
+    /// 1 / (d[j-1] d[j]) of the sum is multiplied by g for each of its two
+    /// sides that is far; the two corners of side i itself, the holes and h
+    /// of the holes are as without. pullback is not used. With
+    /// repulsion = 0: no side counts as nearer.
+    Depth
   };
 
   /// How the distance of a point from a straight side is measured.
@@ -524,6 +656,16 @@ struct SimpleDomain {
 
   struct ParameterOptions {
     Distance distance = Distance::Radial;
+    HoleDistance hole_distance = HoleDistance::Radial;
+    HoleWeight hole_weight = HoleWeight::Partner;
+    /// HoleWeight::Partner: r as a multiple of the (mean) radius of the
+    /// hole; 0 or more. 1 in the note: smaller, and h of the hole starts
+    /// more level at its edge (0: with a level start); larger, and it
+    /// starts more steeply and is crowded there.
+    double hole_partner = 1.0;
+    FarSides far_sides = FarSides::Depth;
+    /// FarSides::Depth: c of g = 1 + c d[i] / L[i]; 0 or more. 1 in the note.
+    double repulsion = 1.0;
     LineDistance line_distance = LineDistance::Smooth;
     ReversedDistance reversed_distance = ReversedDistance::Capped;
     /// ReversedDistance::Straightened: how far from the arc it still
@@ -590,7 +732,7 @@ struct SimpleDomain {
     /// this is empty (some thirty distances a side). Of another size than
     /// the number of sides: computeParameters fails.
     std::vector<double> side_deviation;
-    /// Only for a side with an h-width below 1: the distances of the sides
+    /// FarSides::Cut. Only for a side with an h-width below 1: the distances of the sides
     /// of the perimeter that are neither the side itself nor one of its two
     /// neighbours are divided by 1 + pullback * d / L, d being the distance
     /// from the side and L the mean length of the two neighbours (of their
@@ -730,7 +872,8 @@ struct SimpleDomain {
   /// domain (Distance, LineDistance and what goes with them) is formed in
   /// one way: for inspection. See doc/local-parameters.md.
   enum class DistanceZone {
-    /// A hole: the distance from its circle, everywhere.
+    /// A hole: the distance from its circle or ellipse (HoleDistance),
+    /// everywhere.
     Circle,
     /// A straight side, between the perpendiculars through its two ends: the
     /// distance from its line.
@@ -815,15 +958,15 @@ struct SimpleDomain {
       std::size_t loop = 0, side = 0;
       double from = 0.0, to = 1.0;
       /// The distance of the point from the curve as the formulas take
-      /// it: measured the way ParameterOptions::distance says, zero on the
+      /// it: measured the way ParameterOptions::distance (hole_distance) says, zero on the
       /// curve the point is known to be on (On), and for the sides that
-      /// the pullback acts on divided by its factor.
+      /// the pullback or the repulsion acts on (FarSides) divided by its factor.
       double distance = 0.0;
       /// The weight of the entry as a share of the sum of all weights of
       /// the view: 1 / (d of the entry before * d of the entry) for a
       /// piece of the perimeter (the entry before the first is the last
       /// piece) -- the weight of the corner the piece starts at --, and
-      /// 1 / d^2 for a hole. On the boundary, where weights are infinite,
+      /// 1 / d^2 or 1 / (d (d + r)) for a hole (HoleWeight). On the boundary, where weights are infinite,
       /// the limit of the share.
       double weight = 0.0;
       /// The factor C of the corner the piece starts at (see
@@ -858,7 +1001,8 @@ struct SimpleDomain {
     ///     h = 1 - (weight of entry 0 + weight of entry 1).
     /// views[k][0], k >= 1: the same for hole k - 1: the sides of the
     /// perimeter from side 0 on, uncut, then the holes;
-    ///     h = sqrt(1 - weight of the entry of the hole).
+    ///     h = 1 - weight of the entry of the hole, or with
+    ///     HoleWeight::Square the square root of that.
     std::vector<std::vector<std::vector<Entry> > > views;
   };
 
@@ -869,8 +1013,9 @@ struct SimpleDomain {
   /// of the perimeter, the widths towards the previous and the next side,
   /// each in (0, 1]; empty: all 1. @p on: see On. Needs a perimeter of at
   /// least three sides. False if the arguments do not fit the domain (the
-  /// pullback or the foot softness negative, a blend power that is not
-  /// above 0, a cut fade outside [0, 1] among them) or a
+  /// pullback, the repulsion, the partner of the holes or the foot softness
+  /// negative, a blend power that is not above 0, a cut fade outside [0, 1]
+  /// among them) or a
   /// parameter is not finite (s and h are then not to be used). @p details,
   /// if given, receives what the parameters were formed from (complete
   /// only if the function returns true).
@@ -907,7 +1052,7 @@ bool isValidDomain(const std::vector<SimpleDomain::Loop>& loops, std::string* wh
 /// Replaces @p loops by their simplified domain: fit, repair, sample, and a
 /// check that the result is still a valid domain whose loops run as before
 /// (straightening the sides can make them cross, as can a circle that is
-/// wider than the hole it replaces). On failure the loops are left as they
+/// wider than the hole it replaces, or an ellipse). On failure the loops are left as they
 /// are, @p shape is empty and @p why tells the reason.
 ///
 /// The repair: a reversed parabola that is not acceptable
@@ -922,7 +1067,7 @@ bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, SimpleDomain& shape,
                     const SimpleDomain::Options& options = SimpleDomain::Options(),
                     std::string* why = nullptr);
 
-/// The lines, parabolas and circles of a simplified domain as GIVEN -- set by
+/// The lines, parabolas, circles and ellipses of a simplified domain as GIVEN -- set by
 /// hand, say -- in place of the fitted ones. In the plane of the domain (the
 /// third coordinates are taken as 0).
 struct SimpleDomainGiven {
@@ -934,7 +1079,14 @@ struct SimpleDomainGiven {
   };
   struct Hole {
     Eigen::Vector3d center = Eigen::Vector3d::Zero();
+    /// Of a circle its radius; of an ellipse one of its semi-axes.
     double radius = 0.0;
+    /// Above 0: an ellipse, this its other semi-axis (the larger of the two
+    /// is its major one, whichever it is), with the axis of `radius` at the
+    /// angle `axis_angle` from the x axis, in radians. Two equal semi-axes:
+    /// the circle.
+    double other_radius = 0.0;
+    double axis_angle = 0.0;
   };
   std::vector<Side> sides;  ///< of the perimeter, in its order
   std::vector<Hole> holes;  ///< holes[k] replaces loop k + 1
@@ -943,9 +1095,13 @@ struct SimpleDomainGiven {
 /// simplifyDomain() with the curves @p given instead of fitted: the samples
 /// of @p loops are placed on them as on fitted ones (the corners of the
 /// perimeter go where the given sides have them; a hole keeps the direction
-/// of its first sample and the way it runs). What is given must have the
+/// of its first sample as seen from its centre, and the way it runs; an
+/// ellipse that has the axes of the fitted one -- moved, at most -- keeps
+/// the eccentric anomaly at which its samples start, so that the fitted
+/// curves given again are the fitted domain exactly). What is given must have the
 /// sides and holes of @p loops and be finite; every side must have a length
-/// and end exactly where the next one begins; a radius must be positive;
+/// and end exactly where the next one begins; a radius must be positive (the
+/// other radius of a hole not negative);
 /// and the result must be a valid domain whose loops run as before.
 /// Otherwise the loops are left as they are, @p shape is empty and @p why
 /// tells the reason. A parabola may bulge either way (out of the domain: a

@@ -237,6 +237,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::simple_domain = params.simple_domain;
   SurfGBS::simple_domain_min_bulge = params.simple_domain_min_bulge;
   SurfGBS::simple_domain_min_reverse_bulge = params.simple_domain_min_reverse_bulge;
+  SurfGBS::simple_domain_min_ellipse = params.simple_domain_min_ellipse;
   SurfGBS::implicit_parameters = params.implicit_parameters;
   SurfGBS::implicit_distance = params.implicit_distance;
   SurfGBS::implicit_line_distance = params.implicit_line_distance;
@@ -249,6 +250,11 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::implicit_reversed_band = params.implicit_reversed_band;
   SurfGBS::implicit_reversed_delta_power = params.implicit_reversed_delta_power;
   SurfGBS::implicit_pullback = params.implicit_pullback;
+  SurfGBS::implicit_far_sides = params.implicit_far_sides;
+  SurfGBS::implicit_repulsion = params.implicit_repulsion;
+  SurfGBS::implicit_hole_distance = params.implicit_hole_distance;
+  SurfGBS::implicit_hole_weight = params.implicit_hole_weight;
+  SurfGBS::implicit_hole_partner = params.implicit_hole_partner;
   SurfGBS::implicit_side_parameter = params.implicit_side_parameter;
   SurfGBS::implicit_foot_softness = params.implicit_foot_softness;
   SurfGBS::implicit_arc_length = params.implicit_arc_length;
@@ -1298,6 +1304,7 @@ bool SurfGBS::simplify_domain(std::string* why)
   SimpleDomain::Options options;
   options.min_bulge = simple_domain_min_bulge;
   options.min_reverse_bulge = simple_domain_min_reverse_bulge;
+  options.min_ellipse = simple_domain_min_ellipse;
   options.repair_zone_nodes = implicit_reversed_distance == SimpleDomain::ReversedDistance::Capped &&
                               implicit_reversed_overlap == SimpleDomain::ReversedOverlap::Quarters;
   options.fit = simple_domain_fit;
@@ -1374,6 +1381,11 @@ SimpleDomain::ParameterOptions SurfGBS::implicit_parameter_options() const
   options.reversed_band = implicit_reversed_band;
   options.reversed_delta_power = implicit_reversed_delta_power;
   options.pullback = implicit_pullback;
+  options.far_sides = implicit_far_sides;
+  options.repulsion = implicit_repulsion;
+  options.hole_distance = implicit_hole_distance;
+  options.hole_weight = implicit_hole_weight;
+  options.hole_partner = implicit_hole_partner;
   options.side_parameter = implicit_side_parameter;
   options.foot_softness = implicit_foot_softness;
   options.arc_length = implicit_arc_length;

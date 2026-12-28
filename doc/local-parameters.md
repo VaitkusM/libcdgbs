@@ -141,19 +141,25 @@ simplified domain.
 
 Let `d[j]` be the distance of the point from side `j` of the perimeter and
 `d[k]` its distance from hole `k`. With the weights
-`w[j] = 1 / (d[j-1] d[j])` for a side of the perimeter and
-`w[k] = 1 / d[k]^2` for a hole:
+`w[j] = 1 / (d[j-1] d[j])` for a side of the perimeter -- the weight of the
+corner where side `j` begins -- and `w[k] = 1 / (d[k] (d[k] + r[k]))` for a
+hole (or `1 / d[k]^2`: see [Holes](#holes)):
 
 - Side `i` of the perimeter:
   `h = 1 - (w[i] + w[i+1]) / sum(w)` and, by default,
-  `s = d[i-1] / (d[i-1] + d[i+1])` (the *blended* `s`).
-- A hole: `h = sqrt(1 - w[k] / sum(w))`, and `s` is the angle around its
-  circle from the start of the loop, in turns, in the direction in which
-  the loop runs.
+  `s = d[i-1] / (d[i-1] + d[i+1])` (the *blended* `s`). In the sum, the
+  corners of the sides far from side `i` can count for more: see
+  [Far sides](#far-sides).
+- A hole: `h = 1 - w[k] / sum(w)` (with the weight `1 / d[k]^2`: the square
+  root of that), and `s` is the parameter around the hole from the start of
+  the loop, in turns, in the direction in which the loop runs: the angle
+  around a circle; around an ellipse the eccentric anomaly of the point
+  where the hyperbola through the point that has the foci of the ellipse
+  meets it ([domain.md](domain.md#elliptic-holes)).
 
 ### Distances
 
-The distance from a hole is the distance from its circle.
+The distance from a hole is described under [Holes](#holes).
 
 **Straight sides.** `implicit_line_distance` selects one of two
 (`SimpleDomain::LineDistance`):
@@ -449,7 +455,7 @@ even one. Such a side is better fitted flatter, or kept `Capped`. An arc that
 passes behind its own normals is repaired by `simplifyDomain` with either
 choice.
 
-The pieces that an [h-width](#h-widths-and-pullback) cuts off a reversed
+The pieces that an [h-width](#h-widths-in-the-implicit-parameters) cuts off a reversed
 side are skew arcs of the same kind, and get the same distance.
 
 The `s` of a reversed side is always the blended `s`, whichever side
@@ -648,20 +654,122 @@ than 0.02 somewhere, has no such function and keeps its `s`
 (`SideSpline::applied`; `SurfGBS::implicit_parameter_options().side_spline`
 has the functions of a patch).
 
-### h-widths and pullback
+### Holes
+
+After the notes "Ellipszis lyukak" (v1.4) and "A simple radial távolság"
+(v1.0), 2026.
+
+**The distance from a hole.** `implicit_hole_distance`
+(`SimpleDomain::HoleDistance`) selects one of four. All are 0 on the edge
+of the hole, positive outside it and negative inside. `u, v` are the
+coordinates of the point in the frame of the hole (from its centre, `u`
+along the major axis), `a >= b` its semi-axes, and
+`f = u^2 / a^2 + v^2 / b^2 - 1`. A circle is the ellipse with `a = b`.
+
+| Value | Option | Distance |
+|---|---|---|
+| `Euclidean` | `--hole-distance euc` | From the nearest point of the edge. For an ellipse the only one that needs an iteration: the root of the foot point's equation `(a u / (t + a^2))^2 + (b v / (t + b^2))^2 = 1`, by bisection (D. Eberly's form) |
+| `Algebraic` | `--hole-distance alg` | `f` scaled to about 1 at unit distance outside the hole, as the implicit equation of a parabola is: divided by the mean of its values one unit beyond the four ends of the axes, `((2 a + 1) / a^2 + (2 b + 1) / b^2) / 2`. Far from the hole it grows with the square of the distance |
+| `AlgebraicGradient` | `--hole-distance grad` | `f / |grad f|`, `grad f = (2 u / a^2, 2 v / b^2)`: the distance next to the edge, half of it far away. Not finite at the centre |
+| `Radial` (default) | `--hole-distance rad` | The *simple radial* distance, below |
+
+The simple radial distance has two steps, both in closed form. First the
+point `X = (u, v)` is carried to the ellipse along the hyperbola through it
+that has the foci of the ellipse (these hyperbolas leave the ellipse at
+right angles): with `c^2 = a^2 - b^2`,
+
+    A^2 = (u^2 + v^2 + c^2 + sqrt((u^2 + v^2 + c^2)^2 - 4 c^2 u^2)) / 2,    B^2 = A^2 - c^2
+
+are the semi-axes of the confocal ellipse through `X`, and
+
+    cos t = u / A,    sin t = v / B,    E = (a cos t, b sin t).
+
+Then the ellipse is replaced by its osculating circle at `E`, and the
+distance is measured from that circle: with
+
+    d0 = |X - E| = sqrt((A - a)^2 cos^2 t + (B - b)^2 sin^2 t),
+    N = sqrt(b^2 cos^2 t + a^2 sin^2 t),    rho = N^3 / (a b),
+    cos phi = ((A - a) b cos^2 t + (B - b) a sin^2 t) / (d0 N)
+
+(`rho` the radius of curvature at `E`, `phi` the angle of `X - E` from the
+normal there),
+
+    d = (d0^2 + 2 rho d0 cos phi) / (sqrt(rho^2 + d0^2 + 2 rho d0 cos phi) + rho).
+
+There is no constant to tune. For a circle it is the distance from the
+circle exactly; for an ellipse it is within a few percent of the Euclidean
+distance (in `tests/hole_test.cpp`, on confocal ellipses up to eight times
+the minor axis: at most 0.1% for `a : b = 2`, 1.7% for 5, 3% for 8). The
+code forms `d0 cos phi` without dividing by `d0`, which gives the sign
+inside the hole and no `0 / 0` on the edge. On the segment between the foci
+(inside the hole) the distance has no value.
+
+This is the construction that the `Radial` distance of a parabolic side
+uses, with the line from the focus in place of the hyperbola.
+
+**The weight of a hole.** `implicit_hole_weight`
+(`SimpleDomain::HoleWeight`):
+
+| Value | Option | Weight of hole `k` | `h` of the hole |
+|---|---|---|---|
+| `Partner` (default) | `--hole-weight partner` | `1 / (d (d + r))`, `r = implicit_hole_partner` x the radius of the hole (of an ellipse: its mean radius) | `1 - w[k] / sum(w)` |
+| `Square` | `--hole-weight square` | `1 / d^2` | `sqrt(1 - w[k] / sum(w))` |
+
+The weight of a corner, `1 / (d[j-1] d[j])`, grows as `1 / d` next to one
+of its sides, because the neighbouring side is still a distance away. A
+hole has no neighbour, so `1 / d^2` grows faster, and `1 - w / sum(w)`
+would leave the hole level (as `d^2`); the root of `Square` repairs the
+start of `h` of the hole, but only there. `Partner` gives the hole a
+neighbour instead: a virtual one at the distance `d + r`. Next to the hole
+the weight is about `1 / (d r)` and `h` of the hole starts linearly without
+a root; far from it the weight is about `1 / d^2` as before. The weights of
+all curves then have the same form and the same dimension, and with each
+corner counted for its two sides the shares add up to one:
+
+    (1/2) sum over the sides of (1 - h) + sum over the holes of (1 - h) = 1
+
+(without far sides counted for more, below). `implicit_hole_partner`
+(`--hole-partner <x>`, default 1): smaller, and `h` of the hole starts more
+level (0: the weight `1 / d^2`, without the root); larger, and it starts
+more steeply. The weight of a hole is the same in `h` of the sides and in
+`h` of the holes. ("M6" in the note; `Square` is its "M5".)
+
+### h-widths in the implicit parameters
 
 If an h-width of side `i` is below 1, its `h` is computed on a perimeter in
 which that neighbour is cut in two at the width, so that only the near
 piece counts as the neighbour. The widths are those described
 [above](#h-widths).
 
-`implicit_pullback` (`--pullback <x>`, default 2; 0 switches it off) acts
-on such sides only. The distances of the sides that are neither the side
-itself nor one of its two neighbours are divided by
-`1 + pullback * d[i] / L`, where `L` is the mean length of the near pieces
-of the two neighbours. This makes `h` reach 1 sooner. It is unrelated to the
-*drawback* of the blend functions ([blending.md](blending.md#drawback)),
-which scales `h` inside the blends.
+### Far sides
+
+In `h` of side `i` every corner of the perimeter lowers the share of the
+side, also those of sides far away around the perimeter. Where such a side
+is near in the plane -- the other leg of a hairpin -- it holds the
+iso-lines of `h` back. `implicit_far_sides` (`SimpleDomain::FarSides`) lets
+the far sides count as nearer than they are, the more so the farther the
+point is from side `i`:
+
+| Value | Option | Which sides, and when | Their distances are divided by |
+|---|---|---|---|
+| `Depth` (default) | `--far-sides depth` | For every side `i`: the sides more than two away around the perimeter (all but `i - 2 ... i + 2`; none in a perimeter of five sides or fewer) | `g = 1 + implicit_repulsion * d[i] / L[i]`, `L[i]` the mean length of the chords of the two neighbours of side `i` |
+| `Cut` | `--far-sides cut` | Only for a side `i` with an h-width below 1: the sides that are neither `i` nor one of its two neighbours | `1 + implicit_pullback * d[i] / L`, `L` the mean length of the near pieces of the two neighbours |
+
+`Depth` is the "M8" of the note "Ellipszis lyukak" (v1.4, section 4.2). A
+corner weight `1 / (d[j-1] d[j])` of the sum is multiplied by `g` for each
+of its two sides that is far; the two corners of side `i` itself, the
+weights of the holes, and `h` of the holes are as without. On side `i`
+`g = 1`, so `h` on the boundary does not change, and `h` of a side is never
+below what it is without the option. `L[i]` is taken of the whole
+neighbours also where an h-width cuts them (the pieces of a neighbour are
+never far). The shares of the sides and holes then add up to less than one
+where the option acts. `implicit_repulsion` (`--repulsion <x>`, default 1;
+0 switches it off) is the note's `c`.
+
+`Cut` is the former behaviour (`implicit_pullback`, `--pullback <x>`,
+default 2; 0 switches it off): it makes `h` of a side with an h-width
+reach 1 sooner. Neither is related to the *drawback* of the blend functions
+([blending.md](blending.md#drawback)), which scales `h` inside the blends.
 
 **Gradual take-up** (`implicit_cut_fade`, `--cut-fade <x>`, in [0, 1],
 default 0: off). At a width of exactly 1 a neighbour is whole. Just below 1 it is cut,
@@ -743,7 +851,8 @@ can raise the distortion of the parameter lines on other shapes.
   take the ConfocalShepard form, it is the parameter of
   the side's line or parabola at the sample (or its arc length); with a
   re-parameterization it is the parameter asked for, to within the fit.
-- On a hole, the samples of the loop are at equal angles on its circle, and
+- On a hole, the samples of the loop are at equal angles on its circle (at
+  equal steps of the eccentric anomaly on an ellipse), and
   the angle is mapped to the parameter of the loop so that `s` is that
   parameter at every sample: piecewise linearly between the samples. Where
   the samples are not at equal steps of the parameter (they are placed by
@@ -768,7 +877,8 @@ The harmonic parameters are used instead if
 - the domain could not be simplified,
 - a parameter is not finite at a vertex (possible with the radial
   distance), or
-- an option is out of range: `implicit_pullback` below 0,
+- an option is out of range: `implicit_pullback`, `implicit_repulsion` or
+  `implicit_hole_partner` below 0,
   `implicit_cut_fade` outside [0, 1], with the Foot or Confocal
   parameter `implicit_foot_softness` below 0 or `implicit_blend_power` not
   above 0, or with ConfocalShepard `implicit_shepard_power` not above 0.
@@ -783,7 +893,8 @@ parameters are in use, and `implicit_parameters_problem` why not.
   of the domain, with a `SimpleDomain::ParameterOptions` that holds the
   settings above (`distance`, `line_distance`, `side_parameter`,
   `foot_softness`, `arc_length`, `blend_power`, `shepard_power`,
-  `deviation_threshold`, `reparameterization`, `pullback`, `cut_fade`,
+  `deviation_threshold`, `reparameterization`, `far_sides`, `repulsion`,
+  `pullback`, `hole_distance`, `hole_weight`, `hole_partner`, `cut_fade`,
   `angle_weighted_corners`, the three smoothness orders; and what a patch
   works out once for all its points: `side_deviation`, `side_spline`,
   `ribbon_parameter`).
@@ -797,10 +908,11 @@ parameters are in use, and `implicit_parameters_problem` why not.
   - per side its *view*: the curves its `h` is formed from, in the order of
     the formula (the side, then the other pieces of the perimeter in its
     direction, with the neighbours cut at its h-widths, then the holes),
-    each with its distance (shortened by the pullback where that acts),
+    each with its distance (shortened for the far sides where that acts),
     its weight as a share of the sum, and the factor `C` of the corner it
     starts at. `h = 1 - (weight of entry 0 + weight
-    of entry 1)`, and for a hole `h = sqrt(1 - weight of the hole)`. On the
+    of entry 1)`, and for a hole `h = 1 - weight of the hole` (with
+    `HoleWeight::Square` the square root of that). On the
     boundary, where weights are infinite, the shares are their limits;
   - with Foot or Confocal, the parameter along each side and its weight
     `lambda`; with ConfocalBezier and ConfocalShepard, on the sides that
@@ -852,8 +964,13 @@ to his (`implicit_line_distance = Segment`), with these exceptions:
 - points on the boundary, where the formulas divide by zero, get their
   limits.
 
-With the defaults there is one more difference:
+With the defaults there are more differences:
 
+- a hole can be an ellipse ([domain.md](domain.md#elliptic-holes)); his are
+  circles (`simple_domain_min_ellipse` at infinity);
+- the weight of a hole has a partner; his is `HoleWeight::Square`;
+- the far sides are those of `FarSides::Depth`; his pullback is
+  `FarSides::Cut`;
 - the distance from a straight side is the smooth one described under
   [Distances](#distances). His is the Euclidean distance from the segment
   (`eucLineDistance`), for the sides and for the pieces cut off at
@@ -864,12 +981,14 @@ With the defaults there is one more difference:
   end). Every distance enters every `s` and `h` through the weights, so
   with straight sides in the perimeter all parameters differ wherever some
   straight side, or cut piece of one, is seen from beyond one of its ends.
-  The distances from parabolas and from holes are his without change.
+  The distances from parabolas and from circular holes are his without
+  change.
 
 The Foot and Confocal side parameters, the arc length, the blend power,
 the ConfocalBezier and ConfocalShepard forms, the re-parameterization of
 `s`, the corners weighted by angle,
-the gradual take-up of the h-widths, the choice of the smoothness orders
+the gradual take-up of the h-widths, the distances from an elliptic hole,
+the choice of the smoothness orders
 (his step at the end of a parabola is the quintic, order 2, the default
 here), and the s of a hole taken as the angle
 itself under `uniform_hole_sampling` (his maps it piecewise linearly to
