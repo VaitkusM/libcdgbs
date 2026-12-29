@@ -12,7 +12,9 @@
 //    blended s does not;
 //  - smoothness where the confocal parameter leaves [0, 1];
 //  - with a re-parameterization, calibrations given and not given, a
-//    perimeter that runs the other way, and in SurfGBS on the examples.
+//    perimeter that runs the other way, and in SurfGBS on the examples;
+//  - the factor from the formula instead of the spline (Calibration::Direct),
+//    and its three ways on beyond the ends.
 //
 // Run from the tests directory (the examples are read as ../examples/...).
 
@@ -20,6 +22,7 @@
 #include "libcdgbs/SurfGBS.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <iostream>
@@ -466,6 +469,175 @@ void testExamples() {
     }
 }
 
+// Calibration::Direct: the factor from the formula at every point, and how it goes on beyond the ends.
+void testDirect() {
+    using Form = SimpleDomain::Calibration;
+    using Ends = SimpleDomain::CalibrationEnds;
+    check(SimpleDomain::ParameterOptions().calibration == Form::Spline && SimpleDomain::ParameterOptions().calibration_ends == Ends::Quadratic,
+          "direct: the spline is the default, and the quadratic ends");
+    check(SurfGBS::InputParams().implicit_calibration == Form::Spline && SurfGBS::InputParams().implicit_calibration_ends == Ends::Quadratic, "... and in SurfGBS");
+    for (const bool lean : {false, true}) {
+        const std::vector<Curve> curves = lean ? leaning() : notched();
+        const std::string name = lean ? "direct, leaning: " : "direct, notched: ";
+        SimpleDomain shape;
+        if (!domainOf(curves, shape)) {
+            check(false, name + "the domain");
+            continue;
+        }
+        const std::size_t side = 2;
+        SimpleDomain::ParameterOptions spline = optionsFor(Side::Calibrated);
+        spline.side_calibration = shape.sideCalibrations(spline);
+        SimpleDomain::ParameterOptions direct = spline;
+        direct.calibration = Form::Direct;
+        const auto& calibration = spline.side_calibration[side];
+        check(calibration.applied, name + "side 2 is calibrated");
+        if (!calibration.applied) { continue; }
+        // The values at the ends are those of the spline there; and with the slope and the second derivative they
+        // give the formula's log c a little inside the side (a point next to the side, where tau is its parameter).
+        checkNear(calibration.start[0], calibration.eval(0.0), 1e-9, name + "log c at the start");
+        checkNear(calibration.end[0], calibration.eval(1.0), 1e-9, name + "log c at the end");
+        for (const double step : {2e-4, 5e-4}) {
+            for (const bool at_end : {false, true}) {
+                const double t = at_end ? 1 - step : step;
+                const Vec3 q = shape.sides[side].eval(t), ahead = shape.sides[side].eval(t + 1e-5);
+                Vec3 normal(-(ahead - q)[1], (ahead - q)[0], 0);
+                normal.normalize();
+                Vec3 p = q + 1e-8 * normal;
+                if (!inside(curves, q + 1e-3 * normal)) { p = q - 1e-8 * normal; }
+                SimpleDomain::ParameterDetails details;
+                sAt(shape, direct, p, side, nullptr, nullptr, nullptr, &details);
+                const std::array<double, 3>& f = at_end ? calibration.end : calibration.start;
+                const double x = at_end ? -step : step;
+                checkNear(std::log(details.foot_weight[side]), f[0] + f[1] * x + 0.5 * f[2] * x * x, 2e-5,
+                          name + "the Taylor polynomial at " + (at_end ? "the end" : "the start") + ", " + std::to_string(step) + " inside");
+            }
+        }
+        // Over the domain: where tau is on the side, the spline's s to within what the spline leaves; in (0, 1); the
+        // other sides and h as they are.
+        double gap = 0, beyond_gap = 0;
+        int inside_count = 0, beyond_count = 0;
+        bool in_range = true, rest_same = true;
+        for (int j = 0; j < 60; ++j) {
+            for (int i = 0; i < 60; ++i) {
+                const Vec3 p(-12 + 34 * (i + 0.5) / 60, 0 + 10 * (j + 0.5) / 60, 0);
+                if (!inside(curves, p)) { continue; }
+                Params s0, h0, s1, h1;
+                SimpleDomain::ParameterDetails details;
+                if (!shape.computeParameters(p, kNoWidths, {}, spline, s0, h0, nullptr, &details) || !shape.computeParameters(p, kNoWidths, {}, direct, s1, h1)) {
+                    check(false, name + "the parameters at a point");
+                    continue;
+                }
+                const double tau = details.foot[side];
+                in_range = in_range && s1[0][side] > 0 && s1[0][side] < 1;
+                for (std::size_t k = 0; k < shape.sides.size(); ++k) {
+                    rest_same = rest_same && h0[0][k] == h1[0][k] && (k == side || shape.sides[k].parabola || s0[0][k] == s1[0][k]);
+                }
+                if (tau >= 0 && tau <= 1) {
+                    ++inside_count;
+                    gap = std::max(gap, std::abs(s1[0][side] - s0[0][side]));
+                } else {
+                    ++beyond_count;
+                    beyond_gap = std::max(beyond_gap, std::abs(s1[0][side] - s0[0][side]));
+                }
+            }
+        }
+        check(inside_count > 100, name + "points with tau on the side");
+        checkNear(gap, 0.0, 1e-4, name + "the spline's s where tau is on the side");
+        check(in_range, name + "s strictly between 0 and 1");
+        check(rest_same, name + "h and the straight sides as they are");
+        if (lean) {
+            check(beyond_count > 20, name + "points beyond the ends (" + std::to_string(beyond_count) + ")");
+            checkNear(beyond_gap, 0.0, 0.05, name + "close to the spline's s beyond the ends too");
+        }
+        // Next to the side s is the parameter of the side, closer than the spline brings it.
+        double off = 0;
+        for (int k = 1; k < 40; ++k) {
+            const double t = k / 40.0;
+            const Vec3 q = shape.sides[side].eval(t), ahead = shape.sides[side].eval(t + 1e-5);
+            Vec3 normal(-(ahead - q)[1], (ahead - q)[0], 0);
+            normal.normalize();
+            Vec3 p = q + 1e-7 * normal;
+            if (!inside(curves, q + 1e-3 * normal)) { p = q - 1e-7 * normal; }
+            off = std::max(off, std::abs(sAt(shape, direct, p, side) - t));
+        }
+        checkNear(off, 0.0, 2e-6, name + "next to the side s is its parameter");
+    }
+    // Across the lines tau = 0 and tau = 1 (the leaning domain, along the line of testSmoothness): clamped ends bend s
+    // there, linear ones do not, quadratic ones leave the second derivative without a jump.
+    SimpleDomain shape;
+    if (!domainOf(leaning(), shape)) { return; }
+    SimpleDomain::ParameterOptions options = optionsFor(Side::Calibrated);
+    options.side_calibration = shape.sideCalibrations(options);
+    options.calibration = Form::Direct;
+    const auto point = [](double x) { return Vec3(x, 6.5, 0); };
+    const auto tau = [&](double x) {
+        SimpleDomain::ParameterDetails details;
+        sAt(shape, options, point(x), 2, nullptr, nullptr, nullptr, &details);
+        return details.foot[2];
+    };
+    int places = 0;
+    for (const double wanted : {0.0, 1.0}) {
+        double lo = wanted < 0.5 ? 9.0 : -4.5, hi = wanted < 0.5 ? 14.5 : 1.0;
+        if ((tau(lo) - wanted) * (tau(hi) - wanted) > 0) { continue; }
+        ++places;
+        for (int k = 0; k < 60; ++k) {
+            const double mid = (lo + hi) / 2;
+            ((tau(mid) - wanted) * (tau(lo) - wanted) > 0 ? lo : hi) = mid;
+        }
+        const double x = (lo + hi) / 2;
+        const double slope_of_log_c = wanted < 0.5 ? options.side_calibration[2].start[1] : options.side_calibration[2].end[1];
+        for (const Ends ends : {Ends::Clamped, Ends::Linear, Ends::Quadratic}) {
+            options.calibration_ends = ends;
+            const std::string name = std::string("direct, ") + (ends == Ends::Clamped ? "clamped" : ends == Ends::Linear ? "linear" : "quadratic") + " ends, tau " + std::to_string(wanted) + ": ";
+            const auto value = [&](double at) { return sAt(shape, options, point(at), 2); };
+            const double step = 1e-3;
+            // (No jump of the value: the two one-sided limits by extrapolation.)
+            checkNear(2 * value(x - step) - value(x - 2 * step), 2 * value(x + step) - value(x + 2 * step), 1e-5, name + "s is continuous");
+            const double before = (value(x - step) - value(x - 2 * step)) / step, after = (value(x + 2 * step) - value(x + step)) / step;
+            const double second_left = (value(x - 1e-2) - 2 * value(x - 2e-2) + value(x - 3e-2)) / 1e-4, second_right = (value(x + 3e-2) - 2 * value(x + 2e-2) + value(x + 1e-2)) / 1e-4;
+            // (What the second derivative alone changes the slope by over the three steps between the two.)
+            const double drift = 3 * step * (std::abs(second_left) + std::abs(second_right));
+            if (ends == Ends::Clamped) {
+                if (std::abs(slope_of_log_c) > 0.05) { check(std::abs(after - before) > 10 * drift + 1e-6, name + "the slope of s jumps: " + std::to_string(before) + ", " + std::to_string(after)); }
+            } else {
+                checkNear(after, before, 2 * drift + 1e-6, name + "the slope of s does not jump");
+            }
+            if (ends == Ends::Quadratic) {
+                const double scale = 1e-3 + std::abs(second_left) + std::abs(second_right);
+                check(std::abs(second_left - second_right) < 0.5 * scale, name + "no jump of the second derivative: " + std::to_string(second_left) + ", " + std::to_string(second_right));
+            }
+        }
+    }
+    check(places == 2, "direct: the line crosses tau = 0 and tau = 1");
+    // In SurfGBS: the patch with the formula is next to the one with the spline.
+    for (const char* example : {"pd-pocket.mgbs", "VShape_hole.mgbs"}) {
+        SurfGBS::InputParams params;
+        params.target_length = 6.0;
+        params.simple_domain = true;
+        params.implicit_parameters = true;
+        params.implicit_side_parameter = Side::Calibrated;
+        SurfGBS spline, direct;
+        const bool first = build(spline, example, params);
+        params.implicit_calibration = Form::Direct;
+        const bool second = build(direct, example, params);
+        const std::string name = std::string(example) + ", direct: ";
+        check(first && second && direct.implicit_parameters_applied, name + "built");
+        if (!first || !second || !direct.implicit_parameters_applied) { continue; }
+        check(direct.implicit_parameter_options().calibration == Form::Direct, name + "the options say so");
+        double gap = 0;
+        bool h_same = true;
+        for (std::size_t v = 0; v < direct.s_coords.size(); ++v) {
+            for (std::size_t i = 0; i < direct.s_coords[v][0].size(); ++i) {
+                gap = std::max(gap, std::abs(direct.s_coords[v][0][i] - spline.s_coords[v][0][i]));
+                h_same = h_same && direct.h_coords[v][0][i] == spline.h_coords[v][0][i];
+            }
+        }
+        check(h_same, name + "h as with the spline");
+        checkNear(gap, 0.0, 0.02, name + "s next to the spline's");
+        std::cout << name << "s differs from the spline's by at most " << gap << std::endl;
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -476,6 +648,7 @@ int main() {
     testSmoothness();
     testReparameterized();
     testExamples();
+    testDirect();
     if (failures) {
         std::cerr << failures << " check(s) failed" << std::endl;
         return 1;

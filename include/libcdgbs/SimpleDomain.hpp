@@ -441,6 +441,9 @@ struct SimpleDomain {
     /// other s: on a calibrated side g is then a function of the side's
     /// own parameter. foot_softness, arc_length, blend_power and the
     /// deviations are not used.
+    ///
+    /// ParameterOptions::calibration chooses how c is had at a point: from
+    /// the spline (the default), or from the formula itself (Calibration).
     Calibrated
   };
 
@@ -696,6 +699,39 @@ struct SimpleDomain {
     double eval(double s) const;
   };
 
+  /// SideParameter::Calibrated: how the factor c_i(tau) is had at a point.
+  enum class Calibration {
+    /// From the cubic spline through 65 samples of log c_i (SideCalibration):
+    /// twice continuously differentiable whatever the distances are, and
+    /// on the side the parameter to within SideCalibration::residual.
+    Spline,
+    /// From the formula, at the point Q(tau) of the side, with the two
+    /// distances taken there: on the side the parameter to rounding, and as
+    /// smooth along the side as the distances are (so by the smoothness
+    /// orders). Two more distances are evaluated per point and side. Within
+    /// 1e-6 of an end of the side, where the formula is 0 / 0, c is that at
+    /// 1e-6. Beyond the ends see CalibrationEnds.
+    Direct
+  };
+
+  /// Calibration::Direct: log c where the confocal parameter is beyond
+  /// [0, 1]. The formula does not go on there: carried through the corner
+  /// it jumps, since the distance from a neighbour is not one smooth
+  /// function on the two sides of its end. So log c goes on from its
+  /// values on the side: by its Taylor polynomial at the end
+  /// (SideCalibration::start, end), in the levelled tau
+  /// (SideCalibration::level), of the degree chosen here. (Calibration::
+  /// Spline does not read this: its end piece is carried on.)
+  enum class CalibrationEnds {
+    /// Degree 0: c stays what it is at the end. s is continuous; its
+    /// gradient jumps across the lines tau = 0 and tau = 1.
+    Clamped,
+    /// Degree 1: s is continuously differentiable across those lines.
+    Linear,
+    /// Degree 2: twice continuously differentiable, as with the spline.
+    Quadratic
+  };
+
   /// SideParameter::Calibrated: the factor c of one side as a function of
   /// the parameter along it -- its logarithm at 65 evenly spaced
   /// parameters, 0 ... 1, and between them the natural cubic spline through
@@ -713,6 +749,11 @@ struct SimpleDomain {
     /// side at the parameters half way between the samples (what the
     /// spline leaves).
     double residual = 0.0;
+    /// log c and its first and second derivatives by the parameter at the
+    /// start (t = 0) and at the end (t = 1) of the side, from the formula
+    /// just inside the side (one-sided differences): what
+    /// Calibration::Direct goes on with beyond the ends.
+    std::array<double, 3> start{{0.0, 0.0, 0.0}}, end{{0.0, 0.0, 0.0}};
     /// log c at @p t: for t beyond [0, 1] the first or the last piece of
     /// the spline carried on. 0 without values.
     double eval(double t) const;
@@ -850,6 +891,10 @@ struct SimpleDomain {
     /// point, which it does if this is empty. Of another size than the
     /// number of sides: computeParameters fails.
     std::vector<SideCalibration> side_calibration;
+    /// SideParameter::Calibrated: the factor from the spline or from the
+    /// formula, and with the formula how it goes on beyond the ends.
+    Calibration calibration = Calibration::Spline;
+    CalibrationEnds calibration_ends = CalibrationEnds::Quadratic;
     /// Reparameterization::Ribbon: per side of the perimeter, the parameter
     /// of the boundary curve at parameters of the side's own curve: pairs
     /// {u, parameter}, u rising from 0 to 1 (between them it is taken

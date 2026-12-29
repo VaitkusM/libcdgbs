@@ -255,6 +255,8 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::implicit_hole_weight = params.implicit_hole_weight;
   SurfGBS::implicit_hole_partner = params.implicit_hole_partner;
   SurfGBS::implicit_side_parameter = params.implicit_side_parameter;
+  SurfGBS::implicit_calibration = params.implicit_calibration;
+  SurfGBS::implicit_calibration_ends = params.implicit_calibration_ends;
   SurfGBS::implicit_foot_softness = params.implicit_foot_softness;
   SurfGBS::implicit_arc_length = params.implicit_arc_length;
   SurfGBS::implicit_blend_power = params.implicit_blend_power;
@@ -1385,6 +1387,8 @@ SimpleDomain::ParameterOptions SurfGBS::implicit_parameter_options() const
   options.hole_weight = implicit_hole_weight;
   options.hole_partner = implicit_hole_partner;
   options.side_parameter = implicit_side_parameter;
+  options.calibration = implicit_calibration;
+  options.calibration_ends = implicit_calibration_ends;
   options.foot_softness = implicit_foot_softness;
   options.arc_length = implicit_arc_length;
   options.blend_power = implicit_blend_power;
