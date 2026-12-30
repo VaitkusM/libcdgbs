@@ -34,6 +34,8 @@ namespace libcdgbs {
         /// advance; it is used only if params.drawback is empty. Per-side
         /// drawbacks that do not match the sides (after merging) or are
         /// outside [0, 1] are an error.
+        /// If the domain is the simplified one, its curves are written as
+        /// <name>.dom (writeDomain, SimpleDomain.hpp).
         /// @p template_options, if given, also builds the template patch (or
         /// the Hybrid GBS patch) and writes <name>_template.obj (the
         /// template on the patch), <name>_template_net.obj (its control

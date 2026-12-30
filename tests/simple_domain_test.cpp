@@ -27,6 +27,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -2173,6 +2174,179 @@ void testGiven() {
 // does not jump when a width drops below 1.
 // Reversed parabolas: sides that bulge out of the domain (after the note
 // "Forditott parabola elek", v1.3).
+// writeDomain: the .dom file of a simplified domain (doc/format_specs/dom_format.txt).
+void testWriteDomain() {
+    using libcdgbs::writeDomain;
+    // What a file says: the two counts and the numbers of every line.
+    struct Read {
+        bool ok = false;
+        std::size_t sides = 0, holes = 0;
+        std::vector<std::vector<double> > lines;  // the leading number of each included
+    };
+    const auto read = [](const std::string& text) {
+        Read r;
+        std::istringstream in(text);
+        std::string line;
+        if (!std::getline(in, line)) { return r; }
+        std::istringstream head(line);
+        if (!(head >> r.sides >> r.holes)) { return r; }
+        while (std::getline(in, line)) {
+            std::istringstream numbers(line);
+            std::vector<double> values;
+            for (double x; numbers >> x;) { values.push_back(x); }
+            r.lines.push_back(values);
+        }
+        r.ok = r.lines.size() == r.sides + r.holes && !text.empty() && text.back() == '\n';
+        return r;
+    };
+
+    // A shape with numbers that are short in decimal: the text itself.
+    SimpleDomain shape;
+    shape.sides.resize(3);
+    shape.sides[0].points = {Vec3(0, 0, 0), Vec3(2, 0, 0), Vec3(4, 0, 0)};
+    shape.sides[1].parabola = true;
+    shape.sides[1].points = {Vec3(4, 0, 0), Vec3(4, 4, 0), Vec3(0, 4, 0)};
+    shape.sides[2].points = {Vec3(0, 4, 0), Vec3(0, 2, 0), Vec3(0, 0, 0)};
+    shape.holes.resize(1);
+    shape.holes[0].center = Vec3(1, 1, 0);
+    shape.holes[0].radius = 0.5;
+    {
+        std::ostringstream out;
+        check(writeDomain(shape, out), "dom: a shape is written");
+        check(out.str() == "3 1\n1 0 0 4 0\n2 4 0 4 4 0 4\n1 0 4 0 0\n1 1 1 0.5\n", "dom: lines, a parabola and a circle, as text: " + out.str());
+    }
+
+    // An ellipse: its foci and the sum of the distances from them. Along the x axis the numbers are exact.
+    shape.holes.resize(2);
+    shape.holes[1].center = Vec3(2, 2.5, 0);
+    shape.holes[1].ellipse = true;
+    shape.holes[1].major = 1.25;
+    shape.holes[1].minor = 0.75;  // the foci 1 from the centre
+    shape.holes[1].radius = 1.0;  // (the mean radius is not written)
+    shape.holes[1].axis_angle = 0.0;
+    {
+        std::ostringstream out;
+        check(writeDomain(shape, out) && out.str() == "3 2\n1 0 0 4 0\n2 4 0 4 4 0 4\n1 0 4 0 0\n1 1 1 0.5\n2 3 2.5 1 2.5 2.5\n",
+              "dom: an ellipse along the x axis, as text: " + out.str());
+    }
+    // ... turned: the first focus is the one in the direction of the major axis, the curve is the one written.
+    for (const double angle : {0.7, -1.2, 1.5707963267948966}) {
+        shape.holes[1].axis_angle = angle;
+        std::ostringstream out;
+        const bool ok = writeDomain(shape, out);
+        const Read r = read(out.str());
+        const std::string what = "dom: an ellipse at the angle " + std::to_string(angle);
+        check(ok && r.ok && r.sides == 3 && r.holes == 2 && r.lines[4].size() == 6 && r.lines[4][0] == 2, what + " has two foci");
+        if (!(ok && r.ok && r.lines.size() == 5 && r.lines[4].size() == 6)) { continue; }
+        const Vec3 f1(r.lines[4][1], r.lines[4][2], 0), f2(r.lines[4][3], r.lines[4][4], 0);
+        const double q = r.lines[4][5];
+        check(q == 2.5, what + ": the sum of the distances is twice the major semi-axis");
+        check(((f1 + f2) / 2 - shape.holes[1].center).norm() < 1e-15 && std::abs((f1 - f2).norm() - 2.0) < 1e-15, what + ": the foci about the centre");
+        check(((f1 - f2).normalized() - Vec3(std::cos(angle), std::sin(angle), 0)).norm() < 1e-15, what + ": the first focus along the major axis");
+        double worst = 0.0;
+        shape.holes[1].samples = 16;
+        for (int k = 0; k < 16; ++k) {
+            const Vec3 point = shape.holes[1].eval(k / 16.0);
+            worst = std::max(worst, std::abs((point - f1).norm() + (point - f2).norm() - q));
+        }
+        check(worst < 1e-14, what + ": the points of the hole have that sum");
+    }
+
+    // Numbers that are not short: 17 digits give every one back to the last bit.
+    {
+        SimpleDomain odd = shape;
+        odd.holes.resize(1);
+        odd.sides[0].points[2] = odd.sides[1].points[0] = Vec3(4.0 + 1.0 / 3.0, 1e-9 / 7.0, 0);
+        odd.sides[1].points[1] = Vec3(std::sqrt(17.0), 3.9999999999999996, 0);
+        odd.holes[0].center = Vec3(0.1 + 0.9, 1.0000000000000002, 0);
+        odd.holes[0].radius = 1.0 / 3.0;
+        std::ostringstream out;
+        const bool ok = writeDomain(odd, out);
+        const Read r = read(out.str());
+        bool same = ok && r.ok && r.sides == 3 && r.holes == 1;
+        for (std::size_t i = 0; same && i < 3; ++i) {
+            const auto& side = odd.sides[i];
+            const auto& line = r.lines[i];
+            same = line.size() == (side.parabola ? 7u : 5u) && line[0] == (side.parabola ? 2 : 1);
+            for (std::size_t k = 0, at = 1; same && k < 3; ++k) {
+                if (k == 1 && !side.parabola) { continue; }
+                same = line[at] == side.points[k][0] && line[at + 1] == side.points[k][1];
+                at += 2;
+            }
+        }
+        same = same && r.lines[3] == std::vector<double>{1, odd.holes[0].center[0], odd.holes[0].center[1], odd.holes[0].radius};
+        check(same, "dom: the numbers read back are the numbers of the shape, exactly");
+    }
+
+    // A hole marked as an ellipse with equal semi-axes is the circle.
+    {
+        SimpleDomain round = shape;
+        round.holes[1].minor = round.holes[1].major;
+        round.holes[1].axis_angle = 0.3;
+        std::ostringstream out;
+        check(writeDomain(round, out) && out.str() == "3 2\n1 0 0 4 0\n2 4 0 4 4 0 4\n1 0 4 0 0\n1 1 1 0.5\n1 2 2.5 1.25\n",
+              "dom: an ellipse with equal semi-axes is written as a circle: " + out.str());
+    }
+
+    // A fitted domain: the curves that simplifyDomain gave.
+    {
+        std::vector<Loop> loops = square(3.0);
+        loops.push_back(ellipse(5.0, 6.5, 1.2, 1.2, 4, 8, -1.0));
+        loops.push_back(ellipse(5.0, 2.5, 2.0, 0.8, 4, 8, -1.0));
+        SimpleDomain fitted;
+        std::string why;
+        const bool fit = simplifyDomain(loops, fitted, SimpleDomain::Options(), &why);
+        check(fit && fitted.holes.size() == 2 && !fitted.holes[0].ellipse && fitted.holes[1].ellipse, "dom: a square with a round and a long hole is fitted (" + why + ")");
+        std::ostringstream out;
+        const bool ok = fit && writeDomain(fitted, out);
+        const Read r = read(out.str());
+        bool same = ok && r.ok && r.sides == fitted.sides.size() && r.holes == 2;
+        for (std::size_t i = 0; same && i < fitted.sides.size(); ++i) {
+            const auto& side = fitted.sides[i];
+            same = r.lines[i].size() == (side.parabola ? 7u : 5u) && r.lines[i][1] == side.points[0][0] && r.lines[i][2] == side.points[0][1] &&
+                   r.lines[i][r.lines[i].size() - 2] == side.points[2][0] && r.lines[i].back() == side.points[2][1];
+            // (Every side ends where the next begins, in the file as in the shape.)
+            const auto& next = r.lines[(i + 1) % fitted.sides.size()];
+            same = same && next.size() >= 5 && next[1] == r.lines[i][r.lines[i].size() - 2] && next[2] == r.lines[i].back();
+        }
+        check(same, "dom: the sides of the fitted domain, each ending where the next begins");
+        if (same) {
+            const auto& circle = r.lines[fitted.sides.size()];
+            const auto& oval = r.lines[fitted.sides.size() + 1];
+            check(circle == std::vector<double>{1, fitted.holes[0].center[0], fitted.holes[0].center[1], fitted.holes[0].radius}, "dom: its circle");
+            check(oval.size() == 6 && oval[0] == 2 && oval[5] == 2.0 * fitted.holes[1].major, "dom: its ellipse");
+            if (oval.size() == 6) {
+                const Vec3 f1(oval[1], oval[2], 0), f2(oval[3], oval[4], 0);
+                double worst = 0.0;
+                for (int k = 0; k < 32; ++k) {
+                    const Vec3 point = fitted.holes[1].eval(k / 32.0);
+                    worst = std::max(worst, std::abs((point - f1).norm() + (point - f2).norm() - oval[5]));
+                }
+                check(worst < 1e-13, "dom: the points of the fitted ellipse have the sum of distances written");
+            }
+        }
+    }
+
+    // What cannot be written is not written in part.
+    {
+        std::ostringstream out;
+        check(!writeDomain(SimpleDomain(), out) && out.str().empty(), "dom: a shape without sides is refused");
+        SimpleDomain bad = shape;
+        bad.holes[1].center[1] = std::numeric_limits<double>::quiet_NaN();
+        check(!writeDomain(bad, out) && out.str().empty(), "dom: a number that is not one is refused, with nothing written");
+        bad = shape;
+        bad.sides[1].points[1][0] = std::numeric_limits<double>::infinity();
+        check(!writeDomain(bad, out) && out.str().empty(), "dom: ... also in a side");
+        // (The middle point of a straight line is not written, and not looked at.)
+        bad = shape;
+        bad.sides[0].points[1][0] = std::numeric_limits<double>::quiet_NaN();
+        check(writeDomain(bad, out) && !out.str().empty(), "dom: the middle point of a straight side does not matter");
+        std::ostringstream failed;
+        failed.setstate(std::ios::failbit);
+        check(!writeDomain(shape, failed) && failed.str().empty(), "dom: a stream that has failed is refused");
+    }
+}
+
 void testReversed() {
     using Side = SimpleDomain::SideParameter;
     const std::vector<SimpleDomain::HWidth> none;
@@ -4690,6 +4864,7 @@ int main() {
     testHoles();
     testRefused();
     testGiven();
+    testWriteDomain();
     testReversed();
     testReversedVariants();
     testStraightened();

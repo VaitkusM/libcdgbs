@@ -375,6 +375,12 @@ refused.
 - `SimpleDomain::Side::arcFraction` and `parameterAtArc` convert between
   the parameter of a side and its arc length;
   `SimpleDomain::sampleParameter` gives the parameter of a sample.
+- `writeDomain(shape, stream)` writes the curves as a `.dom` file
+  ([dom_format.txt](format_specs/dom_format.txt)): the degree and the
+  control points of every side, and of every hole its focus or foci with
+  the sum of the distances from them (the radius of a circle, twice the
+  major semi-axis of an ellipse). The test driver writes `<name>.dom`
+  whenever the domain is simplified.
 
 ### Origin
 
@@ -383,7 +389,9 @@ branch of [his fork](https://github.com/salvipeter/libcdgbs)), with these
 differences: the circles run in the direction of the loop they replace
 (there always clockwise), results that are not valid domains are refused,
 and the fit by distance, the samples by arc length, the elliptic holes and
-the curves given instead of fitted are additions.
+the curves given instead of fitted are additions. The `.dom` file is that of
+`writeDomain` there, which has lines, parabolas and circles; an ellipse is
+written with its two foci.
 
 ## Tests
 

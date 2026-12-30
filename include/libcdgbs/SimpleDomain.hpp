@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <iosfwd>
 #include <string>
 #include <vector>
 
@@ -1193,6 +1194,24 @@ bool isValidDomain(const std::vector<SimpleDomain::Loop>& loops, std::string* wh
 bool simplifyDomain(std::vector<SimpleDomain::Loop>& loops, SimpleDomain& shape,
                     const SimpleDomain::Options& options = SimpleDomain::Options(),
                     std::string* why = nullptr);
+
+/// Writes the curves of @p shape as a .dom file (after writeDomain of
+/// P. Salvi's SimpleDomain.cpp, github.com/salvipeter/libcdgbs, branch
+/// side-params; doc/format_specs/dom_format.txt): a line with the number of
+/// sides of the perimeter and the number of holes; then a line per side, in
+/// the order of the perimeter -- its degree, 1 or 2, and the x and y of its
+/// two ends or of its three Bezier control points --; then a line per hole,
+/// in the order of the loops -- the number of its foci and their x and y
+/// (1: the centre of a circle; 2: the foci of an ellipse, first the one in
+/// the direction of the major axis from the centre), and then the sum of the
+/// distances of a point of the curve from them: the radius of a circle,
+/// twice the major semi-axis of an ellipse. A hole marked as an ellipse
+/// whose semi-axes are equal is written as the circle it is. Numbers have 17
+/// significant digits, so that reading them gives the same curves again;
+/// the way the loops run and where the samples of a hole start are not in
+/// the format. False, with nothing written, if @p shape has no sides or a
+/// number in it is not finite; false also if @p out fails.
+bool writeDomain(const SimpleDomain& shape, std::ostream& out);
 
 /// The lines, parabolas, circles and ellipses of a simplified domain as GIVEN -- set by
 /// hand, say -- in place of the fitted ones. In the plane of the domain (the

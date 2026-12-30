@@ -2,7 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <limits>
+#include <locale>
+#include <ostream>
+#include <sstream>
 
 #include <Eigen/Dense>
 
@@ -897,5 +901,54 @@ bool sampleAndCheck(std::vector<SimpleDomain::Loop>& loops, std::vector<SimpleDo
   return true;
 }
 } // namespace
+
+bool writeDomain(const SimpleDomain& shape, std::ostream& out) {
+  if (shape.sides.empty()) { return false; }
+  // Everything is checked and formatted first: nothing is written of a
+  // shape that cannot be written whole.
+  std::ostringstream text;
+  text.imbue(std::locale::classic());
+  text << std::setprecision(17);
+  bool finite = true;
+  const auto number = [&text, &finite](double value) {
+    finite = finite && std::isfinite(value);
+    text << ' ' << value;
+  };
+  text << shape.sides.size() << ' ' << shape.holes.size() << '\n';
+  for (const auto& side : shape.sides) {
+    text << (side.parabola ? 2 : 1);
+    for (std::size_t i = 0; i < 3; ++i) {
+      if (i == 1 && !side.parabola) { continue; }  // a line has its two ends only
+      number(side.points[i][0]);
+      number(side.points[i][1]);
+    }
+    text << '\n';
+  }
+  for (const auto& hole : shape.holes) {
+    // (The square root of the product, not of the difference of the
+    // squares: exactly 0 for equal semi-axes.)
+    const double focal = hole.ellipse
+        ? std::sqrt(std::max(0.0, (hole.major - hole.minor) * (hole.major + hole.minor))) : 0.0;
+    if (focal > 0.0) {
+      const double dx = focal * std::cos(hole.axis_angle), dy = focal * std::sin(hole.axis_angle);
+      text << 2;
+      number(hole.center[0] + dx);
+      number(hole.center[1] + dy);
+      number(hole.center[0] - dx);
+      number(hole.center[1] - dy);
+      number(2.0 * hole.major);
+    } else {
+      text << 1;
+      number(hole.center[0]);
+      number(hole.center[1]);
+      number(hole.ellipse ? hole.major : hole.radius);
+    }
+    text << '\n';
+  }
+  if (!finite || !out) { return false; }
+  out << text.str();
+  out.flush();
+  return bool(out);
+}
 
 } // namespace libcdgbs

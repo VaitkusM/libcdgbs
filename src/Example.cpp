@@ -146,6 +146,13 @@ namespace libcdgbs {
     }
     gbs.compute_domain_mesh();
     gbs.writeOBJ(gbs.meshDomain, filename + ".obj");
+    if (gbs.simple_domain_applied) {
+        // The curves of the simplified domain (after writeDomain of P. Salvi).
+        std::ofstream dom(filename + ".dom");
+        if (!writeDomain(gbs.simple_domain_shape, dom)) {
+            std::cout << "Warning: " << filename << ".dom could not be written" << std::endl;
+        }
+    }
     gbs.compute_local_parameters();
 
     double diag = bounding_box_diagonal(gbs.meshDomain);

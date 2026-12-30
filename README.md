@@ -104,7 +104,8 @@ cd build
 
 The driver reads the file, evaluates the patch and writes, next to the
 input, `<name>.obj` (the domain mesh), `<name>_surf.obj` (the patch) and
-`<name>_out.mgbs` (the ribbons in use). See
+`<name>_out.mgbs` (the ribbons in use); with a simplified domain also
+`<name>.dom` (its curves). See
 [The test driver](#the-test-driver).
 
 ### From C++
@@ -305,7 +306,8 @@ The template patches have their own options
 | `.mlp` | Multi-loop Bézier ribbons with two layers | `readMLP` |
 
 `writeMGBS` writes the ribbons in use, with their cross-degrees, as `.mgbs`;
-`writeOBJ` writes a mesh. Details and the format specifications:
+`writeOBJ` writes a mesh; `writeDomain` writes the curves of a simplified
+domain as `.dom`. Details and the format specifications:
 [doc/file-formats.md](doc/file-formats.md).
 
 ## The test driver
@@ -330,6 +332,7 @@ Output files are named after the input, without its extension:
 | File | Content |
 |---|---|
 | `<name>.obj` | The domain mesh |
+| `<name>.dom` | With a simplified domain (`--simple-domain`, `--implicit`): its lines, parabolas, circles and ellipses ([dom_format.txt](doc/format_specs/dom_format.txt)) |
 | `<name>_surf.obj` | The patch |
 | `<name>_out.mgbs` | The ribbons in use (after merging and rescaling), with the cross-degree in use |
 | `<name>_template.obj`, `<name>_template_net.obj`, `<name>_template_surf.obj` | With `--template`: the template drawn on the patch, its control net, and the template patch (the Hybrid GBS patch with `--hybrid`, the subdivided control net with `--subdivision`) |

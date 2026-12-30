@@ -1,0 +1,38 @@
+.dom (simplified domain) format:
+
+<# of sides of the perimeter : int> <# of holes : int>
+<degree of side 1 : 1 or 2> <control point : double x 2> ... (degree + 1 points)
+...
+<# of foci of hole 1 : 1 or 2> <focus : double x 2> ... <sum of distances : double>
+...
+
+A side of degree 1 is the straight line between its two points; a side of
+degree 2 is the parabolic arc (quadratic Bezier curve) with its three
+control points. The sides follow each other around the perimeter, each
+ending where the next begins.
+
+A hole with one focus is the circle around it, and the last number is its
+radius. A hole with two foci is the ellipse with those foci, and the last
+number is the sum of the distances of a point of the ellipse from the two:
+twice its major semi-axis. With the foci F1, F2 and that sum q: the centre
+is (F1 + F2) / 2, the major semi-axis a = q / 2 along F1 - F2, and the minor
+one sqrt(a^2 - |F1 - F2|^2 / 4).
+
+All coordinates are in the plane of the domain. The format has neither the
+way a loop runs nor where the samples of a hole start.
+
+After writeDomain in P. Salvi's SimpleDomain.cpp (github.com/salvipeter/
+libcdgbs, branch side-params), which writes the same lines for straight
+sides, parabolas and circles. writeDomain here (SimpleDomain.hpp) writes
+numbers with 17 significant digits, and the first focus of an ellipse is
+the one in the direction of its major axis (SimpleDomain::Circle::
+axis_angle) from the centre.
+
+Example (a quarter disc with a parabola for its arc, and two holes):
+
+3 2
+1 0 0 4 0
+2 4 0 4 4 0 4
+1 0 4 0 0
+1 1 1 0.5
+2 2.5 1.5 1.5 2.5 2

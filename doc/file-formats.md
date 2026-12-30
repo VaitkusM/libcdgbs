@@ -94,6 +94,7 @@ Notes on what is read:
 |---|---|
 | `SurfGBS::writeMGBS(filename)` | The ribbons in use, as an `.mgbs` file: after merging and rescaling, with the cross-degree in use. A closed ribbon is written in its periodic form. The file ends with the fixed resolutions `400 200`. A central control point, and the scalar functions and control vectors of an `.ngbs` file, are not written |
 | `SurfGBS::writeOBJ(mesh, filename)` | A mesh as a Wavefront OBJ file |
+| `writeDomain(shape, stream)` (`SimpleDomain.hpp`) | The curves of a simplified domain, as a `.dom` file ([dom_format.txt](format_specs/dom_format.txt)): per side of the perimeter its degree and control points, per hole its focus or foci and the sum of the distances from them (the radius of a circle, twice the major semi-axis of an ellipse). After `writeDomain` of P. Salvi's libcdgbs (branch `side-params`), with 17 significant digits. The way the loops run and where the samples of a hole start are not written |
 | `SurfGBS::writeLoops(loops, filename)` | Boundary loops (polylines per side) as an OBJ file |
 
 ## Examples
