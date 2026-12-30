@@ -260,6 +260,7 @@ default is marked.
 | `implicit_parabola_blend_order` | `--parabola-order <k>` | 2 | Implicit: smoothness order of the blend at the end of a parabola (algebraic and radial distances) |
 | `implicit_cut_fade_order` | `--cut-fade-order <k>` | 1 | Implicit: smoothness order of the gradual take-up of the h-widths |
 | `implicit_side_parameter` | `--blended-s` \| `--foot-s` \| `--confocal-s` \| `--confocal-bezier-s` \| `--confocal-shepard-s` \| `--calibrated-s` | blended | Implicit: what `s` of a side of the perimeter is |
+| `implicit_calibration_order` | `--calibration-order <k>` | 2 | Implicit, with `--calibrated-s`: how many times continuously differentiable the factor is (2 to 6): the degree of its spline (3, 5, 7) and the order of the levelling beyond the ends of a side |
 | `implicit_shepard_power` | `--shepard-power <p>` | 2 | Implicit, confocal Shepard `s`: the exponent of the distances in its weights |
 | `implicit_reparameterization` | `--reparameterize parabola` \| `arc` \| `ribbon` | none | Implicit: `s` of every side through a spline of one variable fitted so that on the side it is the parameter of the side's curve, its arc length, or the parameter of the boundary curve |
 | `implicit_deviation_threshold` | `--deviation-threshold <x>` | 0.2 | Implicit, confocal Bezier or Shepard `s`: the sides whose blended `s` deviates more than this from the side's own parameter take the confocal form |

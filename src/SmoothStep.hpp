@@ -52,6 +52,32 @@ T smoothStep(const T& t, int order) {
   return pow(t, k + 1) * sum;
 }
 
+/// The integral of the step of order k from 0 to t in [0, 1],
+///
+///     I_k(t) = t^(k+2) * sum over j = 0..k of (-1)^j C(k+j, j) C(2k+1, k-j) t^j / (k + 2 + j),
+///
+/// I_k(1) = 1/2 for every order, by the symmetry of the step. t - I_k(t)
+/// leaves 0 with the slope 1 and arrives at 1 level, with the k derivatives
+/// after the first 0 at both. `order` as for smoothStep.
+template <class T>
+T smoothStepIntegral(const T& t, int order) {
+  using std::pow;
+  const int k = blendOrder(order);
+  // The upper half by S(t) = 1 - S(1 - t), for the reason given in smoothStep.
+  if (t > 0.5) { return t - 0.5 + smoothStepIntegral<T>(T(1 - t), order); }
+  const auto binomial = [](int n, int m) {
+    double c = 1.0;
+    for (int i = 1; i <= m; ++i) { c = c * double(n - m + i) / double(i); }
+    return c;
+  };
+  T sum = T(0.0);
+  for (int j = k; j >= 0; --j) {
+    const double c = (j % 2 == 0 ? 1.0 : -1.0) * binomial(k + j, j) * binomial(2 * k + 1, k - j) / double(k + 2 + j);
+    sum = sum * t + c;
+  }
+  return pow(t, k + 2) * sum;
+}
+
 /// The step with its first and second derivatives: S_k(t), S_k'(t), S_k''(t).
 template <class T>
 std::array<T, 3> smoothStepDerivatives(const T& t, int order) {

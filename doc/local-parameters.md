@@ -601,14 +601,32 @@ constant `s` do not, as a rule, leave the side at right angles.
 `c_i` belongs to the side and the domain: `log c_i` is taken at 65 evenly
 spaced parameters of the side and between them by the natural cubic spline
 (`SimpleDomain::SideCalibration`; `sideCalibrations(options)` makes them,
-and `SurfGBS::implicit_parameter_options()` has them for a patch). `s` is
-therefore twice continuously differentiable, whatever the smoothness
-orders are, and on the side it is the parameter to within what the spline
-leaves (`SideCalibration::residual`; below 0.005 on the examples). Where the
-confocal parameter is beyond [0, 1] -- in the part of the domain that a
-neighbour leaning away from the side leaves beyond its end -- it is levelled
-off within a quarter, twice continuously differentiable, and `c` is taken
-at most an eighth beyond the end, by the spline carried on.
+and `SurfGBS::implicit_parameter_options()` has them for a patch). On the
+side `s` is the parameter to within what the spline leaves
+(`SideCalibration::residual`; below 1e-5 on the patches and test domains
+measured).
+
+Where the confocal parameter is beyond [0, 1] -- in the part of the domain
+that a neighbour leaning away from the side leaves beyond its end -- no
+point of the side belongs to it and `c_i(tau)` has no meaning. The factor
+there is the spline's, continued: `tau` is levelled off within a quarter
+beyond the end (`SideCalibration::level`), so that the spline is taken at
+most an eighth beyond the end. The factor is the exponential of a finite
+number wherever the point is, hence positive, and `s` stays strictly
+between 0 and 1 there as well.
+
+The factor is twice continuously differentiable as a function of `tau`
+(the spline, and the levelling), and so is `s` wherever the distances and
+the confocal parameter are. `calibration_order` (`--calibration-order`, 2
+to 6, default 2) raises this: the spline through the samples is then the
+natural spline of degree 5 (orders 3 and 4; four continuous derivatives) or
+7 (orders 5 and 6; six), and the levelling is of the order asked for -- with
+`x` the way beyond the end in quarters, the level is `x - I(x)` quarters
+beyond the end, `I` the integral of the step of the order less one
+(`x - x^3 + x^4 / 2` for the order 2). Beyond the ends a natural spline of
+degree `2m - 1` is a polynomial of degree `m - 1`, and it is taken as that
+with the orders above 2; with the order 2 the end piece of the cubic is
+carried on, as it was before the order could be chosen.
 
 Only the parabolas that bulge into the domain take the form. A straight
 side and a reversed parabola keep the blended `s`. A re-parameterization

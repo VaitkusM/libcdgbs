@@ -266,6 +266,7 @@ bool SurfGBS::load_ribbons(const std::vector<std::vector<Ribbon> >& ribbon_surfs
   SurfGBS::implicit_line_blend_order = params.implicit_line_blend_order;
   SurfGBS::implicit_parabola_blend_order = params.implicit_parabola_blend_order;
   SurfGBS::implicit_cut_fade_order = params.implicit_cut_fade_order;
+  SurfGBS::implicit_calibration_order = params.implicit_calibration_order;
   SurfGBS::simple_domain_fit = params.simple_domain_fit;
   SurfGBS::simple_domain_fit_iterations = params.simple_domain_fit_iterations;
   SurfGBS::simple_domain_arc_samples = params.simple_domain_arc_samples;
@@ -1395,6 +1396,7 @@ SimpleDomain::ParameterOptions SurfGBS::implicit_parameter_options() const
   options.line_blend_order = implicit_line_blend_order;
   options.parabola_blend_order = implicit_parabola_blend_order;
   options.cut_fade_order = implicit_cut_fade_order;
+  options.calibration_order = implicit_calibration_order;
   if (options.side_parameter == SimpleDomain::SideParameter::ConfocalBezier ||
       options.side_parameter == SimpleDomain::SideParameter::ConfocalShepard) {
     options.side_deviation = simple_domain_shape.sideDeviations(options);

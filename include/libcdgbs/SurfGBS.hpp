@@ -316,6 +316,10 @@ namespace libcdgbs {
         int implicit_line_blend_order = 2;
         int implicit_parabola_blend_order = 2;
         int implicit_cut_fade_order = 1;
+        /// With implicit_side_parameter Calibrated: how many times
+        /// continuously differentiable the factor is, 2 to 6
+        /// (SimpleDomain::ParameterOptions::calibration_order).
+        int implicit_calibration_order = 2;
         // ---- The domain (compute_domain_boundary, compute_domain_mesh) ----
         // Its other parameters are above: target_length (the edge length
         // of the boundary samples and of the mesh), arclength_sampling
@@ -526,6 +530,7 @@ namespace libcdgbs {
     int implicit_line_blend_order = 2;
     int implicit_parabola_blend_order = 2;
     int implicit_cut_fade_order = 1;
+    int implicit_calibration_order = 2;
     /// See InputParams, of the same names.
     SimpleDomain::Options::Fit simple_domain_fit = SimpleDomain::Options::Fit::Parameter;
     size_t simple_domain_fit_iterations = 200;

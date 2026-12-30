@@ -1220,6 +1220,125 @@ double chordLength(const EdgeCurve& curve) {
 const std::size_t kCalibrationSpans = 64;
 const double kCalibrationInset = 1e-6;   // the ends of a side, where c is 0 / 0, are taken this far inside
 
+// ParameterOptions::calibration_order as it is taken, and what it asks of the spline: the natural
+// spline of degree 2m - 1 has 2m - 2 continuous derivatives.
+int calibrationOrder(int order) { return std::clamp(order, 2, 6); }
+int calibrationHalfOrder(int order) { return (calibrationOrder(order) + 1) / 2 + 1; }   // m: 2, 3, 3, 4, 4
+
+// The derivatives up to `count` of the p + 1 B-splines of degree p that are not zero in the knot
+// span `span` of the knots U, at u in that span: result[r][j], the r-th derivative of the j-th of
+// them (The NURBS Book, algorithm A2.3).
+std::vector<std::vector<double> > splineBasisDerivatives(int span, double u, int p, int count, const std::vector<double>& U) {
+  std::vector<std::vector<double> > ndu(p + 1, std::vector<double>(p + 1, 0.0)), result(count + 1, std::vector<double>(p + 1, 0.0));
+  std::vector<std::vector<double> > a(2, std::vector<double>(p + 1, 0.0));
+  std::vector<double> left(p + 1, 0.0), right(p + 1, 0.0);
+  ndu[0][0] = 1.0;
+  for (int j = 1; j <= p; ++j) {
+    left[j] = u - U[span + 1 - j];
+    right[j] = U[span + j] - u;
+    double saved = 0.0;
+    for (int r = 0; r < j; ++r) {
+      ndu[j][r] = right[r + 1] + left[j - r];
+      const double temp = ndu[r][j - 1] / ndu[j][r];
+      ndu[r][j] = saved + right[r + 1] * temp;
+      saved = left[j - r] * temp;
+    }
+    ndu[j][j] = saved;
+  }
+  for (int j = 0; j <= p; ++j) { result[0][j] = ndu[j][p]; }
+  for (int r = 0; r <= p; ++r) {
+    int s1 = 0, s2 = 1;
+    a[0][0] = 1.0;
+    for (int k = 1; k <= count; ++k) {
+      double d = 0.0;
+      const int rk = r - k, pk = p - k;
+      if (r >= k) {
+        a[s2][0] = a[s1][0] / ndu[pk + 1][rk];
+        d = a[s2][0] * ndu[rk][pk];
+      }
+      const int j1 = rk >= -1 ? 1 : -rk, j2 = r - 1 <= pk ? k - 1 : p - r;
+      for (int j = j1; j <= j2; ++j) {
+        a[s2][j] = (a[s1][j] - a[s1][j - 1]) / ndu[pk + 1][rk + j];
+        d += a[s2][j] * ndu[rk + j][pk];
+      }
+      if (r <= pk) {
+        a[s2][k] = -a[s1][k - 1] / ndu[pk + 1][r];
+        d += a[s2][k] * ndu[r][pk];
+      }
+      result[k][r] = d;
+      std::swap(s1, s2);
+    }
+  }
+  double factor = p;
+  for (int k = 1; k <= count; ++k) {
+    for (int j = 0; j <= p; ++j) { result[k][j] *= factor; }
+    factor *= double(p - k);
+  }
+  return result;
+}
+
+// The natural spline of degree 2m - 1 through the values at the parameters k / n, k = 0 ... n: the
+// one with 2m - 2 continuous derivatives whose derivatives of the orders m ... 2m - 2 are 0 at the
+// two ends (for m = 2 the natural cubic spline). As a B-spline with the samples as knots it has
+// n + 2m - 1 coefficients, which the n + 1 values and the 2 (m - 1) end conditions give. Returned
+// piece by piece and beyond t = 1, as SideCalibration has them; false if the system has no
+// solution to speak of.
+bool naturalSpline(const std::vector<double>& values, int m, std::vector<double>& pieces, std::vector<double>& after) {
+  const int n = int(values.size()) - 1, p = 2 * m - 1, count = n + p;
+  if (n < p) { return false; }
+  std::vector<double> U;
+  for (int k = 0; k <= p; ++k) { U.push_back(0.0); }
+  for (int k = 1; k < n; ++k) { U.push_back(double(k) / double(n)); }
+  for (int k = 0; k <= p; ++k) { U.push_back(1.0); }
+  const double step = 1.0 / double(n);
+  Eigen::MatrixXd A = Eigen::MatrixXd::Zero(count, count);
+  Eigen::VectorXd b = Eigen::VectorXd::Zero(count);
+  int row = 0;
+  for (int i = 0; i <= n; ++i, ++row) {
+    const int span = i < n ? p + i : p + n - 1;
+    const auto basis = splineBasisDerivatives(span, double(i) / double(n), p, 0, U);
+    for (int j = 0; j <= p; ++j) { A(row, span - p + j) = basis[0][j]; }
+    b[row] = values[i];
+  }
+  for (int end = 0; end < 2; ++end) {
+    const int span = end == 0 ? p : p + n - 1;
+    const auto basis = splineBasisDerivatives(span, double(end), p, p, U);
+    // (In units of the spans, so that the rows are of a size.)
+    for (int r = m; r <= 2 * m - 2; ++r, ++row) {
+      for (int j = 0; j <= p; ++j) { A(row, span - p + j) = basis[r][j] * std::pow(step, r); }
+    }
+  }
+  const Eigen::PartialPivLU<Eigen::MatrixXd> lu(A);
+  const Eigen::VectorXd coefficient = lu.solve(b);
+  if (!coefficient.allFinite() || !((A * coefficient - b).cwiseAbs().maxCoeff() <= 1e-9 * (1.0 + b.cwiseAbs().maxCoeff()))) { return false; }
+  // The Taylor coefficients of the spline at `at`, in the knot span `span`, in units of the spans.
+  const auto taylor = [&](int span, double at) {
+    const auto basis = splineBasisDerivatives(span, at, p, p, U);
+    std::vector<double> c(p + 1, 0.0);
+    double factorial = 1.0, scale = 1.0;
+    for (int r = 0; r <= p; ++r) {
+      double derivative = 0.0;
+      for (int j = 0; j <= p; ++j) { derivative += basis[r][j] * coefficient[span - p + j]; }
+      c[r] = derivative * scale / factorial;
+      factorial *= double(r + 1);
+      scale *= step;
+    }
+    return c;
+  };
+  pieces.clear();
+  for (int k = 0; k < n; ++k) {
+    std::vector<double> c = taylor(p + k, double(k) / double(n));
+    // (The end conditions, exactly: the polynomial below 0 is then the first piece less its last term.)
+    if (k == 0) {
+      for (int r = m; r <= 2 * m - 2; ++r) { c[r] = 0.0; }
+    }
+    pieces.insert(pieces.end(), c.begin(), c.end());
+  }
+  const std::vector<double> last = taylor(p + n - 1, 1.0);
+  after.assign(last.begin(), last.begin() + m);
+  return true;
+}
+
 // The calibrated s from the two distances and log c.
 double calibratedS(double before, double after, double log_c) {
   const double c = std::exp(log_c);
@@ -1268,6 +1387,12 @@ std::vector<SimpleDomain::SideCalibration> calibrationsOf(const SimpleDomain& do
     for (std::size_t k = m - 1; k-- > 0;) { second[k] = second[k] * second[k + 1] + work[k]; }
     calibration.second = std::move(second);
     calibration.applied = true;
+    // A higher order: the natural spline of the degree that it asks for, in place of the cubic.
+    calibration.order = calibrationOrder(options.calibration_order);
+    if (calibration.order > 2) {
+      calibration.second.clear();
+      calibration.applied = naturalSpline(calibration.values, calibrationHalfOrder(calibration.order), calibration.pieces, calibration.after);
+    }
     // What the spline leaves: s on the side, half way between the samples, against the parameter.
     for (std::size_t k = 0; k < kCalibrationSpans && calibration.applied; ++k) {
       const double t = (double(k) + 0.5) / double(kCalibrationSpans);
@@ -1283,6 +1408,8 @@ std::vector<SimpleDomain::SideCalibration> calibrationsOf(const SimpleDomain& do
     if (!calibration.applied) {
       calibration.values.clear();
       calibration.second.clear();
+      calibration.pieces.clear();
+      calibration.after.clear();
       calibration.residual = 0.0;
     }
     result[i] = std::move(calibration);
@@ -1618,9 +1745,27 @@ double SimpleDomain::SideSpline::eval(double s) const {
   return value;
 }
 
+int SimpleDomain::SideCalibration::degree() const { return 2 * calibrationHalfOrder(order) - 1; }
+
 double SimpleDomain::SideCalibration::eval(double t) const {
   const std::size_t m = values.size();
-  if (m < 2 || second.size() != m || !std::isfinite(t)) { return 0.0; }
+  if (m < 2 || !std::isfinite(t)) { return 0.0; }
+  if (calibrationOrder(order) > 2) {
+    // The natural spline of a higher degree: its piece, or the polynomial that it is beyond an end.
+    const std::size_t spans = m - 1, half = std::size_t(calibrationHalfOrder(order)), terms = 2 * half;
+    if (pieces.size() != spans * terms || after.size() != half) { return 0.0; }
+    const auto polynomial = [](const double* c, std::size_t count, double v) {
+      double sum = 0.0;
+      for (std::size_t r = count; r-- > 0;) { sum = sum * v + c[r]; }
+      return sum;
+    };
+    const double scaled = t * double(spans);
+    if (t < 0) { return polynomial(pieces.data(), half, scaled); }
+    if (t > 1) { return polynomial(after.data(), half, scaled - double(spans)); }
+    const std::size_t k = std::min(std::size_t(scaled), spans - 1);
+    return polynomial(pieces.data() + k * terms, terms, scaled - double(k));
+  }
+  if (second.size() != m) { return 0.0; }
   const double scaled = t * double(m - 1);
   // (The piece of t; beyond the ends the first or the last, carried on.)
   const std::size_t k = scaled <= 0 ? 0 : std::min(std::size_t(scaled), m - 2);
@@ -1629,12 +1774,19 @@ double SimpleDomain::SideCalibration::eval(double t) const {
   return a * values[k] + b * values[k + 1] + ((a * a * a - a) * second[k] + (b * b * b - b) * second[k + 1]) * step * step / 6.0;
 }
 
-double SimpleDomain::SideCalibration::level(double t) {
+double SimpleDomain::SideCalibration::level(double t, int order) {
   // Beyond an end, by x = (how far) / (a quarter): x - x^3 + x^4 / 2 quarters, which leaves the
   // end with the slope 1 and no curvature and is level, without curvature, at x = 1 (at a half).
+  // With an order k above 2: x less the integral of the step of the order k - 1, whose slope
+  // 1 - S(x) goes from 1 to 0 with k - 1 vanishing derivatives at both ends (the same for k = 2).
   const double reach = 0.25;
+  const int k = calibrationOrder(order);
   const auto beyond = [&](double far) {
     const double x = std::min(far / reach, 1.0);
+    if (k > 2) {
+      // (Near x = 1 as 1/2 less the integral from the other end, which is exact to rounding there.)
+      return reach * (x > 0.5 ? 0.5 - smoothStepIntegral<double>(1.0 - x, k - 1) : x - smoothStepIntegral<double>(x, k - 1));
+    }
     return reach * (x - x * x * x + 0.5 * x * x * x * x);
   };
   if (t < 0) { return -beyond(-t); }
@@ -1898,7 +2050,7 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
         }
         if (!known) {
           if (const auto tau = confocalParabolaParameter(p, std::get<Parabola>(boundaries[i]))) {
-            const double log_c = calibration[i].eval(SideCalibration::level(*tau));
+            const double log_c = calibration[i].eval(SideCalibration::level(*tau, calibration[i].order));
             const double made_s = calibratedS(d[im], d[ip], log_c);
             if (std::isfinite(made_s)) {
               value = made_s;

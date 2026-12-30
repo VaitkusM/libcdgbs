@@ -425,13 +425,16 @@ struct SimpleDomain {
     /// at right angles.
     ///
     /// c_i is a function of the side and the domain: log c_i is sampled
-    /// along the side and taken between the samples by a cubic spline
-    /// (SideCalibration; twice continuously differentiable). Beyond the
-    /// ends of the side -- tau below 0 or above 1, in the part of the
+    /// along the side and taken between the samples by a spline
+    /// (SideCalibration; a cubic one, twice continuously differentiable,
+    /// unless ParameterOptions::calibration_order asks for more). Beyond
+    /// the ends of the side -- tau below 0 or above 1, in the part of the
     /// domain that a neighbour leaning away from the side leaves there --
-    /// tau is levelled off, twice continuously differentiable, within a
-    /// quarter of the side's parameter range, so that c is evaluated at
-    /// most an eighth beyond an end, by the spline carried on.
+    /// c_i(tau) has no meaning, and the factor is the spline's continued:
+    /// tau is levelled off, as smoothly as the spline is, within a
+    /// quarter of the side's parameter range, so that the spline is
+    /// evaluated at most an eighth beyond an end. The factor is positive
+    /// whatever tau is, so s stays between 0 and 1 there too.
     ///
     /// For the parabolas that bulge into the domain. A straight side and a
     /// reversed parabola keep the blended s (the confocal parameter of a
@@ -698,14 +701,32 @@ struct SimpleDomain {
 
   /// SideParameter::Calibrated: the factor c of one side as a function of
   /// the parameter along it -- its logarithm at 65 evenly spaced
-  /// parameters, 0 ... 1, and between them the natural cubic spline through
-  /// these (twice continuously differentiable).
+  /// parameters, 0 ... 1, and between them the natural spline through
+  /// these: of degree 3 for the order 2 (twice continuously
+  /// differentiable), of degree 5 for the orders 3 and 4 (four times), of
+  /// degree 7 for 5 and 6 (six times). See
+  /// ParameterOptions::calibration_order.
   struct SideCalibration {
     /// log c at t = k / 64, k = 0 ... 64 (at the two ends, where c is the
     /// limit of 0 / 0, taken 1e-6 inside); empty if there is none.
     std::vector<double> values;
-    /// The second derivatives of the spline at those parameters.
+    /// Order 2: the second derivatives of the cubic spline at those
+    /// parameters. Empty with a higher order.
     std::vector<double> second;
+    /// Orders above 2: the spline piece by piece. Piece k, between the
+    /// samples k and k + 1, is the polynomial
+    ///     sum over r = 0 .. degree of pieces[k (degree + 1) + r] v^r,   v = 64 t - k.
+    /// Empty with the order 2.
+    std::vector<double> pieces;
+    /// Orders above 2: the spline beyond t = 1, where a natural spline of
+    /// degree 2m - 1 is a polynomial of degree m - 1:
+    ///     sum over r = 0 .. m - 1 of after[r] v^r,   v = 64 (t - 1).
+    /// (Below t = 0 it is the first m terms of piece 0.)
+    std::vector<double> after;
+    /// The order it was made for, 2 ... 6 (ParameterOptions::calibration_order).
+    int order = 2;
+    /// The degree of the spline: 3, 5 or 7.
+    int degree() const;
     /// Whether the side has one: a parabola that bulges into the domain,
     /// with finite values all along.
     bool applied = false;
@@ -713,13 +734,19 @@ struct SimpleDomain {
     /// side at the parameters half way between the samples (what the
     /// spline leaves).
     double residual = 0.0;
-    /// log c at @p t: for t beyond [0, 1] the first or the last piece of
-    /// the spline carried on. 0 without values.
+    /// log c at @p t. For t beyond [0, 1]: with the order 2 the first or
+    /// the last piece of the cubic carried on; with a higher order the
+    /// polynomial that the natural spline is there (the spline is then as
+    /// smooth at the two ends as it is at the samples). 0 without values.
     double eval(double t) const;
     /// @p t levelled off beyond [0, 1]: t itself within it; beyond an end
-    /// it goes on for a quarter, slowing down (twice continuously
-    /// differentiable), and stays an eighth beyond the end from there on.
-    static double level(double t);
+    /// it goes on for a quarter, slowing down, and stays an eighth beyond
+    /// the end from there on. @p order times continuously differentiable
+    /// (2 ... 6; other values: the nearer of the two): with x the way
+    /// beyond the end in quarters, the level is x - I(x) quarters beyond
+    /// it, I the integral of the step of the order less one (for the order
+    /// 2: x - x^3 + x^4 / 2).
+    static double level(double t, int order = 2);
   };
 
   struct ParameterOptions {
@@ -844,6 +871,20 @@ struct SimpleDomain {
     /// if this is empty. Of another size than the number of sides:
     /// computeParameters fails.
     std::vector<SideSpline> side_spline;
+    /// SideParameter::Calibrated: how many times continuously
+    /// differentiable the factor of a side is as a function of the
+    /// confocal parameter, and with it the calibrated s where the
+    /// distances and the confocal parameter are as smooth: 2 ... 6 (other
+    /// values: the nearer of the two). It sets the degree of the spline
+    /// through the samples of log c -- natural splines of an odd degree: 3
+    /// for the order 2, 5 for 3 and 4, 7 for 5 and 6 -- and the order of
+    /// the levelling of the confocal parameter beyond the ends of the side
+    /// (SideCalibration::level). As a rule the spline of a higher degree
+    /// also follows log c more closely between the samples
+    /// (SideCalibration::residual); next to an end where log c bends
+    /// sharply it can follow it a little less closely, since more of its
+    /// derivatives are 0 at the ends.
+    int calibration_order = 2;
     /// SideParameter::Calibrated: the calibrations of the sides, as
     /// sideCalibrations() gives them. As side_spline: they belong to the
     /// domain; given here they save computeParameters making them at every

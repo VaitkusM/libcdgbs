@@ -187,6 +187,8 @@ void printUsage(const char* prog) {
         << "                          factor along the side (a function of the confocal\n"
         << "                          parameter) that makes it the side's parameter on\n"
         << "                          the side: on the parabolas that bulge into the domain\n"
+        << "  --calibration-order <k> with --calibrated-s: how many times continuously\n"
+        << "                          differentiable the factor is, 2 ... 6 [2]\n"
         << "  --reparameterize parabola|arc|ribbon\n"
         << "                          implicit s: of every side through a spline of one\n"
         << "                          variable, so that on the side it is the parameter\n"
@@ -382,6 +384,7 @@ int main(int argc, char* argv[]) {
     double fit_iterations = double(params.hole_fit.max_iterations);
     double line_order = double(params.implicit_line_blend_order), parabola_order = double(params.implicit_parabola_blend_order),
            cut_fade_order = double(params.implicit_cut_fade_order), delta_power = double(params.implicit_reversed_delta_power);
+    double calibration_order = double(params.implicit_calibration_order);
     double fit_diameter_stride = double(params.hole_fit.diameter_stride);
     const Value values[] = {
         {"--target-length", &params.target_length},
@@ -402,6 +405,7 @@ int main(int argc, char* argv[]) {
         {"--line-order", &line_order},
         {"--parabola-order", &parabola_order},
         {"--cut-fade-order", &cut_fade_order},
+        {"--calibration-order", &calibration_order},
         {"--delta-power", &delta_power},
         {"--seam-band", &params.implicit_reversed_band},
         {"--reversed-reach", &params.implicit_reversed_reach},
@@ -803,6 +807,11 @@ int main(int argc, char* argv[]) {
             return 1;
         }
     }
+    if (!(calibration_order >= 2.0 && calibration_order <= 6.0 && calibration_order == std::floor(calibration_order))) {
+        std::cerr << "Error: --calibration-order needs a whole number from 2 to 6" << std::endl;
+        return 1;
+    }
+    params.implicit_calibration_order = int(calibration_order);
     params.implicit_line_blend_order = int(line_order);
     params.implicit_parabola_blend_order = int(parabola_order);
     params.implicit_cut_fade_order = int(cut_fade_order);
@@ -861,7 +870,8 @@ int main(int argc, char* argv[]) {
               << (params.implicit_hole_weight == libcdgbs::SimpleDomain::HoleWeight::Partner ? "" : ")") << "\n"
               << "  corners        " << (params.implicit_angle_weighted_corners ? "by angle" : "plain") << "\n"
               << "  blend orders   line " << params.implicit_line_blend_order << ", parabola "
-              << params.implicit_parabola_blend_order << ", cut fade " << params.implicit_cut_fade_order << "\n"
+              << params.implicit_parabola_blend_order << ", cut fade " << params.implicit_cut_fade_order
+              << ", calibration " << params.implicit_calibration_order << "\n"
               << "  restrict       " << params.restrict_params << "\n"
               << "  merge joints   C" << params.merge_continuity << "\n"
               << "  use h-widths   " << params.use_h_widths << "\n"

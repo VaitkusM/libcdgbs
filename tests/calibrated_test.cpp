@@ -11,6 +11,8 @@
 //  - a side that turns by more than 170 degrees: s rises along it where the
 //    blended s does not;
 //  - smoothness where the confocal parameter leaves [0, 1];
+//  - calibration_order: the splines of a higher degree and the levelling of
+//    the order;
 //  - with a re-parameterization, calibrations given and not given, a
 //    perimeter that runs the other way, and in SurfGBS on the examples.
 //
@@ -320,13 +322,15 @@ void testDeepSide() {
 
 // Where the neighbours lean away from the side, the confocal parameter leaves [0, 1] inside the domain: s is
 // twice continuously differentiable across the parabolas where it does.
-void testSmoothness() {
+void testSmoothness(int order) {
+    const std::string smoothness = "smoothness, order " + std::to_string(order);
     SimpleDomain shape;
     if (!domainOf(leaning(), shape)) {
-        check(false, "smoothness: the domain");
+        check(false, smoothness + ": the domain");
         return;
     }
     SimpleDomain::ParameterOptions calibrated = optionsFor(Side::Calibrated);
+    calibrated.calibration_order = order;
     calibrated.side_calibration = shape.sideCalibrations(calibrated);
     // Along a line under the side, which the lines tau = 0 and tau = 1 cross.
     const auto point = [](double x) { return Vec3(x, 6.5, 0); };
@@ -336,7 +340,7 @@ void testSmoothness() {
         return details.foot[2];
     };
     // (Side 2 runs from right to left: tau falls with x.)
-    check(tau(14.3) < 0 && tau(9.0) > 0 && tau(-4.3) > 1 && tau(1.0) < 1, "smoothness: tau leaves [0, 1] on the line: " + std::to_string(tau(14.3)) + ", " + std::to_string(tau(-4.3)));
+    check(tau(14.3) < 0 && tau(9.0) > 0 && tau(-4.3) > 1 && tau(1.0) < 1, smoothness + ": tau leaves [0, 1] on the line: " + std::to_string(tau(14.3)) + ", " + std::to_string(tau(-4.3)));
     int places = 0;
     for (const double wanted : {0.0, 1.0, -0.25, 1.25}) {
         // Where tau has this value (by bisection), if it has on the line.
@@ -357,10 +361,148 @@ void testSmoothness() {
         const double left = second(x - 2e-2, 1e-2), right = second(x + 2e-2, 1e-2);
         const double scale = 1e-3 + std::abs(left) + std::abs(right);
         check(std::abs(across_fine) < 3 * scale && std::abs(across_fine - across_coarse) < 0.5 * scale,
-              "smoothness: no bend of s where tau is " + std::to_string(wanted) + ": " + std::to_string(across_coarse) + ", " + std::to_string(across_fine));
-        check(std::abs(left - right) < 0.5 * scale, "smoothness: no jump of its second derivative there: " + std::to_string(left) + ", " + std::to_string(right));
+              smoothness + ": no bend of s where tau is " + std::to_string(wanted) + ": " + std::to_string(across_coarse) + ", " + std::to_string(across_fine));
+        check(std::abs(left - right) < 0.5 * scale, smoothness + ": no jump of its second derivative there: " + std::to_string(left) + ", " + std::to_string(right));
     }
-    check(places >= 2, "smoothness: the line crosses tau = 0 and tau = 1 (" + std::to_string(places) + " places looked at)");
+    check(places >= 2, smoothness + ": the line crosses tau = 0 and tau = 1 (" + std::to_string(places) + " places looked at)");
+}
+
+// ParameterOptions::calibration_order: the natural splines of a higher degree and the levelling of the order.
+void testOrders() {
+    SimpleDomain notch, lean;
+    if (!domainOf(notched(), notch) || !domainOf(leaning(), lean)) {
+        check(false, "orders: the domains");
+        return;
+    }
+    for (const SimpleDomain* shape : {&notch, &lean}) {
+        const std::string which = shape == &notch ? "orders, notch" : "orders, leaning";
+        const auto cubic = shape->sideCalibrations(optionsFor(Side::Calibrated));
+        for (int order = 2; order <= 6; ++order) {
+            const std::string with = which + ", order " + std::to_string(order);
+            SimpleDomain::ParameterOptions options = optionsFor(Side::Calibrated);
+            options.calibration_order = order;
+            const auto made = shape->sideCalibrations(options);
+            check(made.size() == cubic.size(), with + ": one per side");
+            if (made.size() != cubic.size()) { continue; }
+            const int m = order == 2 ? 2 : order <= 4 ? 3 : 4, degree = 2 * m - 1;
+            for (std::size_t i = 0; i < made.size(); ++i) {
+                const auto& c = made[i];
+                check(c.applied == cubic[i].applied, with + ": the same sides (side " + std::to_string(i) + ")");
+                if (!c.applied) {
+                    check(c.values.empty() && c.second.empty() && c.pieces.empty() && c.after.empty(), with + ": nothing for the others");
+                    continue;
+                }
+                check(c.order == order && c.degree() == degree, with + ": the order and the degree " + std::to_string(c.degree()));
+                check(c.values == cubic[i].values, with + ": the same samples");
+                check(order == 2 ? c.second.size() == 65 && c.pieces.empty() && c.after.empty()
+                                 : c.second.empty() && c.pieces.size() == 64u * (degree + 1) && c.after.size() == std::size_t(m),
+                      with + ": what it is stored as");
+                if (c.values.size() != 65) { continue; }
+                double scale = 1.0;
+                for (const double v : c.values) { scale = std::max(scale, std::abs(v)); }
+                for (std::size_t k = 0; k <= 64; ++k) { checkNear(c.eval(k / 64.0), c.values[k], 1e-11 * scale, with + ": through its values"); }
+                // (As a rule a higher degree follows log c more closely. Not at the notch, whose end is harder than any of
+                // the examples -- the second derivative of log c is near 200 there --: the more derivatives the natural
+                // spline has at 0 at an end, the less it follows such an end.)
+                check(c.residual < 1e-4 && c.residual <= 2.0 * cubic[i].residual + 1e-9, with + ": about as near the parameter as the cubic: " + std::to_string(c.residual) + " against " + std::to_string(cubic[i].residual));
+                check(std::isfinite(c.eval(-0.125)) && std::isfinite(c.eval(1.125)) && std::abs(c.eval(-0.125)) < 10 * scale && std::abs(c.eval(1.125)) < 10 * scale,
+                      with + ": bounded an eighth beyond the ends: " + std::to_string(c.eval(-0.125)) + ", " + std::to_string(c.eval(1.125)));
+                if (order == 2) { continue; }
+                // The pieces: one polynomial after another with the derivatives up to degree - 1 in common. The
+                // Taylor coefficients of piece k at its end, v = 1, against the coefficients of piece k + 1.
+                const auto shifted = [&](std::size_t k) {
+                    std::vector<double> at_one(degree + 1, 0.0);
+                    for (int r = 0; r <= degree; ++r) {
+                        double binomial = 1.0;   // C(q, r), q = r ... degree
+                        for (int q = r; q <= degree; ++q) {
+                            at_one[r] += binomial * c.pieces[k * (degree + 1) + q];
+                            binomial = binomial * double(q + 1) / double(q + 1 - r);
+                        }
+                    }
+                    return at_one;
+                };
+                double mismatch = 0.0, top = 0.0;
+                for (std::size_t k = 0; k + 1 < 64; ++k) {
+                    const std::vector<double> end = shifted(k);
+                    for (int r = 0; r < degree; ++r) { mismatch = std::max(mismatch, std::abs(end[r] - c.pieces[(k + 1) * (degree + 1) + r])); }
+                    top = std::max(top, std::abs(end[degree] - c.pieces[(k + 1) * (degree + 1) + degree]));
+                }
+                check(mismatch < 1e-10 * scale, with + ": " + std::to_string(degree - 1) + " derivatives in common at the samples: " + std::to_string(mismatch));
+                check(top > 1e3 * mismatch, with + ": (the pieces are not one polynomial)");
+                // The ends: the derivatives m ... 2m - 2 are 0 there, and beyond them the spline is the polynomial of the rest.
+                const std::vector<double> last = shifted(63);
+                for (int r = 0; r <= 2 * m - 2; ++r) {
+                    if (r < m) {
+                        checkNear(last[r], c.after[r], 1e-10 * scale, with + ": the same beyond t = 1 as at it (derivative " + std::to_string(r) + ")");
+                    } else {
+                        check(c.pieces[r] == 0.0, with + ": natural at t = 0 (derivative " + std::to_string(r) + ")");
+                        checkNear(last[r], 0.0, 1e-10 * scale, with + ": natural at t = 1 (derivative " + std::to_string(r) + ")");
+                    }
+                }
+                for (const double end : {0.0, 1.0}) {
+                    const double tiny = 1e-9;
+                    checkNear(c.eval(end - (end == 0.0 ? tiny : -tiny)), c.eval(end), 1e-6 * scale, with + ": no jump at the end " + std::to_string(int(end)));
+                }
+            }
+        }
+    }
+    // The levelling of the order k: t within [0, 1]; beyond an end it leaves t with the power k + 1 of the way,
+    // and arrives at an eighth beyond the end, a quarter out, with that power too.
+    for (int order = 2; order <= 6; ++order) {
+        const std::string with = "orders, the levelling of order " + std::to_string(order);
+        const auto level = [order](double t) { return SimpleDomain::SideCalibration::level(t, order); };
+        check(level(0.0) == 0.0 && level(1.0) == 1.0 && level(0.3) == 0.3, with + ": the parameter itself on the side");
+        checkNear(level(-0.25), -0.125, 1e-15, with + ": an eighth below 0 a quarter out");
+        checkNear(level(1.25), 1.125, 1e-15, with + ": an eighth above 1 a quarter out");
+        check(level(-7.0) == level(-0.25) && level(9.0) == level(1.25), with + ": and from there on");
+        bool rising = true;
+        for (int k = 0; k < 400; ++k) { rising = rising && level(-0.3 + k * 0.004) <= level(-0.3 + (k + 1) * 0.004); }
+        check(rising, with + ": it never falls");
+        const auto leaves = [&](double x) { return x + level(-x); };              // how far from t, x beyond the end
+        const auto arrives = [&](double x) { return level(-0.25 + x) + 0.125; };   // how far from the level, x before it
+        const double power = std::pow(2.0, order + 1);
+        checkNear(leaves(0.004) / leaves(0.002), power, 0.1 * power, with + ": it leaves the end with the power " + std::to_string(order + 1));
+        checkNear(arrives(0.004) / arrives(0.002), power, 0.1 * power, with + ": it arrives with that power");
+        checkNear(level(1.0 + 0.1) - 1.0, -level(-0.1), 1e-15, with + ": the same at both ends");
+    }
+    checkNear(SimpleDomain::SideCalibration::level(-0.1, 2), SimpleDomain::SideCalibration::level(-0.1), 0.0, "orders: the levelling without an order is that of order 2");
+    check(SimpleDomain::SideCalibration::level(-0.1, 1) == SimpleDomain::SideCalibration::level(-0.1, 2) && SimpleDomain::SideCalibration::level(-0.1, 9) == SimpleDomain::SideCalibration::level(-0.1, 6),
+          "orders: an order out of range counts as the nearer end");
+    // The parameters with a higher order: the side's parameter on the side, 0 and 1 on the neighbours, between
+    // them inside, and next to those of the order 2.
+    const SimpleDomain::ParameterOptions second = [&] {
+        SimpleDomain::ParameterOptions o = optionsFor(Side::Calibrated);
+        o.side_calibration = lean.sideCalibrations(o);
+        return o;
+    }();
+    for (const int order : {3, 4, 6}) {
+        const std::string with = "orders, the parameters with order " + std::to_string(order);
+        SimpleDomain::ParameterOptions options = optionsFor(Side::Calibrated);
+        options.calibration_order = order;
+        // (Not given: computeParameters makes them, and the same.)
+        const double made = sAt(lean, options, Vec3(5.0, 5.0, 0), 2);
+        options.side_calibration = lean.sideCalibrations(options);
+        check(made == sAt(lean, options, Vec3(5.0, 5.0, 0), 2), with + ": given or not");
+        const double residual = options.side_calibration[2].residual;
+        for (int k = 1; k < 20; ++k) {
+            const double t = k / 20.0;
+            checkNear(sAt(lean, options, lean.sides[2].eval(t), 2), t, residual + 1e-9, with + ": the parameter on the side");
+        }
+        double apart = 0.0;
+        int looked = 0;
+        for (int a = 0; a < 40; ++a) {
+            for (int b = 0; b < 12; ++b) {
+                const Vec3 p(-11.0 + a * 0.8, 0.5 + b * 0.6, 0);
+                if (!inside(leaning(), p)) { continue; }
+                const double s = sAt(lean, options, p, 2);
+                check(s > 0 && s < 1, with + ": strictly between 0 and 1 inside: " + std::to_string(s));
+                apart = std::max(apart, std::abs(s - sAt(lean, second, p, 2)));
+                ++looked;
+            }
+        }
+        check(looked > 100 && apart < 0.02, with + ": next to the order 2 (" + std::to_string(apart) + " at most, " + std::to_string(looked) + " points)");
+        check(apart > 0, with + ": and not the same");
+    }
 }
 
 // The re-parameterization applies as to any s: on a calibrated side it brings the parameter of the side to what is wanted.
@@ -473,7 +615,8 @@ int main() {
     testCalibrations();
     testValues();
     testDeepSide();
-    testSmoothness();
+    for (const int order : {2, 3, 4, 5, 6}) { testSmoothness(order); }
+    testOrders();
     testReparameterized();
     testExamples();
     if (failures) {
