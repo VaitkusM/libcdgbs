@@ -610,36 +610,6 @@ neighbour leaning away from the side leaves beyond its end -- it is levelled
 off within a quarter, twice continuously differentiable, and `c` is taken
 at most an eighth beyond the end, by the spline carried on.
 
-`implicit_calibration` (`--calibration spline|direct`; `SimpleDomain::
-Calibration`) chooses between that spline and the formula itself:
-
-| Value | | How `c` is had at a point |
-|---|---|---|
-| `Spline` (default) | `--calibration spline` | From the spline above. Twice continuously differentiable whatever the distances are; on the side the parameter to within the residual |
-| `Direct` | `--calibration direct` | From the formula, with `d[i-1]` and `d[i+1]` taken at the point `tau` of the side. On the side the parameter to rounding; along the side as smooth as the distances are, so by the smoothness orders; two more distances per point and calibrated side. Within 1e-6 of an end, where the formula is 0 / 0, `c` is that at 1e-6 |
-
-The formula does not go on beyond the ends of the side. Carried through the
-corner -- with the absolute values of `t / (1 - t)` and of the distances --
-it jumps there, since the distance from a neighbour is not one smooth
-function on the two sides of the neighbour's end (by up to 0.36 in `log c`
-on the examples looked at). With `Direct`, `log c` therefore goes on from
-its values on the side: by its Taylor polynomial at the end, in the
-levelled `tau`, of the degree that `implicit_calibration_ends`
-(`--calibration-ends`; `SimpleDomain::CalibrationEnds`) says:
-
-| Value | | `log c` beyond an end | `s` across the lines `tau` = 0 and `tau` = 1 |
-|---|---|---|---|
-| `Clamped` | `--calibration-ends clamped` | What it is at the end | Continuous; its gradient jumps |
-| `Linear` | `--calibration-ends linear` | Goes on by its slope | Continuously differentiable |
-| `Quadratic` (default) | `--calibration-ends quadratic` | By its slope and second derivative | Twice continuously differentiable, as with the spline |
-
-The value and the two derivatives at each end are one-sided differences of
-the formula just inside the side (`SideCalibration::start`, `end`; four
-points 0.001 apart). `log c` can curve strongly next to an end (where a
-distance from a neighbour changes its form), and the quadratic term then
-carries it far in the eighth that the levelled `tau` goes beyond the end:
-`Linear` is the cautious choice there. `Spline` does not read the setting.
-
 Only the parabolas that bulge into the domain take the form. A straight
 side and a reversed parabola keep the blended `s`. A re-parameterization
 (`--reparameterize`) applies as to any other `s`; on a calibrated side the
@@ -973,7 +943,6 @@ parameters are in use, and `implicit_parameters_problem` why not.
 - `SimpleDomain::computeParameters` evaluates the parameters at any point
   of the domain, with a `SimpleDomain::ParameterOptions` that holds the
   settings above (`distance`, `line_distance`, `side_parameter`,
-  `calibration`, `calibration_ends`,
   `foot_softness`, `arc_length`, `blend_power`, `shepard_power`,
   `deviation_threshold`, `reparameterization`, `far_sides`,
   `pullback`, `hole_distance`, `hole_weight`, `hole_partner`, `cut_fade`,

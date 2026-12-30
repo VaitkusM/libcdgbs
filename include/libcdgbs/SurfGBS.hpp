@@ -278,12 +278,6 @@ namespace libcdgbs {
         /// What s of a side of the perimeter is: see
         /// SimpleDomain::SideParameter.
         SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;
-        /// With implicit_side_parameter Calibrated: the factor from its
-        /// spline or from the formula, and with the formula how it goes on
-        /// beyond the ends of a side: see SimpleDomain::Calibration and
-        /// SimpleDomain::CalibrationEnds.
-        SimpleDomain::Calibration implicit_calibration = SimpleDomain::Calibration::Spline;
-        SimpleDomain::CalibrationEnds implicit_calibration_ends = SimpleDomain::CalibrationEnds::Quadratic;
         /// See SimpleDomain::ParameterOptions::foot_softness.
         double implicit_foot_softness = 0.5;
         /// See SimpleDomain::ParameterOptions::arc_length and blend_power
@@ -521,8 +515,6 @@ namespace libcdgbs {
     SimpleDomain::HoleWeight implicit_hole_weight = SimpleDomain::HoleWeight::Partner;
     double implicit_hole_partner = 1.0;
     SimpleDomain::SideParameter implicit_side_parameter = SimpleDomain::SideParameter::Blended;
-    SimpleDomain::Calibration implicit_calibration = SimpleDomain::Calibration::Spline;
-    SimpleDomain::CalibrationEnds implicit_calibration_ends = SimpleDomain::CalibrationEnds::Quadratic;
     double implicit_foot_softness = 0.5;
     bool implicit_arc_length = false;
     double implicit_blend_power = 1.0;

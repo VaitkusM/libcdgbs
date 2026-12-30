@@ -1219,7 +1219,6 @@ double chordLength(const EdgeCurve& curve) {
 
 const std::size_t kCalibrationSpans = 64;
 const double kCalibrationInset = 1e-6;   // the ends of a side, where c is 0 / 0, are taken this far inside
-const double kCalibrationEndStep = 1e-3; // the step of the differences for the derivatives of log c at the ends
 
 // The calibrated s from the two distances and log c.
 double calibratedS(double before, double after, double log_c) {
@@ -1285,54 +1284,10 @@ std::vector<SimpleDomain::SideCalibration> calibrationsOf(const SimpleDomain& do
       calibration.values.clear();
       calibration.second.clear();
       calibration.residual = 0.0;
-    } else {
-      // log c and its two derivatives at the ends, from the formula inside the side: one-sided
-      // differences over four points (the errors are of the order of step^3 and step^2).
-      const auto ends = [&](double from, double sign) {
-        std::array<double, 4> f{};
-        bool fine = true;
-        for (std::size_t k = 0; k < 4 && fine; ++k) {
-          const double t = from + sign * (kCalibrationInset + double(k) * kCalibrationEndStep);
-          double before = 0.0, after = 0.0;
-          fine = ratio(t, before, after);
-          f[k] = fine ? std::log(t / (1.0 - t)) + std::log(after / before) : 0.0;
-          fine = fine && std::isfinite(f[k]);
-        }
-        const double value = from == 0.0 ? calibration.values.front() : calibration.values.back();
-        if (!fine) { return std::array<double, 3>{{value, 0.0, 0.0}}; }
-        const double h = kCalibrationEndStep;
-        return std::array<double, 3>{{f[0], sign * (-11.0 * f[0] + 18.0 * f[1] - 9.0 * f[2] + 2.0 * f[3]) / (6.0 * h),
-                                      (2.0 * f[0] - 5.0 * f[1] + 4.0 * f[2] - f[3]) / (h * h)}};
-      };
-      calibration.start = ends(0.0, 1.0);
-      calibration.end = ends(1.0, -1.0);
     }
     result[i] = std::move(calibration);
   }
   return result;
-}
-
-// Calibration::Direct: log c of side i at the confocal parameter tau, from the formula at the point
-// of the side; beyond the ends by the Taylor polynomial of the side's calibration in the levelled
-// tau. Nothing where the formula has no finite value.
-std::optional<double> directCalibration(const std::vector<EdgeCurve>& boundaries, std::size_t i, const SimpleDomain::ParameterOptions& options,
-                                        const SimpleDomain::SideCalibration& calibration, double tau) {
-  if (!std::isfinite(tau)) { return std::nullopt; }
-  if (tau < 0.0 || tau > 1.0) {
-    const std::array<double, 3>& f = tau < 0.0 ? calibration.start : calibration.end;
-    const double x = SimpleDomain::SideCalibration::level(tau) - (tau < 0.0 ? 0.0 : 1.0);
-    double value = f[0];
-    if (options.calibration_ends != SimpleDomain::CalibrationEnds::Clamped) { value += f[1] * x; }
-    if (options.calibration_ends == SimpleDomain::CalibrationEnds::Quadratic) { value += 0.5 * f[2] * x * x; }
-    return std::isfinite(value) ? std::optional<double>(value) : std::nullopt;
-  }
-  const std::size_t n = boundaries.size(), im = (i + n - 1) % n, ip = (i + 1) % n;
-  const double t = std::clamp(tau, kCalibrationInset, 1.0 - kCalibrationInset);
-  const Vec3 q = evalEdgeCurve(boundaries[i], t);
-  const double before = sideDistance(q, boundaries[im], options), after = sideDistance(q, boundaries[ip], options);
-  if (!(before > 0 && after > 0)) { return std::nullopt; }
-  const double value = std::log(t / (1.0 - t)) + std::log(after / before);
-  return std::isfinite(value) ? std::optional<double>(value) : std::nullopt;
 }
 
 // t brought into [0, 1]: clamped if e is 0, else softly (see SideParameter).
@@ -1929,13 +1884,6 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
       double value = blended;
       // (On a neighbour s is the blended one, 0 or 1 exactly.)
       if (calibration[i].applied && d[im] > 0 && d[ip] > 0) {
-        // (log c at tau: from the spline, or from the formula -- the spline where that has no value.)
-        const auto log_c_at = [&](double tau) {
-          if (options.calibration == Calibration::Direct) {
-            if (const auto direct = directCalibration(boundaries, i, options, calibration[i], tau)) { return *direct; }
-          }
-          return calibration[i].eval(SideCalibration::level(tau));
-        };
         // On the side itself the parameter is known, and is s.
         bool known = false;
         for (const auto& place : places) {
@@ -1944,13 +1892,13 @@ bool SimpleDomain::computeParameters(const Vec3& point, const std::vector<HWidth
             known = true;
             if (details) {
               details->foot[i] = place.second;
-              details->foot_weight[i] = std::exp(log_c_at(place.second));
+              details->foot_weight[i] = std::exp(calibration[i].eval(place.second));
             }
           }
         }
         if (!known) {
           if (const auto tau = confocalParabolaParameter(p, std::get<Parabola>(boundaries[i]))) {
-            const double log_c = log_c_at(*tau);
+            const double log_c = calibration[i].eval(SideCalibration::level(*tau));
             const double made_s = calibratedS(d[im], d[ip], log_c);
             if (std::isfinite(made_s)) {
               value = made_s;

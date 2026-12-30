@@ -187,13 +187,6 @@ void printUsage(const char* prog) {
         << "                          factor along the side (a function of the confocal\n"
         << "                          parameter) that makes it the side's parameter on\n"
         << "                          the side: on the parabolas that bulge into the domain\n"
-        << "  --calibration spline | direct\n"
-        << "                          with --calibrated-s: the factor from a spline through\n"
-        << "                          its samples, or from the formula at every point [spline]\n"
-        << "  --calibration-ends clamped | linear | quadratic\n"
-        << "                          with --calibration direct: beyond the ends of a side\n"
-        << "                          the factor stays, or goes on by its slope, or by its\n"
-        << "                          slope and curvature [quadratic]\n"
         << "  --reparameterize parabola|arc|ribbon\n"
         << "                          implicit s: of every side through a spline of one\n"
         << "                          variable, so that on the side it is the parameter\n"
@@ -611,26 +604,6 @@ int main(int argc, char* argv[]) {
         if (arg == "--fit-by-distance" || arg == "--fit-by-parameter") {
             params.simple_domain_fit = arg == "--fit-by-distance" ? libcdgbs::SimpleDomain::Options::Fit::Distance
                                                                   : libcdgbs::SimpleDomain::Options::Fit::Parameter;
-            continue;
-        }
-        if (arg == "--calibration") {
-            const std::string kind = i + 1 < argc ? argv[++i] : "";
-            if (kind != "spline" && kind != "direct") {
-                std::cerr << "Error: --calibration needs spline or direct" << std::endl;
-                return 1;
-            }
-            params.implicit_calibration = kind == "direct" ? libcdgbs::SimpleDomain::Calibration::Direct : libcdgbs::SimpleDomain::Calibration::Spline;
-            continue;
-        }
-        if (arg == "--calibration-ends") {
-            const std::string kind = i + 1 < argc ? argv[++i] : "";
-            if (kind != "clamped" && kind != "linear" && kind != "quadratic") {
-                std::cerr << "Error: --calibration-ends needs clamped, linear or quadratic" << std::endl;
-                return 1;
-            }
-            params.implicit_calibration_ends = kind == "clamped" ? libcdgbs::SimpleDomain::CalibrationEnds::Clamped
-                                               : kind == "linear" ? libcdgbs::SimpleDomain::CalibrationEnds::Linear
-                                                                  : libcdgbs::SimpleDomain::CalibrationEnds::Quadratic;
             continue;
         }
         if (arg == "--far-sides") {
